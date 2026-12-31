@@ -164,3 +164,32 @@ it("continues from an unacknowledged save without overwriting a different edit",
     vi.useRealTimers();
   }
 });
+
+it("never sends a draft someone chose to drop, whether it waits for a retry or is being saved", async () => {
+  vi.useFakeTimers({ now: 0 });
+  try {
+    const queue = createDraftQueue();
+    const offline = Promise.withResolvers<false>();
+    const save = vi.fn().mockResolvedValueOnce(false).mockReturnValueOnce(offline.promise);
+    const id = "g:general";
+    const change = { id, value: { text: "mine", attachments: [], updatedAt: 1 } };
+    queue.put(change, save, { stamp: 5 });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(save).toHaveBeenCalledTimes(1);
+    queue.discard(id);
+    expect(queue.changes()).toEqual([]);
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect(save).toHaveBeenCalledTimes(1);
+
+    queue.put(change, save, { stamp: 5 });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(save).toHaveBeenCalledTimes(2);
+    queue.discard(id);
+    offline.resolve(false);
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect(save).toHaveBeenCalledTimes(2);
+    expect(queue.get(id)).toBeUndefined();
+  } finally {
+    vi.useRealTimers();
+  }
+});

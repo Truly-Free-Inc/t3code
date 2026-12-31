@@ -138,6 +138,22 @@ export function createHeldDraftStore(file: {
       lastHeld.set(version, held);
     },
     clear: (key: string): void => set(key, null),
+    /** Takes a sent message back out of the draft that joined it, and leaves the other text. */
+    dropSent(
+      key: string,
+      sent: { readonly text: string; readonly attachmentShas: ReadonlySet<string> },
+    ): void {
+      const held = get(key);
+      if (!held || !sent.text) return;
+      const text = held.text.startsWith(`${sent.text}\n\n`)
+        ? held.text.slice(sent.text.length + 2)
+        : held.text.endsWith(`\n\n${sent.text}`)
+          ? held.text.slice(0, -(sent.text.length + 2))
+          : null;
+      if (text === null) return;
+      const attachments = held.attachments.filter(({ sha256 }) => !sent.attachmentShas.has(sha256));
+      set(key, { ...held, text, attachments });
+    },
     hold(key: string, value: StoredDraft | null, version?: DraftVersion): void {
       const held = get(key);
       const replaces = held === null || (version !== undefined && isOwn(held, version));

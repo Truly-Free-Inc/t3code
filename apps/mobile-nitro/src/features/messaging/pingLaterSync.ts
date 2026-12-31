@@ -662,6 +662,8 @@ export function useNitroComposerDraft(input: {
         revisionMatches,
       }),
     );
+    // Another phone draft may have joined this one while it was being sent.
+    if (conflictKey && revisionMatches) heldDrafts.dropSent(conflictKey, submitted);
   };
 
   const resolveConflict = (keepMine: boolean) => {
@@ -678,6 +680,7 @@ export function useNitroComposerDraft(input: {
       persist(current, version);
     } else {
       typed.current = null;
+      queue?.discard(id);
       heldDrafts.clear(conflictKey);
     }
     setEditing(typed.current);

@@ -166,6 +166,7 @@ export function useDraftBuffer(
       persist(current, version);
     } else {
       typed.current = null;
+      queue?.discard(id);
       clearConflict(null);
     }
     setEditing(typed.current);

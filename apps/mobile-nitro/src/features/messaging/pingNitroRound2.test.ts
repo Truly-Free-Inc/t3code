@@ -747,6 +747,18 @@ describe("a phone draft that disagrees with the synced one", () => {
     expect(store.get("someone-else:g:general")).toBeNull();
   });
 
+  it("loses only the sent text when it joined a message that was being sent", () => {
+    const store = createHeldDraftStore({ read: () => null, write: async () => {} });
+    const sending: DraftVersion = { stamp: null, conflict: true };
+    store.hold("me:g:general", phoneDraft("sent", "file-1"), sending);
+    store.hold("me:g:general", phoneDraft("still a draft", "file-2"));
+    store.dropSent("me:g:general", { text: "sent", attachmentShas: new Set(["file-1"]) });
+    expect(store.get("me:g:general")).toMatchObject({
+      text: "still a draft",
+      attachments: [{ sha256: "file-2" }],
+    });
+  });
+
   it("is what a finished send cleans up, so attachments that weren't sent stay", () => {
     const held = phoneDraft("hello", "file-1");
     const continued = draftInComposer(held, undefined, null)!;
