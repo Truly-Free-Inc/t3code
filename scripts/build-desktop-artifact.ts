@@ -3222,24 +3222,15 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
         CFBundleIconName: "app-icon",
         // macOS 26 offers Messages/Mail codes in every text field unless opted out.
         NSAutoFillRequiresTextContentTypeForOneTimeCodeOnMac: true,
-        NSLocalNetworkUsageDescription:
-          "T3 Code connects to devices on your local network for remote environments and commands run by terminals and coding agents.",
-        NSCalendarsUsageDescription:
-          "Commands you run in T3 Code may need access to your calendars.",
-        NSCalendarsFullAccessUsageDescription:
-          "Commands you run in T3 Code may need to read and write your calendar events.",
-        NSCalendarsWriteOnlyAccessUsageDescription:
-          "Commands you run in T3 Code may need to add events to your calendars.",
-        NSScreenCaptureUsageDescription:
-          "T3 Code captures the active window when you use the window capture shortcut, and the screen or window you share in a huddle.",
-        NSCameraUsageDescription:
-          "T3 Code uses the camera when you turn on video in a huddle, and lets commands run by terminals and coding agents use it.",
-        NSMicrophoneUsageDescription:
-          "T3 Code uses the microphone when you talk in a huddle or dictate, and lets commands run by terminals and coding agents use it.",
-        NSAppleEventsUsageDescription:
-          "T3 Code lets commands run by terminals and coding agents control other apps.",
-        NSSpeechRecognitionUsageDescription:
-          "T3 Code transcribes your dictation on this Mac when you choose Apple Speech.",
+        NSLocalNetworkUsageDescription: `${INSTALL_IDENTITY.productName} connects to devices on your local network for remote environments and commands run by terminals and coding agents.`,
+        NSCalendarsUsageDescription: `Commands you run in ${INSTALL_IDENTITY.productName} may need access to your calendars.`,
+        NSCalendarsFullAccessUsageDescription: `Commands you run in ${INSTALL_IDENTITY.productName} may need to read and write your calendar events.`,
+        NSCalendarsWriteOnlyAccessUsageDescription: `Commands you run in ${INSTALL_IDENTITY.productName} may need to add events to your calendars.`,
+        NSScreenCaptureUsageDescription: `${INSTALL_IDENTITY.productName} captures the active window when you use the window capture shortcut, and the screen or window you share in a huddle.`,
+        NSCameraUsageDescription: `${INSTALL_IDENTITY.productName} uses the camera when you turn on video in a huddle, and lets commands run by terminals and coding agents use it.`,
+        NSMicrophoneUsageDescription: `${INSTALL_IDENTITY.productName} uses the microphone when you talk in a huddle or dictate, and lets commands run by terminals and coding agents use it.`,
+        NSAppleEventsUsageDescription: `${INSTALL_IDENTITY.productName} lets commands run by terminals and coding agents control other apps.`,
+        NSSpeechRecognitionUsageDescription: `${INSTALL_IDENTITY.productName} transcribes your dictation on this Mac when you choose Apple Speech.`,
         // macOS lists an app under Default web browser only when it opens web
         // pages as documents as well as http and https links (see protocols).
         CFBundleDocumentTypes: [
