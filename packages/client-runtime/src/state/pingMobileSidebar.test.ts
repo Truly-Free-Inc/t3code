@@ -68,3 +68,20 @@ it("uses the overview before live pings when marking confidential rows fresh and
     fresh: false,
   });
 });
+it("syncs only mutes with Notifications alone, preserving layout for the later sidebar import", () => {
+  const keys = new Set(["g:general", "g:plans"]);
+  const input = phoneSidebarImport({}, device, scope, keys, "mutes");
+  expect(input.changes).toEqual([{ id: "mute:g:general", value: { muted: true } }]);
+  const entries = {
+    "mute:g:general": { id: "mute:g:general" as const, value: { muted: false }, updatedAt: 1 },
+  };
+  const merged = phoneSidebar(device, scope, entries, false);
+  expect(merged.layout).toEqual(messagingLayout(device, scope));
+  expect(merged.prefs.pinnedConversations).toEqual(device.pinnedConversations);
+  expect(merged.prefs.notifyOverrides["g:general"]).toBeUndefined();
+  expect(
+    phoneSidebarImport({}, device, scope, keys, "layout").changes.some((c) =>
+      c.id.startsWith("mute:"),
+    ),
+  ).toBe(false);
+});

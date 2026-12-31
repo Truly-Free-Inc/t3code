@@ -41,6 +41,7 @@ const QUICK_REACTIONS = ["👍", "❤️", "😂", "🎉", "👀", "✅"] as con
 
 export function ConversationSettingsSheet(props: {
   readonly initialQuery: string;
+  readonly find: (() => void) | null;
   readonly controls: React.ReactNode;
   readonly open: boolean;
   readonly onClose: () => void;
@@ -60,6 +61,7 @@ export function ConversationSettingsSheet(props: {
 }) {
   const gt = useGT();
   const [query, setQuery] = useState(props.initialQuery);
+  const [returnToSearch, requestSearch] = useState(false);
   const [searching, setSearching] = useState(false);
   const [hits, setHits] = useState<ReadonlyArray<TeamRelayChatSearchHit> | null>(null);
 
@@ -99,7 +101,17 @@ export function ConversationSettingsSheet(props: {
   ];
 
   return (
-    <Sheet open={props.open} title={props.title} onClose={props.onClose}>
+    <Sheet
+      open={!returnToSearch}
+      title={props.title}
+      onClose={() => {
+        props.onClose();
+        if (returnToSearch) {
+          requestSearch(false);
+          props.find?.();
+        }
+      }}
+    >
       <SheetScrollView contentContainerClassName="gap-5 px-5 pb-8 pt-2">
         <View className="gap-2">
           <View className="flex-row items-center justify-between py-1">
@@ -159,55 +171,59 @@ export function ConversationSettingsSheet(props: {
           </View>
         </View>
 
-        <View className="gap-2">
-          <Text className="text-xs uppercase text-foreground-muted">
-            {gt`Search in conversation`}
-          </Text>
-          <View className="flex-row items-center gap-2">
-            <TextInput
-              accessibilityLabel={gt`Search messages`}
-              className="min-h-10 flex-1 rounded-xl border border-border-subtle px-3 py-2 text-sm text-foreground"
-              placeholder={gt`Search messages…`}
-              returnKeyType="search"
-              value={query}
-              onChangeText={setQuery}
-              onSubmitEditing={() => void runSearch()}
-            />
-            <Button
-              label={gt`Search`}
-              size="compact"
-              loading={searching}
-              disabled={query.trim().length === 0}
-              onPress={() => void runSearch()}
-            />
-          </View>
-          {hits === null ? null : hits.length === 0 ? (
-            <Text className="text-xs text-foreground-muted">{gt`No matching messages.`}</Text>
-          ) : (
-            <View className="gap-2 pt-1">
-              {hits.slice(0, 20).map((hit) => (
-                <View
-                  key={hit.message.id}
-                  className="gap-0.5 rounded-xl border border-border-subtle px-3 py-2"
-                >
-                  <View className="flex-row items-baseline justify-between gap-2">
-                    <Text className="font-t3-semibold text-xs text-foreground">
-                      {displayName(hit.message.author, props.overview.people)}
-                    </Text>
-                    <Text className="text-xs text-foreground-muted">
-                      <RelativeTime
-                        timestamp={new Date(hit.message.createdAt * 1000).toISOString()}
-                      />
+        {props.find ? (
+          <Button label={gt`Search in conversation`} onPress={() => requestSearch(true)} />
+        ) : (
+          <View className="gap-2">
+            <Text className="text-xs uppercase text-foreground-muted">
+              {gt`Search in conversation`}
+            </Text>
+            <View className="flex-row items-center gap-2">
+              <TextInput
+                accessibilityLabel={gt`Search messages`}
+                className="min-h-10 flex-1 rounded-xl border border-border-subtle px-3 py-2 text-sm text-foreground"
+                placeholder={gt`Search messages…`}
+                returnKeyType="search"
+                value={query}
+                onChangeText={setQuery}
+                onSubmitEditing={() => void runSearch()}
+              />
+              <Button
+                label={gt`Search`}
+                size="compact"
+                loading={searching}
+                disabled={query.trim().length === 0}
+                onPress={() => void runSearch()}
+              />
+            </View>
+            {hits === null ? null : hits.length === 0 ? (
+              <Text className="text-xs text-foreground-muted">{gt`No matching messages.`}</Text>
+            ) : (
+              <View className="gap-2 pt-1">
+                {hits.slice(0, 20).map((hit) => (
+                  <View
+                    key={hit.message.id}
+                    className="gap-0.5 rounded-xl border border-border-subtle px-3 py-2"
+                  >
+                    <View className="flex-row items-baseline justify-between gap-2">
+                      <Text className="font-t3-semibold text-xs text-foreground">
+                        {displayName(hit.message.author, props.overview.people)}
+                      </Text>
+                      <Text className="text-xs text-foreground-muted">
+                        <RelativeTime
+                          timestamp={new Date(hit.message.createdAt * 1000).toISOString()}
+                        />
+                      </Text>
+                    </View>
+                    <Text numberOfLines={3} className="text-sm text-foreground-secondary">
+                      {hit.message.content}
                     </Text>
                   </View>
-                  <Text numberOfLines={3} className="text-sm text-foreground-secondary">
-                    {hit.message.content}
-                  </Text>
-                </View>
-              ))}
-            </View>
-          )}
-        </View>
+                ))}
+              </View>
+            )}
+          </View>
+        )}
 
         {props.controls}
         {showMembers && props.channel !== undefined ? (

@@ -172,9 +172,13 @@ export function usePingCommands({
         return (
           !!(await call({ _tag: "setPresence", away })) &&
           say(
-            away
-              ? gt`You appear away on this computer until you use /active.`
-              : gt`You no longer appear away on this computer.`,
+            on("notifications")
+              ? away
+                ? gt`You appear away until you use /active.`
+                : gt`You no longer appear away.`
+              : away
+                ? gt`You appear away on this computer until you use /active.`
+                : gt`You no longer appear away on this computer.`,
           )
         );
       }
@@ -186,9 +190,13 @@ export function usePingCommands({
         return (
           !!(await call({ _tag: "setPresence", doNotDisturbUntil: until })) &&
           say(
-            until
-              ? gt`Notifications paused on this computer until ${{ time: new Date(until).toLocaleString() }}.`
-              : gt`Do Not Disturb is off on this computer.`,
+            on("notifications")
+              ? until
+                ? gt`Notifications paused until ${{ time: new Date(until).toLocaleString() }}.`
+                : gt`Do Not Disturb is off.`
+              : until
+                ? gt`Notifications paused on this computer until ${{ time: new Date(until).toLocaleString() }}.`
+                : gt`Do Not Disturb is off on this computer.`,
           )
         );
       }

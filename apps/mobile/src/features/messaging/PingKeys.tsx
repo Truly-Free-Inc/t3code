@@ -1,3 +1,13 @@
+import { useAtomValue } from "@effect/atom-react";
+import { isPingRowUnread } from "@t3tools/client-runtime/state/ping-sidebar";
+import { pingInbox } from "@t3tools/client-runtime/state/team-relay-messaging";
+import { phoneInboxRows } from "@t3tools/client-runtime/state/ping-mobile-sidebar";
+import { usePingSidebar } from "./usePingSidebar";
+import { AppText as Text } from "../../components/ui/AppText";
+import { SheetScrollView } from "../../components/ui/SheetScrollView";
+import { Button } from "../../components/ui/Button";
+import { useState } from "react";
+import { PingFindSheet } from "./PingFindSheet";
 import { PingDrafts } from "./PingDrafts";
 import { PingLater } from "./PingLater";
 import { usePingMessages } from "./usePingMessages";
@@ -13,14 +23,23 @@ import {
   useHardwareKeyboardCommand,
   type HardwareKeyboardCommand,
 } from "../keyboard/hardwareKeyboardCommands";
-import { usePingFeatures } from "./messagingState";
+import { teamRelayEnvironment, usePingFeatures } from "./messagingState";
 import { PingFiles, useFileMessage } from "./PingFiles";
 import { PingInbox } from "./PingInbox";
 
-export type ViewName = "activity" | "threads" | "files" | "mentions" | "later" | "drafts";
+export type ViewName =
+  | "search"
+  | "switcher"
+  | "unread"
+  | "activity"
+  | "threads"
+  | "files"
+  | "mentions"
+  | "later"
+  | "drafts";
 type Sections = ReadonlyArray<{ rows: readonly PingSidebarItem[] }>;
 
-// The native registry exposes physical shortcuts under their existing workspace command names.
+// Ping also accepts the existing workspace shortcuts when its screens have focus.
 export function usePingKeys(
   environmentId: EnvironmentId,
   blocked: boolean,
@@ -32,17 +51,22 @@ export function usePingKeys(
   const focused = useIsFocused();
   const on = usePingFeatures(environmentId);
   const bindings: HardwareKeyboardCommand[] = [];
-  if (Platform.OS === "ios" && Platform.isPad && focused && !blocked && on("shortcuts")) {
-    bindings.push("palettePrevious", "paletteNext", "cycleHost");
+  const active = Platform.OS === "ios" && Platform.isPad && focused && !blocked;
+  const canFind = useAtomValue(teamRelayEnvironment.chatAction.permissionAtom(environmentId));
+  if (active && canFind && on("search")) bindings.push("pingSwitcher");
+  if (active && on("shortcuts")) {
+    bindings.push("pingUnreads", "palettePrevious", "paletteNext", "cycleHost");
     if (on("files")) bindings.push("files");
-    if (on("threads")) bindings.push("terminal");
-    if (on("activity")) bindings.push("review");
+    if (on("threads")) bindings.push("terminal", "pingThreads");
+    if (on("activity")) bindings.push("review", "pingActivity");
   }
   useHardwareKeyboardCommand(bindings, (key) => {
     if (TextInput.State.currentlyFocusedInput()) return false;
+    if (key === "pingSwitcher") return view("switcher");
+    if (key === "pingUnreads") return view("unread");
     if (key === "files") return view("files");
-    if (key === "review") return view("activity");
-    if (key === "terminal") return view("threads");
+    if (key === "review" || key === "pingActivity") return view("activity");
+    if (key === "terminal" || key === "pingThreads") return view("threads");
     const row = nextPingRow(
       sections(),
       current,
@@ -61,6 +85,8 @@ export function PingViewSheet({
   environmentId,
   overview,
   live,
+  groupId,
+  query,
   view,
   close,
 }: {
@@ -68,6 +94,8 @@ export function PingViewSheet({
   overview: TeamRelayChatOverview;
   live: TeamRelayLiveState | null;
   view: ViewName;
+  groupId: string | null;
+  query: string;
   close: () => void;
 }) {
   const gt = useGT();
@@ -86,6 +114,24 @@ export function PingViewSheet({
   const openFile = useFileMessage(environmentId, open);
   const id = view === "mentions" ? "activity" : view;
   const messages = usePingMessages(environmentId, overview);
+  if (id === "unread")
+    return on("shortcuts") ? (
+      <Sheet open fullHeight title={gt`Unreads`} onClose={close}>
+        <Unread environmentId={environmentId} overview={overview} live={live} open={open} />
+      </Sheet>
+    ) : null;
+  if (id === "search" || id === "switcher")
+    return (
+      <PingFindSheet
+        environmentId={environmentId}
+        overview={overview}
+        live={live}
+        start={id}
+        groupId={groupId}
+        initialQuery={query}
+        close={close}
+      />
+    );
   if (!on(id) && !(id === "drafts" && messages.scheduled)) return null;
   return (
     <Sheet
@@ -133,5 +179,39 @@ export function PingViewSheet({
         )}
       </View>
     </Sheet>
+  );
+}
+
+function Unread({
+  environmentId,
+  overview,
+  live,
+  open,
+}: {
+  environmentId: EnvironmentId;
+  overview: TeamRelayChatOverview;
+  live: TeamRelayLiveState | null;
+  open: (key: string) => void;
+}) {
+  const gt = useGT();
+  const { prefs, synced } = usePingSidebar(environmentId, overview);
+  const [now] = useState(() => Date.now());
+  const [limit, more] = useState(40);
+  const rows = pingInbox(overview, live, now, prefs, "", gt`You`, gt`Attachment`).flatMap(
+    (s) => s.rows,
+  );
+  const list = (synced ? phoneInboxRows(overview, rows, live?.pings, null) : rows).filter(
+    (row) => row.joined && !row.archived && isPingRowUnread(row),
+  );
+  return (
+    <SheetScrollView contentContainerClassName="gap-2 px-5">
+      {!list.length ? <Text>{gt`No unread conversations.`}</Text> : null}
+      {list.slice(0, limit).map((row) => (
+        <Button key={row.key} label={row.title} onPress={() => open(row.key)} />
+      ))}
+      {list.length > limit ? (
+        <Button label={gt`Show more`} onPress={() => more(limit + 40)} />
+      ) : null}
+    </SheetScrollView>
   );
 }

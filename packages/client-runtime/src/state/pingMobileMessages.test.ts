@@ -1,6 +1,7 @@
 import { describe, it, expect } from "vite-plus/test";
 import {
   phoneDraftValue,
+  phoneCurrentDrafts,
   pendingPhoneDrafts,
   phoneLaterImport,
   phoneDraftImport,
@@ -48,6 +49,21 @@ describe("phone Ping imports", () => {
       ).input,
     ).toMatchObject({ import: true, changes: [{ id: "g:work" }] });
   });
+});
+
+it("keeps a phone conflict over a pending save and hides an offline discard", () => {
+  const value = { text: "remote", attachments: [], updatedAt: 1 };
+  const saved = { "g:work": { id: "g:work", value, updatedAt: 1 } };
+  const pending = [
+    { id: "g:work", value: null },
+    { id: "g:other", value: { ...value, text: "pending" } },
+  ];
+  const conflict = { ...value, text: "mine", updatedAt: 3 };
+  const held = new Map([["g:other", conflict]]);
+  expect(phoneCurrentDrafts(saved, pending, held)).toEqual([{ id: "g:other", value: conflict }]);
+  held.clear();
+  expect(phoneCurrentDrafts(saved, pending, held)).toEqual([pending[1]]);
+  expect(phoneCurrentDrafts(null, pending, held)).toEqual([pending[1]]);
 });
 
 it("distinguishes a loaded empty draft document from one still loading", () => {
@@ -182,4 +198,42 @@ it("brings new local drafts over after sync is enabled a second time", () => {
   expect(pendingPhoneDrafts(source.entries(), true)).toEqual([["g:work", local]]);
   source.delete("g:work");
   expect(pendingPhoneDrafts(source.entries(), true)).toEqual([]);
+});
+it("holds reminders during Do Not Disturb and keeps alarms due after its end", () => {
+  const plan = (quietUntil: number) =>
+    phoneAlarmPlan("me", due, device, new Map(), new Set([pendingAlarm]), 10, 64, quietUntil);
+  expect(plan(30)).toEqual({ cancel: [pendingAlarm], schedule: [] });
+  expect(plan(15)).toEqual({ cancel: [], schedule: [] });
+});
+
+it("makes room for sooner reminders at the iOS limit without evicting due or claimed alarms", () => {
+  const alarm = (at: number, claimed = false) => ({
+    id: String(at),
+    updatedAt: 1,
+    value: { ...existing.m.value, remindAt: at, ...(claimed ? { notifiedBy: "computer" } : {}) },
+  });
+  const full = [
+    alarm(10),
+    alarm(2000, true),
+    ...Array.from({ length: 62 }, (_, i) => alarm(1000 + i)),
+  ];
+  const pending = new Set(full.map(({ id }) => "ping-later:me:" + id + ":" + id));
+  const items = [...full, alarm(50), alarm(60), alarm(3000)];
+  const entries = Object.fromEntries(items.map((item) => [item.id, item]));
+  const plan = () => phoneAlarmPlan("me", entries, device, new Map(), pending, 10, 64);
+  const { cancel, schedule } = plan();
+  expect(cancel).toEqual(["ping-later:me:1061:1061", "ping-later:me:1060:1060"]);
+  expect(schedule.map(({ at }) => at)).toEqual([50, 60]);
+  for (const id of cancel) pending.delete(id);
+  for (const { identifier } of schedule) pending.add(identifier);
+  expect(plan()).toEqual({ cancel: [], schedule: [] });
+});
+
+it("respects Do Not Disturb for a different computer's alarm even with Later off", () => {
+  const old = 'ping-later:["old","key"]:m:20';
+  for (const entries of ["off", null] as const) {
+    expect(
+      phoneAlarmPlan('["new","key"]', entries, device, new Map(), new Set([old]), 10, 64, 30),
+    ).toEqual({ cancel: [old], schedule: [] });
+  }
 });

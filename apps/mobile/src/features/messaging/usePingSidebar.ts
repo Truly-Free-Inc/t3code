@@ -20,7 +20,7 @@ import { useEffect, useEffectEvent } from "react";
 import {
   phoneSidebar,
   phoneSidebarImport,
-} from "../../../../../packages/client-runtime/src/state/pingMobileSidebar";
+} from "@t3tools/client-runtime/state/ping-mobile-sidebar";
 import * as Dialog from "../../components/ui/Dialog";
 import {
   flipConversationMute,
@@ -40,30 +40,42 @@ export function usePingSidebar(
   overview: TeamRelayChatOverview | null,
 ) {
   const gt = useGT();
-  const enabled = usePingFeatures(environmentId)("sidebar");
+  const on = usePingFeatures(environmentId);
+  const enabled = on("sidebar");
+  const syncMutes = enabled || on("notifications");
   const allowed = useAtomValue(teamRelayEnvironment.updatePingState.permissionAtom(environmentId));
   const device = useMessagingPrefs();
   const scope = pingScope(environmentId, overview?.me ?? "");
   const entries = useAtomValue(
-    enabled && allowed ? teamRelayEnvironment.pingDocument(environmentId, "sidebar") : off,
+    syncMutes && allowed ? teamRelayEnvironment.pingDocument(environmentId, "sidebar") : off,
   );
   const sync = useAtomValue(entries ? teamRelayEnvironment.pingSyncStatus(environmentId) : off);
   const save = usePingUpdate(environmentId);
-  const { layout, prefs, settings } = phoneSidebar(device, scope, entries);
+  const { layout, prefs, settings } = phoneSidebar(device, scope, entries, enabled);
+  const importId = (enabled ? "all:" : "mutes:") + scope;
   const bringOver = useEffectEvent(() => {
-    if (!overview || !entries || imported.has(scope) || importing.has(scope)) return;
-    importing.add(scope);
+    if (!overview || !entries || imported.has(importId) || importing.has(importId)) return;
+    importing.add(importId);
     const migrate = async () => {
       const marker = new File(Paths.document, "ping-import-" + encodeURIComponent(scope));
-      if (!marker.exists) {
+      // Older empty markers mean the full layout was imported. A mutes-only
+      // import still leaves sections and stars to migrate if Sidebar is enabled later.
+      const layoutPending = marker.exists && marker.textSync() === "mutes";
+      if (!marker.exists || (enabled && layoutPending)) {
         const keys = new Set(
           messagingSections(overview).flatMap((s) => s.rows.map((row) => row.key)),
         );
-        const input = phoneSidebarImport(entries, device, scope, keys);
-        if (input.changes.length && (await save(input)) !== "saved") return;
-        marker.create({ overwrite: true });
+        const input = phoneSidebarImport(
+          entries,
+          device,
+          scope,
+          keys,
+          !enabled ? "mutes" : layoutPending ? "layout" : "all",
+        );
+        if (input.changes.length && (await save({ ...input, me: overview.me })) !== "saved") return;
+        if (enabled || !marker.exists) marker.writeSync(enabled ? "all" : "mutes");
       }
-      imported.add(scope);
+      imported.add(importId);
     };
     void migrate()
       .catch(() => {
@@ -72,13 +84,13 @@ export function usePingSidebar(
           gt`Your settings are still on this phone.`,
         );
       })
-      .finally(() => importing.delete(scope));
+      .finally(() => importing.delete(importId));
   });
   const ready = !!overview && !!entries && sync !== null && sync !== "offline";
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- migrate once when the first account snapshot arrives, also on direct links.
   useEffect(() => {
-    if (ready && !imported.has(scope)) void bringOver();
-  }, [scope, ready]);
+    if (ready && !imported.has(importId)) void bringOver();
+  }, [importId, ready]);
   const update = (changes: PingSidebarChanges) => {
     if (!entries) {
       Dialog.alert(
@@ -106,7 +118,7 @@ export function usePingSidebar(
   ) => {
     const input = { key, kind, global: "dms-and-mentions" as const };
     const muted = prefs.notifyOverrides[key] === "nothing";
-    if (enabled) {
+    if (syncMutes) {
       if (!entries) return update([]);
       const next = level ? level === "nothing" : !muted;
       if (next !== muted) update(mutedChange(key, next));

@@ -1,5 +1,6 @@
+import { useRecentPing } from "./PingFindSheet";
 import { HuddleStatus, PreviewSetting, PingSummaryPanel } from "./PingContent";
-import { phoneInboxRows } from "../../../../../packages/client-runtime/src/state/pingMobileSidebar";
+import { phoneInboxRows } from "@t3tools/client-runtime/state/ping-mobile-sidebar";
 import { pingGroupTargets } from "@t3tools/client-runtime/state/ping-mentions";
 import { usePingKeys, PingViewSheet, type ViewName } from "./PingKeys";
 import { PingControls } from "./PingControls";
@@ -86,7 +87,7 @@ import {
   ForwardPickerSheet,
   MessageActionSheet,
 } from "./MessagingConversationSheets";
-import { MessageRow } from "./MessagingMessageRow";
+import { MessageRow, usePingKeywords } from "./MessagingMessageRow";
 import { useMessageSaves } from "./usePingMessages";
 import {
   chatFailure,
@@ -145,7 +146,12 @@ export function MessagingConversationRouteScreen({
   }
   return (
     <Conversation
-      key={`${route.params.conversationKey}:${route.params.thread ?? ""}`}
+      key={JSON.stringify([
+        environmentId,
+        overview.data.me,
+        route.params.conversationKey,
+        route.params.thread,
+      ])}
       environmentId={environmentId}
       conversationKey={route.params.conversationKey}
       conversation={conversation}
@@ -226,6 +232,9 @@ function Conversation(props: {
   const [view, setView] = useState<ViewName | null>(null);
   const [typing, setTyping] = useState(false);
   const [searchText, setSearchText] = useState("");
+  const canSearch = useAtomValue(teamRelayEnvironment.chatAction.permissionAtom(environmentId));
+  const advanced = canSearch && !!groupId && on("search");
+  useRecentPing(scope, props.conversationKey, on("search"));
   const status = useEnvironmentQuery(
     on("channelAdmin") || on("emoji") || on("slashCommands")
       ? teamRelayEnvironment.status({ environmentId, input: {} })
@@ -236,6 +245,14 @@ function Conversation(props: {
   const groups = on("mentions")
     ? pingGroupTargets({ overview, channel, presence: live.data?.presence, now: presenceNow })
     : [];
+  const { savedIds, toggleSave, setReminder, readDraftKeys } = useMessageSaves(
+    environmentId,
+    overview,
+    props.conversationKey,
+    setToast,
+    setFailure,
+  );
+
   usePingKeys(
     environmentId,
     !!(
@@ -271,7 +288,7 @@ function Conversation(props: {
                 settings: synced.settings,
                 activityKnown: !!overview.activityKnown,
                 now: presenceNow,
-                drafts: new Set(activity.read().drafts.map((d) => d.key)),
+                drafts: readDraftKeys(),
               }
             : undefined,
         },
@@ -294,6 +311,7 @@ function Conversation(props: {
     ),
   );
   const confidential = conversation._tag === "confidential";
+  const keywords = usePingKeywords(environmentId, on("notifications") && !confidential);
   const conversationKind = confidential ? ("confidential" as const) : (channel?.kind ?? "public");
   const pages = newest.data ? [newest.data, ...older] : older;
   const items = mergeConversation(pages, live.data);
@@ -314,14 +332,6 @@ function Conversation(props: {
     : channel?.kind === "dm"
       ? otherDmMembers.map((member) => displayName(member, overview.people)).join(", ")
       : (channel?.name ?? "");
-
-  const { savedIds, toggleSave, setReminder } = useMessageSaves(
-    environmentId,
-    overview,
-    props.conversationKey,
-    setToast,
-    setFailure,
-  );
 
   const run = async (input: TeamRelayChatAction, fallback: string) => {
     setFailure(null);
@@ -492,7 +502,12 @@ function Conversation(props: {
             overview={overview}
             live={live.data}
             view={view}
-            close={() => setView(null)}
+            groupId={groupId}
+            query={searchText}
+            close={() => {
+              setView(null);
+              setSearchText("");
+            }}
           />
         ) : null}
         <MessagingConversationBar
@@ -595,6 +610,7 @@ function Conversation(props: {
                   onSwipeToThread={() => openThread(item.message.id)}
                 >
                   <MessageRow
+                    keywords={keywords}
                     previewGroup={
                       focused && tab === "messages" && on("linkPreviews") ? groupId : null
                     }
@@ -695,7 +711,8 @@ function Conversation(props: {
                 summarize: () => setSettingsOpen(true),
                 search: (text) => {
                   setSearchText(text);
-                  setSettingsOpen(true);
+                  if (advanced) setView("search");
+                  else setSettingsOpen(true);
                 },
               }}
               groups={groups}
@@ -820,6 +837,7 @@ function Conversation(props: {
         <ConversationSettingsSheet
           key={searchText}
           initialQuery={searchText}
+          find={advanced ? () => setView("search") : null}
           controls={
             <>
               {groupId && settingsOpen ? <PreviewSetting environmentId={environmentId} /> : null}

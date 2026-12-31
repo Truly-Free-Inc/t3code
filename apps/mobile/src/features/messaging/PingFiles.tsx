@@ -171,7 +171,8 @@ export function PingFiles({
   groupId,
   open,
   links = false,
-}: Props & { links?: boolean }) {
+  search,
+}: Props & { links?: boolean; search?: { value: string; set: (value: string) => void } }) {
   const gt = useGT();
   const input = groupId ? { groupId } : {};
   const files = useEnvironmentQuery(links ? null : relay.pingFilesList({ environmentId, input }));
@@ -184,7 +185,9 @@ export function PingFiles({
   const olderLinks = useAtomCommand(relay.pingLinksPage, { reportFailure: false });
   const [older, setOlder] = useState<readonly (PingFilesListResult | PingLinksListResult)[]>([]);
   const [busy, setBusy] = useState(false);
-  const [query, setQuery] = useState("");
+  const [local, editLocal] = useState("");
+  const query = search?.value ?? local;
+  const setQuery = search?.set ?? editLocal;
   const [category, setCategory] = useState<PingFileCategory | "all">("all");
   const [sharing, setSharing] = useState<PingFileEntry | null>(null);
   const { download } = usePingTransfer(environmentId);
@@ -286,8 +289,21 @@ export function PingFiles({
           keyboardShouldPersistTaps="handled"
           onRefresh={first.refresh}
           refreshing={first.isPending}
+          ListHeaderComponent={
+            !links && last?.hasMore ? (
+              <Text accessibilityLiveRegion="polite" className="py-3 text-foreground-muted">
+                {unique.size
+                  ? gt`Partial results. Older files may be missing.`
+                  : gt`No matching files in the messages checked. Older files may be missing.`}
+              </Text>
+            ) : null
+          }
           ListEmptyComponent={
-            <Text className="py-5">{links ? gt`No matching links.` : gt`No matching files.`}</Text>
+            links || !last?.hasMore ? (
+              <Text className="py-5">
+                {links ? gt`No matching links.` : gt`No matching files.`}
+              </Text>
+            ) : null
           }
           ListFooterComponent={
             last?.hasMore ? (

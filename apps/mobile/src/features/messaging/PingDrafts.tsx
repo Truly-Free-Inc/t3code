@@ -19,7 +19,7 @@ import { teamRelayEnvironment as relay } from "./messagingState";
 import type { MessageViewProps } from "./PingLater";
 import { PingTime } from "./PingTime";
 import { useDraftWriter } from "./usePingDraft";
-import { noDocument } from "./usePingMessages";
+import { noDocument, usePingDraftRows } from "./usePingMessages";
 
 export function PingDrafts(props: MessageViewProps & { environmentId: EnvironmentId }) {
   const {
@@ -33,7 +33,9 @@ export function PingDrafts(props: MessageViewProps & { environmentId: Environmen
   const scheduledItems = useAtomValue(
     scheduled ? relay.pingDocument(environmentId, "scheduled") : noDocument,
   );
-  const writer = useDraftWriter(environmentId);
+  const writer = useDraftWriter(environmentId, overview.me);
+  const { queue } = activity.drafts;
+  const current = usePingDraftRows(props.messages);
   const [selected, select] = useState<"drafts" | "sent" | "scheduled">("drafts");
   const tab = selected === "scheduled" && !scheduled ? "drafts" : selected;
   const [limit, more] = useState(30);
@@ -42,27 +44,12 @@ export function PingDrafts(props: MessageViewProps & { environmentId: Environmen
   );
   const tabs = { drafts: gt`Drafts`, scheduled: gt`Scheduled`, sent: gt`Sent` };
   const unsent = [
-    ...[
-      ...Object.values(writing ?? {}).filter((e) => !conflicts.has(e.id)),
-      ...Array.from(drafts ? conflicts : [], ([id, value]) => ({
-        id,
-        value,
-        updatedAt: value.updatedAt,
-      })),
-    ]
-      .sort((a, b) => b.updatedAt - a.updatedAt)
-      .flatMap(({ id, value, updatedAt }) =>
-        value
-          ? [
-              {
-                id,
-                ...draftDestination(id),
-                text: value.text || value.attachments.map((a) => a.name).join(", "),
-                stamp: updatedAt,
-              },
-            ]
-          : [],
-      ),
+    ...current.map(({ id, value }) => ({
+      id,
+      ...draftDestination(id),
+      text: value.text || value.attachments.map((a) => a.name).join(", "),
+      synced: true,
+    })),
     ...recent.drafts.flatMap((d) => {
       const id = draftId(d.key, d.rootId);
       if (drafts && !d.key.startsWith("c:")) return [];
@@ -71,7 +58,7 @@ export function PingDrafts(props: MessageViewProps & { environmentId: Environmen
           ...d,
           id,
           text: d.key.startsWith("c:") ? "" : activity.drafts.get(id)?.text,
-          stamp: null,
+          synced: false,
         },
       ];
     }),
@@ -137,11 +124,16 @@ export function PingDrafts(props: MessageViewProps & { environmentId: Environmen
                       next.delete(d.id);
                       return next;
                     });
-                  else if (d.stamp === null) activity.drafts.delete(d.id);
+                  else if (!d.synced) activity.drafts.delete(d.id);
                   else
-                    activity.drafts.queue.put(
-                      { id: d.id, value: null, expectedUpdatedAt: d.stamp },
+                    queue.put(
+                      {
+                        id: d.id,
+                        value: null,
+                        expectedUpdatedAt: writing?.[d.id]?.updatedAt ?? null,
+                      },
                       writer,
+                      queue.version(d.id),
                     );
                 }}
               />

@@ -1,4 +1,4 @@
-import { phoneDraftValue } from "../../../../../packages/client-runtime/src/state/pingMobileMessages";
+import { phoneDraftValue } from "@t3tools/client-runtime/state/ping-mobile-messages";
 import { useAtom, useAtomValue } from "@effect/atom-react";
 import {
   restoreDraft,
@@ -27,10 +27,11 @@ import { useEnvironmentScopeDenied } from "../../state/session";
 import { teamRelayEnvironment as relay, usePingFeatures } from "./messagingState";
 import { noDocument, phoneConflicts } from "./usePingMessages";
 
-export function useDraftWriter(environmentId: EnvironmentId) {
+// A retry must use the account that typed this draft, even after a sign-in change.
+export function useDraftWriter(environmentId: EnvironmentId, me: string) {
   const update = useAtomCommand(relay.updatePingState, { reportFailure: false });
   const save: SaveDrafts = async (changes) => {
-    const result = await update({ environmentId, input: { doc: "drafts", changes } });
+    const result = await update({ environmentId, input: { doc: "drafts", changes, me } });
     if (result._tag === "Success") return result.value.entries;
     const error = squashAtomCommandFailure(result);
     return isTeamRelayError(error) && (error.reason === "too-large" || error.reason === "conflict")
@@ -56,7 +57,7 @@ export function usePingDraft(
   const sync = edit === undefined && key.startsWith("g:") && on("drafts") && !denied;
   const id = wireDraftId(key);
   const queue = sync ? activity.drafts.queue : null;
-  const save = useDraftWriter(environmentId);
+  const save = useDraftWriter(environmentId, overview.me);
   const remote = useAtomValue(
     sync ? relay.pingDocument(environmentId, "drafts") : noDocument,
     (entries) => (entries === null ? undefined : (entries[id] ?? null)),

@@ -2,7 +2,7 @@ import { useLocation } from "@tanstack/react-router";
 import { useAtomValue } from "@effect/atom-react";
 import { pingGroupMentionsIn } from "@t3tools/client-runtime/state/ping-mentions";
 import { mentionedPubkeys } from "../teamRelayChat.logic";
-import { draftDestination } from "@t3tools/client-runtime/state/ping-drafts";
+import { currentDrafts, draftDestination } from "@t3tools/client-runtime/state/ping-drafts";
 import { editableMessage, localTimeInput } from "@t3tools/client-runtime/state/ping-later";
 import { pingActivity, pingScope, draftId } from "@t3tools/client-runtime/state/ping-sidebar";
 import type { PingScheduledMessage, PingStateEntry } from "@t3tools/contracts/pingState";
@@ -26,9 +26,11 @@ export function PingDraftsPage() {
 
 function Drafts({ environmentId, overview }: PageProps) {
   const gt = useGT();
-  const { drafts, scheduled, saveDrafts } = usePingActions(environmentId);
+  const { drafts, scheduled, saveDrafts } = usePingActions(environmentId, overview.me);
   const activity = useAtomValue(pingActivity(pingScope(environmentId, overview.me)));
   const recent = useSyncExternalStore(activity.subscribe, activity.read);
+  const { queue } = activity.drafts;
+  const unsaved = useSyncExternalStore(queue.subscribe, queue.changes);
   const entries = useAtomValue(
     drafts ? teamRelayEnvironment.pingDocument(environmentId, "drafts") : off,
   );
@@ -46,20 +48,12 @@ function Drafts({ environmentId, overview }: PageProps) {
     .filter((e) => e.value?.state === "sent")
     .sort((a, b) => b.updatedAt - a.updatedAt);
   const unsent = [
-    ...Object.values(entries ?? {})
-      .sort((a, b) => b.updatedAt - a.updatedAt)
-      .flatMap(({ id, value }) =>
-        value
-          ? [
-              {
-                id,
-                ...draftDestination(id),
-                text: value.text || value.attachments.map((file) => file.name).join(", "),
-                synced: true,
-              },
-            ]
-          : [],
-      ),
+    ...(entries ? currentDrafts(entries, unsaved) : []).map(({ id, value }) => ({
+      id,
+      ...draftDestination(id),
+      text: value.text || value.attachments.map((file) => file.name).join(", "),
+      synced: true,
+    })),
     ...recent.drafts.flatMap((item) => {
       if (drafts && !item.key.startsWith("c:")) return [];
       const id = draftId(item.key, item.rootId);
@@ -132,13 +126,14 @@ function Drafts({ environmentId, overview }: PageProps) {
                   size="sm"
                   onClick={() => {
                     if (item.synced)
-                      activity.drafts.queue.put(
+                      queue.put(
                         {
                           id: item.id,
                           value: null,
-                          expectedUpdatedAt: entries![item.id]!.updatedAt,
+                          expectedUpdatedAt: entries?.[item.id]?.updatedAt ?? null,
                         },
                         saveDrafts,
+                        queue.version(item.id),
                       );
                     else activity.drafts.delete(item.id);
                   }}

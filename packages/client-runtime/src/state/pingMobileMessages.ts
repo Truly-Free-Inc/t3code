@@ -6,7 +6,7 @@ import type {
 } from "@t3tools/contracts/pingState";
 import type { MessagingConversationPrefs } from "./teamRelayMessagingActions.ts";
 import { savedItem, setReminder } from "./pingLater.ts";
-import { toWireDraft, wireDraftId } from "./pingDrafts.ts";
+import { currentDrafts, toWireDraft, wireDraftId } from "./pingDrafts.ts";
 import type { PingDraft } from "./pingSidebar.ts";
 
 export function phoneLaterImport(
@@ -112,6 +112,7 @@ export function phoneAlarmPlan(
   pending: ReadonlySet<string>,
   now: number,
   limit: number,
+  quietUntil = 0,
 ) {
   const prefix = "ping-later:" + scope + ":";
   const cancel = new Set<string>();
@@ -130,13 +131,14 @@ export function phoneAlarmPlan(
       const entry = entries[id];
       if (
         entry &&
-        (entry.value?.state !== "in_progress" || entry.value.remindAt !== at) &&
+        (entry.value?.state !== "in_progress" || entry.value.remindAt !== at || at < quietUntil) &&
         pending.has(identifier)
       )
         cancel.add(identifier);
     }
   }
   let slots = limit;
+  const replaceable: { at: number; identifier: string }[] = [];
   // The account cleanup path removes every alarm. A different computer under the
   // same account may have no Later document, or only part of it, for a while.
   const computer = scope.slice(0, scope.lastIndexOf(',"') + 1);
@@ -154,6 +156,7 @@ export function phoneAlarmPlan(
       if (
         (!own && sameComputer) ||
         (own && entries === "off") ||
+        at < quietUntil ||
         (entries && entries !== "off" && (own || entry) && !unchanged) ||
         retained.has(key) ||
         local.get(id!) === at
@@ -163,20 +166,47 @@ export function phoneAlarmPlan(
       }
       // An OS alarm can be late. A host claim or the passing of its due time isn't a cancellation.
       retained.add(key);
+      // Only displace an alarm we can restore from this snapshot.
+      if (unchanged && !entry.value.notifiedBy && at > now && Number.isFinite(limit))
+        replaceable.push({ at, identifier });
     }
     slots--;
   }
+  replaceable.sort((a, b) => a.at - b.at);
   const schedule = upcoming
     .sort((a, b) => a.at - b.at)
     .flatMap((alarm) => {
-      if (local.get(alarm.id) === alarm.at || slots <= 0 || retained.has(alarm.id + ":" + alarm.at))
+      if (
+        alarm.at < quietUntil ||
+        local.get(alarm.id) === alarm.at ||
+        retained.has(alarm.id + ":" + alarm.at)
+      )
         return [];
+      if (slots <= 0) {
+        const last = replaceable.at(-1);
+        if (!last || last.at <= alarm.at) return [];
+        replaceable.pop();
+        cancel.add(last.identifier);
+        slots++;
+      }
       const identifier =
         entries === "off" ? "messaging-reminder:" + alarm.id : prefix + alarm.id + ":" + alarm.at;
       slots--;
       return pending.has(identifier) ? [] : [{ ...alarm, identifier }];
     });
   return { schedule, cancel: Array.from(cancel) };
+}
+
+// A conflict stays in front until the person chooses which draft to keep.
+export function phoneCurrentDrafts(
+  saved: PingStateEntries<"drafts"> | null,
+  pending: readonly PingStateChange<"drafts">[],
+  conflicts: ReadonlyMap<string, WireDraft>,
+) {
+  return currentDrafts(saved ?? {}, [
+    ...pending,
+    ...Array.from(conflicts, ([id, value]) => ({ id, value })),
+  ]);
 }
 
 // Undefined means the snapshot is still loading. A synced deletion must never revive the phone's import source.
