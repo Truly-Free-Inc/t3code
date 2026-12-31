@@ -305,7 +305,7 @@ export interface Ground {
   readonly spans?: Spans | undefined;
 }
 
-const spansOf = (words: ReadonlyArray<Word>): Spans | undefined => {
+export const spansOf = (words: ReadonlyArray<Word>): Spans | undefined => {
   const [first, ...rest] = words.flatMap(({ span }) => span ?? []);
   return first !== undefined && rest.length + 1 === words.length ? [first, ...rest] : undefined;
 };

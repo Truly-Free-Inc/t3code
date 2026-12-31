@@ -1,3 +1,8 @@
+import {
+  TandemSelfDiagnoseInput,
+  TandemSelfDiagnoseResult,
+} from "@t3tools/contracts/tandemSession";
+import * as Path from "effect/Path";
 import { McpAttachmentInput } from "../attachment/input.ts";
 import {
   GitRefName,
@@ -291,6 +296,33 @@ const ThreadLaunchWorkspaceStrategy = Schema.Union([
     ),
   }),
 ]);
+const launchDependencies = [
+  ...shared.dependencies,
+  ThreadLaunchService.ThreadLaunchService,
+  LaunchNotices.LaunchNotices,
+  ManagedProjectFolders.ManagedProjectFolders,
+  GitVcsDriver.GitVcsDriver,
+  FileSystem.FileSystem,
+  ServerConfig.ServerConfig,
+  ServerSettings.ServerSettingsService,
+  ProviderRegistry.ProviderRegistry,
+  DocumentText.DocumentText,
+  Digest.Digest,
+];
+export const TandemRepairToolkit = Toolkit.make(
+  Tool.make("tandem_self_diagnose", {
+    ...shared,
+    description:
+      "Check recent Tandem health without words or audio. Set repair only when the owner or their scheduled routine requests a fix. Starts an isolated Hub draft if warranted. Tell the owner if halted or a launch failed.",
+    parameters: TandemSelfDiagnoseInput,
+    success: TandemSelfDiagnoseResult,
+    dependencies: [...launchDependencies, Path.Path],
+  })
+    .annotate(Tool.Destructive, true)
+    .annotate(Tool.OpenWorld, true)
+    .annotate(McpSchema.EnabledWhen, McpInvocationContext.ownerThreadsWhileTandemLiveSessionOn),
+);
+
 const ThreadLaunchTool = Tool.make("t3_thread_launch", {
   ...shared,
   description:
@@ -356,19 +388,7 @@ const ThreadLaunchTool = Tool.make("t3_thread_launch", {
     status: Schema.NullOr(OrchestrationV2RunStatus),
     next: Schema.optional(Schema.String),
   }),
-  dependencies: [
-    ...shared.dependencies,
-    ThreadLaunchService.ThreadLaunchService,
-    LaunchNotices.LaunchNotices,
-    ManagedProjectFolders.ManagedProjectFolders,
-    GitVcsDriver.GitVcsDriver,
-    FileSystem.FileSystem,
-    ServerConfig.ServerConfig,
-    ServerSettings.ServerSettingsService,
-    ProviderRegistry.ProviderRegistry,
-    DocumentText.DocumentText,
-    Digest.Digest,
-  ],
+  dependencies: launchDependencies,
 })
   .annotate(Tool.Destructive, true)
   .annotate(Tool.OpenWorld, true);

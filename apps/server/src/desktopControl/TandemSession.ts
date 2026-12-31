@@ -60,6 +60,7 @@ import * as TandemRefusals from "./TandemRefusals.ts";
 import * as TandemRelevance from "./TandemRelevance.ts";
 import * as TandemReplies from "./TandemReplies.ts";
 import * as TandemScreenLine from "./TandemScreenLine.ts";
+import { launchTracker } from "./TandemSelfHealth.ts";
 import * as TandemSessionLog from "./TandemSessionLog.ts";
 import * as TandemStop from "./TandemStop.ts";
 import * as TandemTaskLedger from "./TandemTaskLedger.ts";
@@ -613,7 +614,9 @@ export const make = Effect.gen(function* () {
       beside ? "beside" : "main",
     );
     if (verdict === "says") return effects;
-    if (verdict !== "repeats") {
+    if (verdict === "repeats") {
+      yield* Effect.annotateCurrentSpan("repeatedReply", true);
+    } else {
       const now = yield* SubscriptionRef.get(state);
       const speaker = verdict.threadId && TandemBoardLogic.bubbleOfThread(now, verdict.threadId);
       // A call hears news of bubbles only, and a reply it can't be asked for again is not held back.
@@ -659,6 +662,7 @@ export const make = Effect.gen(function* () {
     yield* Ref.set(leftOut, words.words[was - 1 - words.dropped]?.source);
   });
 
+  const duplicateLaunch = launchTracker();
   const decide = Effect.fn("TandemSession.decide")(function* (input: Answer) {
     const { from } = input;
     // Before this adds any: what was rewritten so far can only undo older ones.
@@ -796,6 +800,21 @@ export const make = Effect.gen(function* () {
         onAll: from !== undefined || fromFallback?.about === "all",
       },
     ]);
+    const readWords = words.words.slice(0, Math.max(0, read.words - words.dropped));
+    const source = readWords.at(-1)?.source;
+    yield* Effect.annotateCurrentSpan({
+      ignoreOnly:
+        actions.length > 0 && actions.every(({ kind }) => kind === "ignore") && slip === undefined,
+      duplicateLaunch: applied.effects.some(
+        (effect) =>
+          effect.kind === "launch" &&
+          duplicateLaunch(
+            source,
+            nowMs,
+            TandemTranscript.spansOf(readWords.filter((word) => word.source === source)),
+          ),
+      ),
+    });
     yield* Effect.logInfo("tandem.decision", {
       id,
       rev: basis?.heard.rev,
@@ -805,7 +824,6 @@ export const make = Effect.gen(function* () {
     if (applied.state.board.listening === "sleeping") {
       yield* Ref.update(callWords, TandemReading.dozeOff);
     }
-    const readWords = words.words.slice(0, Math.max(0, read.words - words.dropped));
     const kinds = [...actions.map(({ kind }) => kind), ...(slip === undefined ? [] : ["slip"])];
     yield* Ref.update(told, (now) => TandemRelevance.answered(now, readWords, kinds));
     yield* handover.decided(board, applied.state.board, actions, read.words);

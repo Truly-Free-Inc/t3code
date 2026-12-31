@@ -249,6 +249,7 @@ export const make = Effect.gen(function* () {
       if (call === undefined) return;
       // Whoever asks from here on asks for the next call.
       yield* Queue.clear(nudge);
+      yield* Effect.annotateCurrentSpan("dropped", reason === DROPPED);
       yield* Effect.logInfo("tandem.call.ended", { callId: id, reason, live: call.live });
       yield* record("tandem.call.ended", {
         reason,

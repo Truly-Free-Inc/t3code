@@ -2523,7 +2523,10 @@ final class Listener {
     input.installTap(onBus: 0, bufferSize: 2048, format: inputFormat) { [weak self, weak engine] buffer, _ in
       guard let self, self.isActive(session) else { return }
       let answer = formats.takes(isExpected: buffer.format == converter.inputFormat, for: seconds(of: buffer))
-      if let report = loudnessLog.took(buffer, used: answer == .use) { MicrophoneWatch.write(report) }
+      if let report = loudnessLog.took(buffer, used: answer == .use) {
+        MicrophoneWatch.write(report)
+        self.audioQueue.async { reply(["event": "microphone", "droppedBuffers": report.dropped]) }
+      }
       if case .reopen(let withoutEchoCancelling) = answer {
         self.audioQueue.async {
           guard let engine, self.engine === engine else { return }
@@ -2624,6 +2627,7 @@ final class Listener {
     guard isActive(session), speech != nil else { return }
     do {
       try openEngineOnAudioQueue(for: session)
+      reply(["event": "microphone", "rebuilt": true])
     } catch {
       if attempt < Self.rebuildRetryDelays.count {
         scheduleRebuildOnAudioQueue(
