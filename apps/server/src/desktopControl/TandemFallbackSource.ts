@@ -6,6 +6,7 @@ import { CommandId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { TextGenerationError } from "@t3tools/contracts/git";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import { isProviderAvailable, type ServerProvider } from "@t3tools/contracts/server";
+import { TandemCallCard } from "@t3tools/contracts/tandemCall";
 import { TandemAction, TandemIntentSlip } from "@t3tools/contracts/tandemSession";
 import type { ProviderInstance, UnsavedChat } from "@t3tools/provider-core/server/driver";
 import { extractJsonObject } from "@t3tools/shared/schemaJson";
@@ -73,6 +74,8 @@ const fastModels = (providers: ReadonlyArray<ServerProvider>): ReadonlyArray<Mod
       return model === undefined ? [] : [{ instanceId: provider.instanceId, model: model.slug }];
     }),
   );
+
+const encodeCards = Schema.encodeSync(Schema.fromJsonString(Schema.Array(TandemCallCard)));
 
 const decode = Schema.decodeEffect(
   Schema.fromJsonString(
@@ -162,7 +165,7 @@ export const make = (
         yield* PubSub.publish(events, { kind: "asked", heard: now.heard });
         const startedAt = yield* Clock.currentTimeMillis;
         const text = yield* Effect.raceFirst(
-          chat.ask(askText(now.packet)).pipe(
+          chat.ask(`[cards] ${encodeCards(now.packet.cards)}\n\n${askText(now.packet)}`).pipe(
             Effect.timeoutOrElse({
               duration: first ? TOO_SLOW_TO_START : TOO_SLOW,
               orElse: () => Effect.fail(new FallbackError({ reason: "slow" })),

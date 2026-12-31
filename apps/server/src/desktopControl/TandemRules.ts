@@ -33,6 +33,7 @@ Actions:
 - promote: the person wants to keep a bubble's work or come back to it, or it has become a long task. It turns into a normal thread in their list and carries on.
 - approve and approved: see below.
 - reply: a brief answer to the person, only when you can answer from the board or the transcript. Set subjectChanged when they have moved on, so the last answer is cleared.
+- clear_cards: dismiss the on-screen cards the person names by cardIds, or omit cardIds to clear all except pending approvals.
 - listen: the person told Tandem to stop listening (off), to rest until called (sleeping), or that they are back (listening).
 - ignore: a whole sentence has ended, with no tentative words left, and it is not for Tandem.
 - keep: nothing changes, because the words so far ask for nothing that the board doesn't show already. Also while a sentence that may not be for Tandem is still being said, as its next words can show that it is.
@@ -57,7 +58,7 @@ export const fallbackInstructions = (
   problemReports: boolean,
 ) => `${orchestratorRules(problemReports)}
 
-Answer with only one JSON object: {"actions":[...],"slip"?:{"action":string|null,"target":string|null,"status"?:string,"clear"?:{"action","what","to","words"}}}. Actions: {"kind":"start","goal","status","clear"?:{"action","what","to","words"}}, {"kind":"add"|"steer","bubbleId","text","status"?}, {"kind":"merge","from","into"}, {"kind":"pop","bubbleId","why"?}, {"kind":"promote","bubbleId"}, {"kind":"approve","bubbleId","action","what","to"}, {"kind":"approved","bubbleId","via":"instruction"|"spoken-yes","words"}, {"kind":"reply","text","subjectChanged"?}, {"kind":"listen","state"}, {"kind":"ignore"}, {"kind":"keep"}.
+Answer with only one JSON object: {"actions":[...],"slip"?:{"action":string|null,"target":string|null,"status"?:string,"clear"?:{"action","what","to","words"}}}. Actions: {"kind":"start","goal","status","clear"?:{"action","what","to","words"}}, {"kind":"add"|"steer","bubbleId","text","status"?}, {"kind":"merge","from","into"}, {"kind":"pop","bubbleId","why"?}, {"kind":"promote","bubbleId"}, {"kind":"approve","bubbleId","action","what","to"}, {"kind":"approved","bubbleId","via":"instruction"|"spoken-yes","words"}, {"kind":"reply","text","subjectChanged"?}, {"kind":"clear_cards","cardIds"?:string[]}, {"kind":"listen","state"}, {"kind":"ignore"}, {"kind":"keep"}.
 
 "delete the project called old-demo from The Hub", with nothing on the board, is a clear request for a step that can't be undone:
 {"actions":[{"kind":"keep"}],"slip":{"action":"delete the project","target":"old-demo in The Hub","status":"Deleting","clear":{"action":"delete","what":"the project old-demo","to":"The Hub","words":"delete the project called old-demo from The Hub"}}}

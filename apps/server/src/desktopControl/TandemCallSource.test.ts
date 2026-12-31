@@ -34,6 +34,7 @@ import * as TandemReplyTurns from "./TandemReplyTurns.ts";
 import * as TandemRules from "./TandemRules.ts";
 import type * as TandemReading from "./TandemReading.ts";
 import * as TandemSession from "./TandemSession.ts";
+import { attachCards } from "./TandemSession.testkit.ts";
 import * as TandemSessionLog from "./TandemSessionLog.ts";
 import * as TandemSessionPill from "./TandemSessionPill.ts";
 
@@ -235,6 +236,30 @@ const none = <A>(queue: Queue.Dequeue<A>, before = 0) =>
     yield* Effect.yieldNow;
     assert.strictEqual(yield* Queue.size(queue), before);
   });
+
+it.effect("sends cards on hello and only changed snapshots through a call decision", () =>
+  Effect.gen(function* () {
+    const { session, joins, line, hears, decides } = yield* makeSession;
+    const cards = yield* attachCards(session);
+    yield* cards.notice("Loading");
+    const hello = yield* joins("c1");
+    assert.deepStrictEqual("hello" in hello && hello.hello.type === "hello" && hello.hello.cards, [
+      { id: "notice", kind: "notice", text: "Loading" },
+    ]);
+    yield* cards.notice("Loading");
+    yield* cards.notice("Ready");
+    assert.deepStrictEqual(yield* line("frame"), {
+      callId: "c1",
+      frame: { type: "cards", cards: [{ id: "notice", kind: "notice", text: "Ready" }] },
+    });
+    yield* hears("c1", 1, "clear the cards");
+    yield* decides("c1", "d1", 1, { kind: "clear_cards" });
+    assert.deepStrictEqual(yield* line("frame"), {
+      callId: "c1",
+      frame: { type: "cards", cards: [] },
+    });
+  }).pipe(Effect.scoped),
+);
 
 it.effect("gives the call the microphone only once the fallback has decided on what it heard", () =>
   Effect.gen(function* () {
@@ -595,7 +620,7 @@ it.effect("tells a new call nothing that was said under another account", () =>
   }).pipe(Effect.scoped),
 );
 
-it.effect("words and a screen from before an account change stay out of the new call's hello", () =>
+it.effect("keeps old speech, screen and cards out of the new account's call", () =>
   Effect.gen(function* () {
     const { session, call, reads, line, fallback, joins, hears, accountIs, grants } =
       yield* makeSession;
@@ -606,9 +631,11 @@ it.effect("words and a screen from before an account change stay out of the new 
       const said = yield* line("hello");
       assert.isTrue("hello" in said && said.hello.type === "hello");
       if (!("hello" in said) || said.hello.type !== "hello") return undefined;
-      return { recent: said.hello.recent, screen: said.hello.screen };
+      return { recent: said.hello.recent, screen: said.hello.screen, cards: said.hello.cards };
     });
     yield* accountIs(true);
+    const cards = yield* attachCards(session);
+    yield* cards.answer("Old balance", undefined);
     yield* session.screen(Effect.succeed("Mail"));
     yield* joins("c1");
     yield* hears("c1", 1, "don't open the bank's page");
@@ -636,8 +663,15 @@ it.effect("words and a screen from before an account change stay out of the new 
     assert.deepStrictEqual(yield* hello("c2"), {
       recent: "open the dashboard",
       screen: undefined,
+      cards: [],
     });
 
+    yield* cards.notice("Ready");
+    const current = [{ id: "notice", kind: "notice", text: "Ready" }] as const;
+    assert.deepStrictEqual(yield* line("frame"), {
+      callId: "c2",
+      frame: { type: "cards", cards: current },
+    });
     // The same screen again is news to this account's call.
     yield* session.screen(Effect.succeed("Bank"));
     assert.deepStrictEqual(yield* line("frame"), {
@@ -645,7 +679,11 @@ it.effect("words and a screen from before an account change stay out of the new 
       frame: { type: "screen", summary: "Bank" },
     });
     yield* call.take({ callId: "c2", state: "ended", reason: "dropped" });
-    assert.deepStrictEqual(yield* hello("c3"), { recent: "open the dashboard", screen: "Bank" });
+    assert.deepStrictEqual(yield* hello("c3"), {
+      recent: "open the dashboard",
+      screen: "Bank",
+      cards: current,
+    });
   }).pipe(Effect.scoped),
 );
 

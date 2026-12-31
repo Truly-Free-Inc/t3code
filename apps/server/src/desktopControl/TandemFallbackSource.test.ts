@@ -23,6 +23,7 @@ const situation: Effect.Effect<Situation> = Effect.succeed({
       queue: [],
       driving: null,
     },
+    cards: [{ id: "notice", kind: "notice", text: "Saved" }],
     settled: "",
     tentative: "open it",
     screen: undefined,
@@ -34,6 +35,7 @@ const situation: Effect.Effect<Situation> = Effect.succeed({
 const openSource = Effect.gen(function* () {
   const chats = yield* Queue.unbounded<void>();
   const questions = yield* Queue.unbounded<{
+    readonly prompt: string;
     readonly answer: Deferred.Deferred<string, TextGenerationError>;
     readonly cutOff: Deferred.Deferred<void>;
   }>();
@@ -42,10 +44,10 @@ const openSource = Effect.gen(function* () {
     () =>
       Queue.offer(chats, undefined).pipe(
         Effect.as({
-          ask: Effect.fnUntraced(function* () {
+          ask: Effect.fnUntraced(function* (prompt: string) {
             const answer = yield* Deferred.make<string, TextGenerationError>();
             const cutOff = yield* Deferred.make<void>();
-            yield* Queue.offer(questions, { answer, cutOff });
+            yield* Queue.offer(questions, { prompt, answer, cutOff });
             return yield* Deferred.await(answer).pipe(
               Effect.onInterrupt(() => Deferred.succeed(cutOff, undefined)),
             );
@@ -60,6 +62,18 @@ const openSource = Effect.gen(function* () {
   );
   return { source, chats, questions, decisions };
 });
+
+it.effect("shows the fallback current card ids and accepts clear_cards", () =>
+  Effect.gen(function* () {
+    const { source, questions, decisions } = yield* openSource;
+    yield* source.changed(false);
+    const { prompt, answer } = yield* Queue.take(questions);
+    assert.include(prompt, '[cards] [{"id":"notice","kind":"notice","text":"Saved"}]');
+    const decision: Answer = { actions: [{ kind: "clear_cards", cardIds: ["notice"] }] };
+    yield* Deferred.succeed(answer, JSON.stringify(decision));
+    assert.deepStrictEqual(yield* Queue.take(decisions), decision);
+  }).pipe(Effect.scoped),
+);
 
 it.effect("cuts off an answer when a correction arrives, and decides on the next one", () =>
   Effect.gen(function* () {

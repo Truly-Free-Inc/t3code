@@ -19,6 +19,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as PubSub from "effect/PubSub";
 import * as Ref from "effect/Ref";
+import type * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
@@ -34,6 +35,7 @@ import * as TandemBoardLogic from "./TandemBoard.ts";
 import * as TandemBubbleEvents from "./TandemBubbleEvents.ts";
 import * as TandemBubbles from "./TandemBubbles.ts";
 import * as TandemCallSource from "./TandemCallSource.ts";
+import type { SessionCards } from "./TandemCards.ts";
 import * as TandemConflict from "./TandemConflict.ts";
 import type { Answer, DecisionSource, Situation, SourceEvent } from "./TandemDecisionSource.ts";
 import * as TandemHandover from "./TandemHandover.ts";
@@ -101,6 +103,8 @@ export class TandemSession extends Context.Service<
       look: Effect.Effect<string | undefined>,
       utterance?: string,
     ) => Effect.Effect<void>;
+    /** Desktop control attaches the helper's cards after the session starts. */
+    readonly attachCards?: (cards: SessionCards) => Effect.Effect<void, never, Scope.Scope>;
     readonly joined?: (thread: TandemThreadPath.PillThread) => Effect.Effect<void>;
     /** A turn of the pill's thread ended, so the call may take the microphone now. */
     readonly turnEnded?: Effect.Effect<void>;
@@ -158,6 +162,8 @@ export const make = Effect.gen(function* () {
   const outputs = yield* PubSub.unbounded<SessionOutput>();
   const transcript = yield* Ref.make(TandemTranscript.EMPTY_TRANSCRIPT);
   const screenLine = yield* TandemScreenLine.make;
+  const surface = yield* Ref.make<SessionCards | undefined>(undefined);
+  const visible = Effect.flatMap(Ref.get(surface), (cards) => cards?.visible ?? Effect.succeed([]));
   const thread = yield* TandemThreadPath.make;
   const handover = yield* TandemHandover.make;
   const news = yield* Ref.make<ReadonlyArray<string>>([]);
@@ -330,6 +336,7 @@ export const make = Effect.gen(function* () {
         board: (yield* SubscriptionRef.get(state)).board,
         ...recent,
         screen: yield* screenLine.summary,
+        cards: yield* visible,
         thread: yield* thread.talk(fresh, shown),
         replied: yield* replies.lastSince(Math.max(stopNow.at, now - TandemTranscript.WINDOW_MS)),
         changed: stopNow.at > toldStop ? [STOPPED, ...changed] : changed,
@@ -443,6 +450,11 @@ export const make = Effect.gen(function* () {
         yield* tell(leftBoard(effect.entry));
         yield* log.append(effect.entry);
         return;
+      case "clear_cards": {
+        const cards = yield* Ref.get(surface);
+        if (cards !== undefined) yield* cards.clearDismissible(effect.cardIds);
+        return;
+      }
       case "reply":
       case "listen":
         yield* PubSub.publish(outputs, effect);
@@ -834,6 +846,7 @@ export const make = Effect.gen(function* () {
     ).pipe(Stream.changes),
     board: Effect.map(SubscriptionRef.get(state), ({ board }) => board),
     boards: SubscriptionRef.changes(state).pipe(Stream.map(({ board }) => board)),
+    cards: Effect.flatMap(Ref.get(surface), (cards) => cards?.forCall ?? Effect.succeed([])),
     start: Effect.gen(function* () {
       const open = yield* Ref.get(unread);
       if (open.mac !== undefined) return Option.none();
@@ -863,6 +876,7 @@ export const make = Effect.gen(function* () {
     }),
     accountChanged: Effect.gen(function* () {
       yield* Ref.update(accountChanges, (count) => count + 1);
+      yield* (yield* Ref.get(surface))?.accountChanged ?? Effect.void;
       const { words } = yield* Ref.get(transcript);
       const { lost } = yield* Ref.get(unread);
       const ids = [...words.map(({ source }) => source), ...(lost?.said ?? []).map(({ id }) => id)];
@@ -1229,6 +1243,14 @@ export const make = Effect.gen(function* () {
       const { path } = (yield* SubscriptionRef.get(state)).board;
       if (path === "thread") yield* Effect.andThen(thread.tryAgain, leaveThread);
       yield* source.warm;
+    }),
+    attachCards: Effect.fn("TandemSession.attachCards")(function* (cards) {
+      yield* Ref.set(surface, cards);
+      yield* Effect.addFinalizer(() => Ref.set(surface, undefined));
+      yield* cards.changes.pipe(
+        Stream.runForEach(() => call.syncCards),
+        Effect.forkScoped,
+      );
     }),
     joined: thread.joined,
     turnEnded: Effect.gen(function* () {

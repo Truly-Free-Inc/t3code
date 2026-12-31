@@ -177,6 +177,10 @@ export const TandemAction = Schema.Union([
      */
     complete: Schema.optionalKey(Schema.Boolean),
   }),
+  Schema.Struct({
+    kind: Schema.Literal("clear_cards"),
+    cardIds: Schema.optionalKey(Schema.Array(Schema.String)),
+  }),
   Schema.Struct({ kind: Schema.Literal("listen"), state: TandemListeningState }),
   Schema.Struct({ kind: Schema.Literal("ignore") }),
   Schema.Struct({ kind: Schema.Literal("keep") }),

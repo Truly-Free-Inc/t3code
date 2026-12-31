@@ -7,6 +7,7 @@ import * as Schema from "effect/Schema";
 import {
   TandemApproval,
   TandemBubbleState,
+  TandemCardKind,
   TandemDecision,
   TandemHeard,
   TandemListeningState,
@@ -62,6 +63,15 @@ export const TandemCallBubble = Schema.Struct({
 });
 export type TandemCallBubble = typeof TandemCallBubble.Type;
 
+/** What the orchestrator can refer to, without the helper's placement or approval details. */
+export const TandemCallCard = Schema.Struct({
+  id: Schema.String,
+  kind: TandemCardKind,
+  bubbleId: Schema.optionalKey(Schema.String),
+  text: Schema.String,
+});
+export type TandemCallCard = typeof TandemCallCard.Type;
+
 export const TandemCallClientFrame = Schema.Union([
   /** First frame, and again after every reconnect: a new connection remembers nothing. */
   Schema.Struct({
@@ -71,6 +81,7 @@ export const TandemCallClientFrame = Schema.Union([
     rules: Schema.String,
     listening: TandemListeningState,
     bubbles: Schema.Array(TandemCallBubble),
+    cards: Schema.optionalKey(Schema.Array(TandemCallCard)),
     screen: Schema.optionalKey(Schema.String),
     /** The last ~30 s of transcript, after a reconnect. */
     recent: Schema.optionalKey(Schema.String),
@@ -80,6 +91,8 @@ export const TandemCallClientFrame = Schema.Union([
      */
     reports: Schema.optionalKey(Schema.Array(Schema.Literals(["spoke", "shown"]))),
   }),
+  /** Replaces the whole list, including when the last card goes away. */
+  Schema.Struct({ type: Schema.Literal("cards"), cards: Schema.Array(TandemCallCard) }),
   /** The bubbles that changed or left since the last frame. */
   Schema.Struct({
     type: Schema.Literal("board"),
