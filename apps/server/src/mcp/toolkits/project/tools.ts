@@ -320,7 +320,7 @@ export const TandemRepairToolkit = Toolkit.make(
   })
     .annotate(Tool.Destructive, true)
     .annotate(Tool.OpenWorld, true)
-    .annotate(McpSchema.EnabledWhen, McpInvocationContext.ownerThreadsWhileTandemLiveSessionOn),
+    .annotate(McpSchema.EnabledWhen, McpInvocationContext.tandemRepairOwner),
 );
 
 const ThreadLaunchTool = Tool.make("t3_thread_launch", {

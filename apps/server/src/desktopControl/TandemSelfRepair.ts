@@ -13,6 +13,8 @@ import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
+import * as Semaphore from "effect/Semaphore";
+import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 
 import * as ServerConfig from "../config.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
@@ -31,24 +33,33 @@ type State = typeof State.Type;
 const decode = Schema.decodeUnknownEffect(Schema.fromJsonString(State));
 const reviewed = Schema.is(Schema.Struct({ result: Schema.Literal("reviewed") }));
 
-/** A normal end without the required structured result is not evidence of a reviewed fix. */
+type Attempt = Pick<NonNullable<ThreadManagement.ThreadManagementWaitResult["run"]>, "status"> & {
+  readonly output?: { readonly value: unknown } | undefined;
+};
+
+/** A completed turn may still owe the result of a delegated review or a restart. */
+export const settledOutcome = (wait: {
+  readonly timedOut: boolean;
+  readonly run: Attempt | null;
+  readonly resultRun?: Attempt;
+}) => {
+  if (wait.timedOut) return "running" as const;
+  const attempt = wait.resultRun ?? wait.run;
+  if (attempt?.status === "rolled_back") return "rolled_back" as const;
+  return attempt?.status === "completed" && reviewed(attempt.output?.value)
+    ? ("reviewed" as const)
+    : ("failed" as const);
+};
+
 export const outcome = Effect.fn("TandemSelfRepair.outcome")(function* (run: Run) {
   const threads = yield* ThreadManagement.ThreadManagementService;
-  const { runs } = yield* threads.getProjectThreadRecords(run, ["runs"], { runIds: [run.runId] });
-  const attempt = runs.find(({ id }) => id === run.runId);
-  switch (attempt?.status) {
-    case "completed":
-      return reviewed(attempt.output?.value) ? ("reviewed" as const) : ("failed" as const);
-    case "rolled_back":
-      return "rolled_back" as const;
-    case "failed":
-    case "interrupted":
-    case "cancelled":
-    case undefined:
-      return "failed" as const;
-    default:
-      return "running" as const;
-  }
+  return settledOutcome(
+    yield* threads.waitForThread({
+      ...run,
+      untilDelegatedWorkSettled: true,
+      timeoutMs: 1,
+    }),
+  );
 });
 
 const hubOrigin =
@@ -61,6 +72,7 @@ export const hubProject = Effect.fn("TandemSelfRepair.hubProject")(function* () 
     const page: { projects: readonly HubProject[]; nextCursor: number | null } =
       yield* projects.listPage({ cursor, limit: 100 });
     for (const project of page.projects) {
+      if (project.archivedAt != null || project.deletedAt != null) continue;
       const identity = project.repositoryIdentity;
       if (
         (identity?.origin?.canonicalKey ?? identity?.canonicalKey)?.toLowerCase() !==
@@ -79,6 +91,7 @@ export const hubProject = Effect.fn("TandemSelfRepair.hubProject")(function* () 
             Effect.map(
               ({ stdout, stdoutTruncated }) => !stdoutTruncated && hubOrigin.test(stdout.trim()),
             ),
+            Effect.orElseSucceed(() => false),
           ),
       );
       if (matches.every(Boolean)) return project.id;
@@ -88,9 +101,19 @@ export const hubProject = Effect.fn("TandemSelfRepair.hubProject")(function* () 
   return yield* Effect.fail("Hub project unavailable" as const);
 });
 
-const request = (report: TandemHealthReport) => ({
+export const target = Effect.fn("TandemSelfRepair.target")(function* () {
+  const projectId = yield* hubProject();
+  const providers = yield* (yield* ProviderRegistry.ProviderRegistry).getProviders;
+  const models = providers.find((p) => p.instanceId === "codex")?.models ?? [];
+  const model = models.find((m) => m.isDefault)?.slug ?? models[0]?.slug ?? DEFAULT_MODEL;
+  return { projectId, model };
+});
+
+type Target = { readonly projectId: ProjectId; readonly model: string };
+const request = (report: TandemHealthReport, { projectId, model }: Target) => ({
+  projectId,
   title: "Investigate Tandem health",
-  modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: DEFAULT_MODEL },
+  modelSelection: { instanceId: ProviderInstanceId.make("codex"), model },
   workspaceStrategy: {
     type: "worktree" as const,
     baseRef: GitRefName.make("origin/main"),
@@ -129,8 +152,11 @@ const tail = (file: string, limit: number) =>
     ),
   );
 
-export const run = Effect.fn("TandemSelfRepair.run")(function* <R, E, R2, E2>(
+const reservations = Semaphore.makeUnsafe(1);
+
+export const run = Effect.fn("TandemSelfRepair.run")(function* <R, E, R2, E2, R3, E3>(
   repair: boolean,
+  resolve: Effect.Effect<Target, E3, R3>,
   launch: (input: ReturnType<typeof request>) => Effect.Effect<Run, E, R>,
   check: (run: Run) => Effect.Effect<"running" | "failed" | "rolled_back" | "reviewed", E2, R2>,
   alert: Effect.Effect<void>,
@@ -180,9 +206,10 @@ export const run = Effect.fn("TandemSelfRepair.run")(function* <R, E, R2, E2>(
         }
         if (!repair || report.anomalies.length === 0 || result().breaker !== "ready")
           return result();
+        const destination = yield* resolve;
         state = { ...state, lastAttempt: now, pending: "starting" };
         yield* save(state);
-        const started = yield* launch(request(report)).pipe(Effect.option);
+        const started = yield* launch(request(report, destination)).pipe(Effect.option);
         if (Option.isNone(started)) {
           state = { ...Health.finish(state, "failed"), pending: null };
         } else {
@@ -194,5 +221,8 @@ export const run = Effect.fn("TandemSelfRepair.run")(function* <R, E, R2, E2>(
         return result(Option.isSome(started));
       }),
     () => fs.remove(lock).pipe(Effect.orDie),
+  ).pipe(
+    reservations.withPermits(1),
+    Effect.tapError((error) => (error === "Hub project unavailable" ? Effect.void : alert)),
   );
 });

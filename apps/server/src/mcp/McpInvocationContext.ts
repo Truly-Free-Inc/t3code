@@ -367,6 +367,9 @@ export const ownerThreadsWhileTandemLiveSessionOn = (): boolean => {
   return scope === undefined || (ownerThreadsOnly() && scope.tandemLiveSession === true);
 };
 
+export const tandemRepairOwner = (): boolean =>
+  hiddenFromSubagents() && ownerThreadsWhileTandemLiveSessionOn();
+
 /** `ownerThreadsOnly`, while problem reports are on. Discovery only: the service refuses too. */
 export const ownerThreadsWhileProblemReportsOn = (): boolean => {
   const fiber = Fiber.getCurrent();

@@ -3151,6 +3151,8 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
   const openLauncher = ready.pipe(Effect.andThen(helper.openLauncher));
 
   const pingPill = Effect.fn("DesktopControl.pingPill")(function* (text: string) {
+    const cards = yield* cardsNow;
+    if (cards !== undefined) return yield* cards.notice(text).pipe(Effect.ignore);
     const target = yield* Ref.get(session);
     if (target === undefined) return;
     yield* turns.ping(target, text);

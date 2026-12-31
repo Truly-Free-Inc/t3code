@@ -32,6 +32,22 @@ const mic = (droppedBuffers: number, age: number) =>
   span("Tandem.microphone", { droppedBuffers }, age);
 
 describe("Tandem self health", () => {
+  it("waits for delegated review and follows the final result across a restart", () => {
+    const completed = { status: "completed" as const };
+    const reviewed = { ...completed, output: { value: { result: "reviewed" } } };
+    expect(Repair.settledOutcome({ timedOut: true, run: completed })).toBe("running");
+    expect(Repair.settledOutcome({ timedOut: false, run: completed })).toBe("failed");
+    expect(
+      Repair.settledOutcome({ timedOut: false, run: { status: "cancelled" }, resultRun: reviewed }),
+    ).toBe("reviewed");
+    expect(
+      Repair.settledOutcome({
+        timedOut: false,
+        run: reviewed,
+        resultRun: { status: "rolled_back" },
+      }),
+    ).toBe("rolled_back");
+  });
   it("projects only closed signatures and counts, even with hostile attributes, ids and errors", () => {
     const traces = [
       ...series(3, (age) => span("Tandem.helperEnded", { how: "exited" }, age)),
@@ -125,6 +141,7 @@ it.effect(
       const check = (repair: boolean) =>
         Repair.run(
           repair,
+          Effect.succeed({ projectId: ProjectId.make("project:test"), model: "gpt-5.4" }),
           (input) => {
             requests.push(JSON.stringify(input));
             return requests.length > 1
@@ -170,6 +187,16 @@ it.effect(
       expect(yield* fs.readFileString(state)).not.toContain(marker);
       yield* fs.writeFileString(state, "{");
       expect(yield* Effect.isFailure(check(true))).toBe(true);
+      expect(alerts).toBe(2);
+      yield* fs.writeFileString(
+        state,
+        JSON.stringify({ lastAttempt: now, failures: 0, pending: "starting" }),
+      );
+      yield* fs.makeDirectory(state + ".lock");
+      expect(yield* Effect.isFailure(check(true))).toBe(true);
+      yield* fs.remove(state + ".lock");
+      expect((yield* check(true)).breaker).toBe("halted");
+      expect(alerts).toBe(4);
       expect(requests).toHaveLength(2);
     }).pipe(
       Effect.provide(

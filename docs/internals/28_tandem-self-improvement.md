@@ -23,7 +23,7 @@ matching evidence. This does not enable [telemetry](27_tandem-telemetry.md), upl
 ## 2. Reproduce in isolation
 
 Only `repair: true` asks for work. The live owner thread needs orchestration access and a mode
-that permits work. Linked work, bots and outside clients cannot invoke the tool. A bubble uses
+that permits work. Linked work, delegated children, bots and outside clients cannot invoke the tool. A bubble uses
 the existing send approval. The [repair service](../../apps/server/src/desktopControl/TandemSelfRepair.ts)
 checks the registered Hub project's fetch and push origin and launches Codex with the caller's
 limits from `origin/main`. No caller-supplied prompt, project, model or path enters the job.
@@ -60,7 +60,8 @@ the same guarded rollout and rollback. A promoted adapter never changes the gate
   audio, hashes of words, identifiers, secrets or error text go to a PR or evaluation.
 - One outstanding repair and at most one attempt per hour across **all** signatures on this
   host. Reserve before launch. Keep the time, failure count and local run reference across
-  restarts. Reconcile on completion and before the next attempt. Missing structured success,
+  restarts. Follow restarts and wait for delegated review before charging an attempt.
+  Reconcile on completion and before the next attempt. Missing structured success,
   failed launches, interrupted runs and rollbacks charge the budget.
 - Two failures halt automatic work and alert the active pill. The tool also returns the halt
   to the routine. An ambiguous launch or unreadable state fails closed. Only an operator who

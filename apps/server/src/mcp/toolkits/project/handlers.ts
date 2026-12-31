@@ -910,6 +910,16 @@ const makeLaunchesThread = (capturedLocalFs: CapturedLocalFs) => {
   };
 };
 
+// Neither filesystem errors nor malformed local state belong in a model's context.
+const repairFailure = (error: unknown) =>
+  new OrchestratorMcpFailure({
+    code: "orchestration_error",
+    message:
+      error === "Hub project unavailable"
+        ? "Tandem needs an active Hub project with Truly-Free-Inc/t3code as its fetch and push origin."
+        : "Tandem could not verify the repair state. Check the reservation and lock before retrying.",
+  });
+
 export const layerSelfRepair = (alert: Effect.Effect<void>) =>
   McpToolAccess.toLayer(
     TandemRepairToolkit,
@@ -925,6 +935,7 @@ export const layerSelfRepair = (alert: Effect.Effect<void>) =>
                   Effect.mapError(unavailable),
                 );
               if (
+                scope.thread?.subagent === true ||
                 scope.capabilities.has("bot") ||
                 !settings.enableDesktopControl ||
                 !settings.tandemLiveSession ||
@@ -941,15 +952,14 @@ export const layerSelfRepair = (alert: Effect.Effect<void>) =>
                 path: Option.some(yield* Path.Path),
                 fileSystem: Option.some(yield* FileSystem.FileSystem),
               });
+              const target = TandemSelfRepair.target();
               return yield* TandemSelfRepair.run(
                 repair === true,
+                target,
                 (request) =>
                   Effect.gen(function* () {
-                    const projectId = yield* TandemSelfRepair.hubProject();
-                    const started = yield* launch(
-                      { ...request, projectId },
-                      { ...limits, linkOrigin: undefined },
-                    );
+                    const { projectId } = request;
+                    const started = yield* launch(request, { ...limits, linkOrigin: undefined });
                     if (started.runId === null) return yield* unavailable();
                     const run = { projectId, threadId: started.threadId, runId: started.runId };
                     yield* threads
@@ -962,6 +972,7 @@ export const layerSelfRepair = (alert: Effect.Effect<void>) =>
                         Effect.andThen(
                           TandemSelfRepair.run(
                             false,
+                            target,
                             () => Effect.never,
                             TandemSelfRepair.outcome,
                             alert,
@@ -974,7 +985,7 @@ export const layerSelfRepair = (alert: Effect.Effect<void>) =>
                   }),
                 TandemSelfRepair.outcome,
                 alert,
-              ).pipe(Effect.mapError(unavailable));
+              ).pipe(Effect.mapError(repairFailure));
             }),
           ),
         ),

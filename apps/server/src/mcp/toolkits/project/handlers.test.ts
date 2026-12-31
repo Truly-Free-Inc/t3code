@@ -2175,6 +2175,30 @@ it.effect(
           expect(
             yield* invoke({ ...ctx, capabilities: new Set(["orchestration", "bot"]) }),
           ).toMatchObject({ code: "capability_denied" });
+          expect(yield* invoke({ ...ctx, capabilities: new Set() })).toMatchObject({
+            code: "capability_denied",
+          });
+          expect(
+            yield* invoke({ ...ctx, thread: { ...ctx.thread!, subagent: true } }),
+          ).toMatchObject({ code: "capability_denied" });
+          expect(launched).toHaveLength(0);
+          const remote = (args: string[]) =>
+            git.execute({ cwd: workspaceRoot, operation: "test.remote", args });
+          yield* remote([
+            "remote",
+            "set-url",
+            "--push",
+            "origin",
+            "https://github.com/other/t3code",
+          ]);
+          expect(yield* invoke(ctx)).toMatchObject({ code: "orchestration_error" });
+          yield* remote([
+            "remote",
+            "set-url",
+            "--push",
+            "origin",
+            "https://github.com/Truly-Free-Inc/t3code",
+          ]);
           expect(launched).toHaveLength(0);
           expect(yield* invoke(ctx)).toMatchObject({ launched: true, breaker: "running" });
         });
