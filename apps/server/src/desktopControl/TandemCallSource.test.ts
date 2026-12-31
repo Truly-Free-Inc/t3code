@@ -21,6 +21,7 @@ import * as TestClock from "effect/testing/TestClock";
 
 import * as DecisionEngine from "../bots/DecisionEngine.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import * as TandemTelemetry from "../telemetry/TandemTelemetry.ts";
 import * as TandemApprovals from "./TandemApprovals.ts";
 import * as TandemBubbles from "./TandemBubbles.ts";
 import * as TandemCallClient from "./TandemCallClient.ts";
@@ -1066,6 +1067,7 @@ const clearly = (what?: string, words = "send it to Sam"): ReadonlyArray<TandemA
   ask(what),
   { kind: "approved", bubbleId: "b1", via: "instruction", words },
 ];
+const KEEP: TandemAction = { kind: "keep" };
 const yes = (bubbleId = "b1"): TandemAction => ({
   kind: "approved",
   bubbleId,
@@ -1313,6 +1315,89 @@ it.effect("an instruction the call is still hearing is approved as it ended", ()
     yield* hears("c1", 4, "send Sam the spring notes", { utterance: 2, final: true });
     assert.deepStrictEqual(yield* told, ["[Approved by the user] send (Sam): The spring notes"]);
   }).pipe(Effect.scoped),
+);
+
+it.effect.each(["approves", "keeps", "drops"] as const)(
+  "the call decides again once a sentence has ended that it approved a part of: it %s",
+  (how) =>
+    Effect.gen(function* () {
+      const { hears, decides, told, session, report, drops, news, step } = yield* texting;
+      const question = Effect.map(session.board, ({ bubbles }) => bubbles[0]!.approval);
+      yield* hears("c1", 2, "send it to Sam please", { utterance: 2, settled: 4 });
+      yield* decides("c1", "d2", 2, ...clearly());
+      yield* hears("c1", 3, "send it to Sam please", { utterance: 2, final: true });
+      assert.deepStrictEqual(yield* told, []);
+      assert.isUndefined(yield* question);
+      assert.include((yield* report).text, "send it to Sam please");
+      if (how === "drops") {
+        yield* drops;
+        assert.include((yield* Queue.takeAll(news)).join(), "send it to Sam please");
+      } else {
+        yield* decides("c1", "d3", 3, ...(how === "approves" ? clearly() : [KEEP]));
+      }
+      assert.deepStrictEqual(yield* told, how === "approves" ? [GIVEN] : []);
+      if (how === "approves") return;
+      assert.isTrue((yield* question) !== undefined && (yield* question)!.approved === undefined);
+      assert.strictEqual(yield* step(), "refused");
+    }).pipe(Effect.scoped),
+);
+
+it.effect.each(["approves", "keeps"] as const)(
+  "a sentence that ends with the microphone off costs the call nothing: the fallback %s",
+  (how) =>
+    Effect.gen(function* () {
+      const { hears, decides, told, session, fallback, news } = yield* texting;
+      yield* hears("c1", 2, "send it to Sam please", { utterance: 2, settled: 4 });
+      yield* decides("c1", "d2", 2, ...clearly());
+      yield* session.listens("off");
+      yield* hears("c1", 3, "send it to Sam please", { utterance: 2, final: true });
+      assert.include((yield* Queue.takeAll(news)).join(), "send it to Sam please");
+      yield* TestClock.adjust("11 seconds");
+      assert.strictEqual((yield* session.board).path, "call");
+      yield* fallback({ actions: how === "approves" ? clearly() : [KEEP] });
+      assert.deepStrictEqual(yield* told, how === "approves" ? [GIVEN] : []);
+      const { approval } = (yield* session.board).bubbles[0]!;
+      assert.strictEqual(approval?.approved !== undefined, how === "approves");
+      assert.isDefined(approval);
+    }).pipe(Effect.scoped),
+);
+
+it.effect.each(["by click", "by voice"] as const)(
+  "a No %s holds when the call then approves the step from what was said before it",
+  (how) =>
+    Effect.gen(function* () {
+      const { hears, decides, told, step, session, approvals, launched } = yield* texting;
+      yield* hears("c1", 2, "send it to Sam", { utterance: 2, final: true });
+      yield* decides("c1", "d2", 2, ask());
+      const clear = (words: string) => ({
+        kind: "start" as const,
+        goal: "Tell Sam",
+        clear: { ...SEND_SAM, words },
+      });
+      if (how === "by click") {
+        yield* approvals.declined((yield* session.board).bubbles[0]!.approval!.id);
+        yield* decides("c1", "d3", 2, ...clearly());
+        assert.strictEqual(yield* step(), "refused");
+      } else {
+        yield* hears("c1", 3, "no don't", { utterance: 3, final: true });
+        yield* decides("c1", "d3", 3, { kind: "pop", bubbleId: "b1" });
+        yield* decides("c1", "d4", 3, clear("send it to Sam"));
+        yield* Queue.take(launched);
+      }
+      yield* TestClock.adjust("5 seconds");
+      assert.deepStrictEqual(yield* told, []);
+      assert.isUndefined((yield* session.board).bubbles[0]!.approval?.approved);
+      // Asked for once more, it goes out.
+      yield* hears("c1", 4, "okay send it to Sam", { utterance: 4, final: true });
+      if (how === "by click") yield* decides("c1", "d5", 4, ...clearly());
+      else {
+        yield* decides("c1", "d5", 4, clear("send it to Sam"));
+        yield* Queue.take(launched);
+      }
+      yield* TestClock.adjust("1 second");
+      const { bubbles } = yield* session.board;
+      assert.isDefined(bubbles.at(-1)!.approval?.approved);
+    }).pipe(Effect.scoped),
 );
 
 it.effect("a request that the call heard go on into something else sends nothing", () =>
@@ -2186,13 +2271,14 @@ it.effect.each(["the call pops it", "the user declines it"] as const)(
       const clear = { ...SEND_SAM, words: "yes" };
       yield* decides("c1", "d4", 2, { kind: "start", goal: "Tell Sam", clear });
       yield* Queue.take(launched);
-      assert.strictEqual(yield* Queue.size(meantAsked), 1);
+      // Their No came after it, so it is no answer to anything any more.
+      assert.strictEqual(yield* Queue.size(meantAsked), how === "the call pops it" ? 1 : 0);
       assert.deepStrictEqual(yield* told, []);
       assert.isUndefined((yield* session.board).bubbles.at(-1)!.approval?.approved);
     }).pipe(Effect.scoped),
 );
 
-it.effect("a yes said before a No on the card, and heard after it, is asked about too", () =>
+it.effect("a yes said before a No on the card, and heard after it, is no answer", () =>
   Effect.gen(function* () {
     const { hears, decides, told, meant, meantAsked, launched, session, approvals } =
       yield* texting;
@@ -2206,7 +2292,7 @@ it.effect("a yes said before a No on the card, and heard after it, is asked abou
     const clear = { ...SEND_SAM, words: "yes" };
     yield* decides("c1", "d3", 2, { kind: "start", goal: "Tell Sam", clear });
     yield* Queue.take(launched);
-    assert.strictEqual(yield* Queue.size(meantAsked), 1);
+    assert.strictEqual(yield* Queue.size(meantAsked), 0);
     assert.deepStrictEqual(yield* told, []);
     assert.isUndefined((yield* session.board).bubbles.at(-1)!.approval?.approved);
   }).pipe(Effect.scoped),
@@ -2501,4 +2587,31 @@ it("mentions problem reports in the live rules only while they are on", () => {
     assert.lengthOf(rules(true).split(TandemRules.REPORTS_ARE_FOR_TANDEM), 2);
     assert.strictEqual(rules(true).replace(TandemRules.REPORTS_ARE_FOR_TANDEM, ""), rules(false));
   }
+});
+
+it.effect("records a call from being asked for to its end, and how fast it decided", () => {
+  const events: Parameters<typeof TandemTelemetry.layerTest>[0] = [];
+  return Effect.gen(function* () {
+    const { call, grants, joins, hears, decides } = yield* makeSession;
+    yield* joins("c1");
+    yield* hears("c1", 1, "open the dashboard", { quietMs: 300 });
+    yield* TestClock.adjust("200 millis");
+    yield* decides("c1", "d1", 1, start("Open the dashboard"));
+    yield* TestClock.adjust("1 second");
+    yield* Queue.offer(grants, { granted: false, reason: "busy" });
+    yield* call.take({ callId: "c1", state: "ended", reason: "It said: text Alex" });
+    yield* TestClock.adjust("1 second");
+    const of = (event: string) =>
+      events.filter((one) => one.event === event).map(({ properties }) => properties);
+    assert.deepStrictEqual(of("tandem.call.asked"), [
+      { granted: true, ms: 0 },
+      { granted: false, reason: "busy", ms: 0 },
+    ]);
+    assert.deepStrictEqual(of("tandem.decision"), [
+      { source: "call", outcome: "decided", ms: 200, sinceSpeechMs: 500 },
+    ]);
+    assert.deepStrictEqual(of("tandem.call.ended"), [
+      { reason: "dropped", live: true, durationMs: 1_201 },
+    ]);
+  }).pipe(Effect.scoped, Effect.provide(TandemTelemetry.layerTest(events)));
 });

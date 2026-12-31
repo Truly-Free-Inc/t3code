@@ -8,6 +8,7 @@ import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
+import * as TandemTelemetry from "../telemetry/TandemTelemetry.ts";
 import type { Answer, Situation } from "./TandemDecisionSource.ts";
 import * as TandemFallbackSource from "./TandemFallbackSource.ts";
 
@@ -170,3 +171,37 @@ it.effect("reads an answer that says it has no slip", () =>
     });
   }).pipe(Effect.scoped),
 );
+
+it.effect("records what became of each question, and never what a provider said", () => {
+  const events: Parameters<typeof TandemTelemetry.layerTest>[0] = [];
+  return Effect.gen(function* () {
+    const { source, questions, decisions } = yield* openSource;
+    yield* source.changed(false);
+    yield* Queue.take(questions);
+    yield* TestClock.adjust("400 millis");
+    yield* source.changed(true);
+    yield* TestClock.adjust("1 second");
+    yield* Deferred.succeed((yield* Queue.take(questions)).answer, '{"actions":[]}');
+    yield* Queue.take(decisions);
+    yield* source.changed(false);
+    yield* TestClock.adjust("1 second");
+    yield* Deferred.succeed((yield* Queue.take(questions)).answer, "Sure, texting Alex.");
+    yield* source.changed(false);
+    yield* TestClock.adjust("1 second");
+    yield* Deferred.fail(
+      (yield* Queue.take(questions)).answer,
+      new TextGenerationError({ operation: "unsavedChat", detail: "Could not text Alex." }),
+    );
+    yield* Queue.take(questions);
+    assert.deepStrictEqual(
+      events.map(({ event, properties }) => [event, properties["outcome"], properties["reason"]]),
+      [
+        ["tandem.decision", "overtaken", undefined],
+        ["tandem.decision", "decided", undefined],
+        ["tandem.decision", "undecided", undefined],
+        ["tandem.decision", "failed", "provider-error"],
+      ],
+    );
+    assert.strictEqual(events[0]?.properties["ms"], 400);
+  }).pipe(Effect.scoped, Effect.provide(TandemTelemetry.layerTest(events)));
+});
