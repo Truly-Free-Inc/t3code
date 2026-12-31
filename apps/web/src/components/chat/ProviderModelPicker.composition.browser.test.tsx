@@ -13,7 +13,13 @@ import { ProviderModelPicker } from "./ProviderModelPicker";
 
 const instanceId = ProviderInstanceId.make("codex");
 
-function Picker({ keybindings = [] }: { keybindings?: ResolvedKeybindingsConfig }) {
+function Picker({
+  keybindings = [],
+  onToggleModel,
+}: {
+  keybindings?: ResolvedKeybindingsConfig;
+  onToggleModel?: (instance: ProviderInstanceId, model: string) => void;
+}) {
   const [model, setModel] = useState("original");
   return (
     <>
@@ -51,20 +57,26 @@ function Picker({ keybindings = [] }: { keybindings?: ResolvedKeybindingsConfig 
           ])
         }
         settingLabel="Fallback model"
+        {...(onToggleModel ? { onToggleModel } : {})}
         onInstanceModelChange={(_, selected) => setModel(selected)}
       />
     </>
   );
 }
 
-it("keeps composition keys out of model selection and dismissal", async () => {
+it("keeps composition, modified and repeated keys out of model selection and dismissal", async () => {
   await using screen = await render(<Picker />);
   await page.getByRole("button", { name: "Fallback model: Original model" }).click();
   const search = page.getByPlaceholder("Search models...");
   await search.fill("Target");
   await expect.element(page.getByRole("option", { name: /Target model/ })).toBeVisible();
 
-  for (const nativeEvent of [{ isComposing: true }, { keyCode: 229 }]) {
+  for (const nativeEvent of [
+    { isComposing: true },
+    { keyCode: 229 },
+    { ctrlKey: true },
+    { repeat: true },
+  ]) {
     for (const key of ["Enter", "Escape"]) {
       const event = new KeyboardEvent("keydown", {
         key,
@@ -183,6 +195,17 @@ it("names every provider in the rail, including one drawn with the generic ACP m
   const tooltip = page.getByText("Replay (dev)", { exact: true });
   await expect.element(tooltip).toBeVisible();
   expect(tooltip.element().closest('[data-slot="tooltip-popup"]')).not.toBeNull();
+});
+
+it("toggles the highlighted model with Shift+Enter", async () => {
+  const onToggleModel = vi.fn();
+  await using _screen = await render(<Picker onToggleModel={onToggleModel} />);
+  await page.getByRole("button", { name: "Fallback model: Original model" }).click();
+  const search = page.getByPlaceholder("Search models...");
+  await search.fill("Target");
+  await userEvent.keyboard("{Shift>}{Enter}{/Shift}");
+  expect(onToggleModel).toHaveBeenCalledExactlyOnceWith(instanceId, "target");
+  await expect.element(search).toBeVisible();
 });
 
 it("locks background scroll on the owning pop-out window instead of the main window", async () => {

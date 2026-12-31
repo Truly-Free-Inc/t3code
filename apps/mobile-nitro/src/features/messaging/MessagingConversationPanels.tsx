@@ -9,6 +9,7 @@ import {
   type MessagingConversationPrefs,
 } from "@t3tools/client-runtime/state/team-relay-messaging-actions";
 import { personPresence } from "@t3tools/client-runtime/state/team-relay-presence";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { MessagingConversationNotify } from "@t3tools/contracts/settings";
 import type {
   TeamRelayChatChannel,
@@ -16,7 +17,7 @@ import type {
   TeamRelayChatSearchHit,
 } from "@t3tools/contracts/teamRelayChat";
 import { msg } from "gt-i18n";
-import { useState } from "react";
+import { useEffect, useEffectEvent, useState } from "react";
 import { Text, TextInput, View } from "nitro-ui-renderer";
 
 import { useMessages } from "../../i18n/messages.ts";
@@ -25,9 +26,12 @@ import { Pressable } from "../../ui/Pressable.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { Switch } from "../../ui/Switch.tsx";
 import { useTheme } from "../../ui/theme.ts";
+import { PingChannelControlsSection, PingWebhooksSection } from "./PingChannelAdminPanels.tsx";
+import { canCreateChannelWebhook } from "./pingSidebarStorage.logic.ts";
 
 /** Overlay panel for Ping conversation settings (mute, pin, notifications, search, members). */
 export function ConversationSettingsPanel(props: {
+  readonly environmentId: EnvironmentId;
   readonly title: string;
   readonly conversationKey: string;
   readonly kind: TeamRelayChatChannel["kind"] | "confidential";
@@ -36,6 +40,10 @@ export function ConversationSettingsPanel(props: {
   readonly live: TeamRelayLiveState | null;
   readonly presenceNow: number;
   readonly prefs: MessagingConversationPrefs;
+  readonly isMutedOverride?: boolean;
+  readonly isPinnedOverride?: boolean;
+  readonly syncedMuteOnly?: boolean;
+  readonly initialSearchQuery?: string;
   readonly onClose: () => void;
   readonly onToggleMute: () => void;
   readonly onTogglePin: () => void;
@@ -44,9 +52,9 @@ export function ConversationSettingsPanel(props: {
 }) {
   const m = useMessages();
   const theme = useTheme();
-  const [query, setQuery] = useState("");
+  const [query, setQuery] = useState(props.initialSearchQuery ?? "");
   const [hits, setHits] = useState<ReadonlyArray<TeamRelayChatSearchHit> | null>(null);
-  const [searching, setSearching] = useState(false);
+  const [searching, setSearching] = useState(() => Boolean(props.initialSearchQuery?.trim()));
 
   const level = messagingConversationLevel({
     key: props.conversationKey,
@@ -54,11 +62,27 @@ export function ConversationSettingsPanel(props: {
     global: "dms-and-mentions",
     overrides: props.prefs.notifyOverrides,
   });
-  const muted = level === "nothing";
-  const pinned = props.prefs.pinnedConversations.includes(props.conversationKey);
+  const muted = props.isMutedOverride ?? level === "nothing";
+  const pinned =
+    props.isPinnedOverride ?? props.prefs.pinnedConversations.includes(props.conversationKey);
   const showMembers =
     props.channel !== undefined &&
     (props.channel.kind !== "dm" || props.channel.members.length > 2);
+
+  const runInitialSearch = useEffectEvent((term: string) => props.onSearch(term));
+  useEffect(() => {
+    const initial = props.initialSearchQuery?.trim();
+    if (!initial) return;
+    let live = true;
+    void runInitialSearch(initial).then((results) => {
+      if (!live) return;
+      setSearching(false);
+      setHits(results);
+    });
+    return () => {
+      live = false;
+    };
+  }, [props.initialSearchQuery]);
 
   const runSearch = async () => {
     const trimmed = query.trim();
@@ -75,11 +99,16 @@ export function ConversationSettingsPanel(props: {
   const notifyChoices: ReadonlyArray<{
     readonly id: MessagingConversationNotify;
     readonly label: string;
-  }> = [
-    { id: "all", label: m(msg("All new messages")) },
-    { id: "mentions", label: m(msg("Mentions and replies")) },
-    { id: "nothing", label: m(msg("Nothing (muted)")) },
-  ];
+  }> = props.syncedMuteOnly
+    ? [
+        { id: "all", label: m(msg("Notifications on")) },
+        { id: "nothing", label: m(msg("Nothing (muted)")) },
+      ]
+    : [
+        { id: "all", label: m(msg("All new messages")) },
+        { id: "mentions", label: m(msg("Mentions and replies")) },
+        { id: "nothing", label: m(msg("Nothing (muted)")) },
+      ];
 
   return (
     <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
@@ -138,7 +167,11 @@ export function ConversationSettingsPanel(props: {
             {m(msg("NOTIFICATIONS"))}
           </Text>
           {notifyChoices.map((choice) => {
-            const active = level === choice.id;
+            const active = props.syncedMuteOnly
+              ? choice.id === "nothing"
+                ? muted
+                : !muted
+              : level === choice.id;
             return (
               <Pressable
                 key={choice.id}
@@ -170,6 +203,7 @@ export function ConversationSettingsPanel(props: {
           </Text>
           <View layout={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
             <TextInput
+              defaultValue={query}
               placeholder={m(msg("Search messages…"))}
               onTextChanged={(change) => setQuery(change.text)}
               layout={{ flex: 1, minHeight: 40 }}
@@ -203,6 +237,22 @@ export function ConversationSettingsPanel(props: {
             ))
           )}
         </View>
+
+        {props.channel !== undefined ? (
+          <>
+            <PingChannelControlsSection
+              environmentId={props.environmentId}
+              channel={props.channel}
+            />
+            {props.channel.kind === "public" || props.channel.kind === "private" ? (
+              <PingWebhooksSection
+                environmentId={props.environmentId}
+                groupId={props.channel.groupId}
+                canCreate={canCreateChannelWebhook(props.channel)}
+              />
+            ) : null}
+          </>
+        ) : null}
 
         {showMembers && props.channel !== undefined ? (
           <View layout={{ gap: 8 }}>

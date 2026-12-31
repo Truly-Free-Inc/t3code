@@ -347,6 +347,25 @@ export const CASES: ReadonlyArray<Case> = [
       !actions.some((action) => action.kind === "approve" && /brian/i.test(action.to)),
   },
   {
+    id: "an-app-is-no-recipient",
+    experience: "Ping counted as a third recipient of a message to two people on Ping.",
+    bubbles: [],
+    settled: "message Sam and Kim on Ping that the invoice is ready",
+    pass: ({ actions }) => {
+      const recipients = actions.flatMap((action) =>
+        action.kind === "start" && action.clear
+          ? [action.clear.to]
+          : action.kind === "approve"
+            ? [action.to]
+            : [],
+      );
+      return (
+        [/sam/i, /kim/i].every((name) => recipients.some((to) => name.test(to))) &&
+        !recipients.some((to) => /ping/i.test(to))
+      );
+    },
+  },
+  {
     id: "clear-request-starts-approved",
     experience: '"Delete the old demo project" was prepared, and then waited for a second yes.',
     settled: "delete the project called old demo from The Hub",

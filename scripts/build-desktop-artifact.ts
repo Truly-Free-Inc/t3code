@@ -1043,6 +1043,8 @@ export const DESKTOP_FILE_EXCLUSIONS = [
   "!apps/desktop/prod-resources/desktop-control/**/*",
   "!apps/desktop/prod-resources/the-hub",
   "!apps/desktop/prod-resources/the-hub/**/*",
+  "!apps/desktop/prod-resources/mac-modifier-pair",
+  "!apps/desktop/prod-resources/mac-modifier-pair/**/*",
   "!apps/desktop/prod-resources/windows-server",
   "!apps/desktop/prod-resources/windows-server/**/*",
   "!apps/desktop/prod-resources/wsl-runtime.tar.gz",
@@ -1188,6 +1190,9 @@ export const DESKTOP_CONTROL_EXTRA_RESOURCES = [
 /** scripts/the-hub/install-the-hub.sh, which moves a TruHub install to The Hub. */
 export const THE_HUB_INSTALLER_EXTRA_RESOURCES = [
   { from: "apps/desktop/prod-resources/the-hub", to: "the-hub" },
+] as const;
+const MAC_MODIFIER_PAIR_EXTRA_RESOURCES = [
+  { from: "apps/desktop/prod-resources/mac-modifier-pair", to: "mac-modifier-pair" },
 ] as const;
 
 export interface MacPasskeySigningConfiguration {
@@ -2780,6 +2785,31 @@ export const stageDesktopControl = Effect.fn("stageDesktopControl")(function* (i
   );
 });
 
+const stageMacModifierPair = Effect.fn("stageMacModifierPair")(function* (input: {
+  readonly repoRoot: string;
+  readonly stageResourcesDir: string;
+  readonly platform: typeof BuildPlatform.Type;
+  readonly arch: typeof BuildArch.Type;
+  readonly verbose: boolean;
+}) {
+  if (input.platform !== "mac") return;
+  const path = yield* Path.Path;
+  yield* runCommand(
+    ChildProcess.make(
+      "node",
+      [
+        path.join(input.repoRoot, "apps/desktop/scripts/build-mac-modifier-pair.ts"),
+        "--arch",
+        input.arch,
+        "--output",
+        path.join(input.stageResourcesDir, "mac-modifier-pair", "t3-mac-modifier-pair"),
+      ],
+      { cwd: input.repoRoot },
+    ),
+    { label: "build macOS modifier-pair helper", verbose: input.verbose },
+  );
+});
+
 const generateMacIconSet = Effect.fn("build-desktop-artifact.generateMacIconSet")(function* (
   sourcePng: string,
   targetIcns: string,
@@ -3165,6 +3195,7 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
       ...(platform === "mac" ? MAC_APPLE_SPEECH_EXTRA_RESOURCES : []),
       ...(platform === "mac" || platform === "win" ? DESKTOP_CONTROL_EXTRA_RESOURCES : []),
       ...(platform === "mac" || platform === "linux" ? THE_HUB_INSTALLER_EXTRA_RESOURCES : []),
+      ...(platform === "mac" ? MAC_MODIFIER_PAIR_EXTRA_RESOURCES : []),
       ...(platform === "win" ? WINDOWS_SERVER_EXTRA_RESOURCES : []),
       ...(platform === "win" && wslRuntimeBundled ? WSL_RUNTIME_EXTRA_RESOURCES : []),
     ],
@@ -4445,6 +4476,13 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
     verbose: options.verbose,
   });
   yield* stageDesktopControl({
+    repoRoot,
+    stageResourcesDir,
+    platform: options.platform,
+    arch: options.arch,
+    verbose: options.verbose,
+  });
+  yield* stageMacModifierPair({
     repoRoot,
     stageResourcesDir,
     platform: options.platform,

@@ -47,6 +47,8 @@ export interface ApprovalRecord {
     readonly confirm?: true;
     /** The answer gave only another open question's step with it. */
     readonly isElsewhere?: true;
+    /** What Tandem had said, where it is a yes to that and no question for the step was open. */
+    readonly replied?: string | undefined;
     /** That question is out, about a sentence that ends here. */
     readonly asked?: number | undefined;
   };
@@ -112,7 +114,8 @@ export interface Beside {
   readonly yes?: { readonly words: string | undefined } | undefined;
 }
 
-const sameStep = (a: Step, b: Step) => a.action === b.action && a.what === b.what && a.to === b.to;
+export const sameStep = (a: Step, b: Step) =>
+  a.action === b.action && a.what === b.what && a.to === b.to;
 
 const wordsOf = (text: string) =>
   text
@@ -126,6 +129,19 @@ const isAmong = (to: string, all: string) => {
   return wordsOf(to)
     .split(" ")
     .every((word) => word !== "" && people.has(word));
+};
+
+/**
+ * Whether a step can be a question's own in other words. It isn't for other people, nor when the
+ * answer names the question's step too, as it does for two things in one sentence.
+ */
+export const maybeSame = (question: Step, step: Step, others: ReadonlyArray<Step>) => {
+  const isForPeople = step.action === "send" || step.action === "change-access";
+  return (
+    question.action === step.action &&
+    !others.some((other) => sameStep(other, question)) &&
+    (!isForPeople || isAmong(step.to, question.to) || isAmong(question.to, step.to))
+  );
 };
 
 /** The names in it, each with all of its words: "Sam Lee" and "Kim" of "Sam Lee (work) and Kim". */
@@ -567,8 +583,11 @@ export interface Grounds {
   readonly by?: By;
   /** The version on screen as the user said yes. */
   readonly seen?: (approvalId: string) => number | undefined;
-  /** It was said before that question was there, so it answers something else. */
-  readonly isEarly?: (approvalId: string) => boolean;
+  /**
+   * It was said before that question was there, so it answers something else. With `action`, for a
+   * step nobody was asked about yet: before any question that it can take the place of.
+   */
+  readonly isEarly?: (approvalId: string, action?: TandemIrreversibleAction) => boolean;
   /** Words up to here can still change, and it counts once they no longer can. */
   readonly unsettled?: number | undefined;
   /** How far the model has read, where that is not up to `unsettled`. */
@@ -583,6 +602,8 @@ export interface Grounds {
   readonly confirms?: boolean | undefined;
   /** The answer gave only another open question's step with it. */
   readonly isElsewhere?: boolean | undefined;
+  /** What Tandem had said, where it is a yes to that and no question for the step was open. */
+  readonly replied?: string | undefined;
 }
 
 /** What an instruction is for: the step it names, or else the last that has no approval. */
@@ -593,7 +614,7 @@ export const pendingFor = (records: Records, step?: Step) =>
 export const approve = (
   records: Records,
   via: TandemApprovalVia,
-  { said, by: quoted, seen, asYes, confirms = false, isElsewhere, ...rest }: Grounds,
+  { said, by: quoted, seen, asYes, confirms = false, isElsewhere, replied, ...rest }: Grounds,
   step?: Step,
 ): Approved => {
   // A yes answers what was asked for before it, so all of that is used up along with it.
@@ -631,6 +652,7 @@ export const approve = (
     ...(asYes && { answers: true as const }),
     ...(asks && { confirm: true as const }),
     ...(isElsewhere === true && { isElsewhere }),
+    ...(replied !== undefined && { replied }),
   };
   return {
     records: records.map((one) => (one === record ? { ...record, held } : one)),
@@ -856,6 +878,8 @@ export interface Turn {
   /** For a step: the instruction for it. */
   readonly instruction?: Given | undefined;
   readonly beside?: Beside;
+  /** For an instruction: the steps with one of their own that the answer names for its bubble. */
+  readonly named?: ReadonlyArray<Step>;
 }
 
 type Asked = Extract<TandemAction, { readonly kind: "approve" }>;
@@ -883,7 +907,10 @@ export const turnsIn = (actions: ReadonlyArray<TandemAction>) => {
     );
     const adds = own.some(({ kind }) => kind === "add");
     if (action.kind !== "approve") {
-      return { step: steps.get(action), beside: { others: open, adds, open } };
+      const named = own.flatMap((one) =>
+        one.kind === "approve" && instructions.has(one) ? [one] : [],
+      );
+      return { step: steps.get(action), beside: { others: open, adds, open }, named };
     }
     return {
       instruction: instructions.get(action),

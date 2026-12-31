@@ -147,16 +147,3 @@ export function getItemType(item: MessagesTimelineRow) {
     ? `message:${item.message.role}:${lengthBucket}`
     : `message:${item.message.id}`;
 }
-
-// Rows between the selected ones are covered too, even if not mounted right now.
-export function timelineRowSpanIndices(
-  rows: ReadonlyArray<MessagesTimelineRow>,
-  rowIds: ReadonlyArray<string>,
-): number[] {
-  if (rowIds.length === 0) return [];
-  const selected = new Set(rowIds);
-  const first = rows.findIndex((row) => selected.has(row.id));
-  const last = rows.findLastIndex((row) => selected.has(row.id));
-  if (first < 0) return [];
-  return Array.from({ length: last - first + 1 }, (_, i) => first + i);
-}

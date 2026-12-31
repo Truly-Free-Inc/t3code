@@ -1070,8 +1070,12 @@ export const AntigravityDriver: ProviderDriver<
         Effect.forkScoped,
       );
       let noPlan = false;
+      let blockedByConfiguration = false;
       const readEvents = (parse: ReturnType<typeof makeAntigravityLoginOutputParser>) =>
         Effect.fn("AntigravityDriver.codeLoginOutput")(function* (text: string) {
+          if (text.includes("sign-in isn't available in this configuration")) {
+            blockedByConfiguration = true;
+          }
           for (const event of parse(text)) {
             if (event._tag === "AuthorizationUrl") yield* input.onAuthorizationUrl(event.url);
             else if (event._tag === "PlanChoice") yield* input.onPlanChoice(event.choice);
@@ -1107,7 +1111,9 @@ export const AntigravityDriver: ProviderDriver<
             return yield* failed(
               noPlan
                 ? "Google found no Antigravity plan for this account. Sign in with an account that has Gemini Enterprise or a Google AI plan."
-                : "Antigravity could not finish Google sign-in. Start sign-in again.",
+                : blockedByConfiguration
+                  ? "Antigravity's configuration does not allow Google sign-in. A custom gateway (AGY_LLM_GATEWAY_URL) is a common cause."
+                  : "Antigravity could not finish Google sign-in. Start sign-in again.",
             );
           }
           if (loginHome) {

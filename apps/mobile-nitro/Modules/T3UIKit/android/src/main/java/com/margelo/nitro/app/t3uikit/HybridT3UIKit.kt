@@ -528,6 +528,10 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
               val which = when {
                 button.style == "cancel" -> DialogInterface.BUTTON_NEGATIVE
                 index == buttons.lastIndex -> DialogInterface.BUTTON_POSITIVE
+                // Buttons sharing a slot replace each other, so a second action takes the one left over.
+                index == 1 && buttons[0].style != "cancel" ->
+                  if (buttons.last().style == "cancel") DialogInterface.BUTTON_POSITIVE
+                  else DialogInterface.BUTTON_NEGATIVE
                 else -> DialogInterface.BUTTON_NEUTRAL
               }
               when (which) {
@@ -535,8 +539,7 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
                 DialogInterface.BUTTON_POSITIVE -> builder.setPositiveButton(button.title, listener)
                 else -> builder.setNeutralButton(button.title, listener)
               }
-              // Buttons sharing a slot replace each other, so the last one decides its color.
-              if (button.style == "destructive") destructive.add(which) else destructive.remove(which)
+              if (button.style == "destructive") destructive.add(which)
             }
           } else {
             val labels = buttons.map { it.title }.toTypedArray()
@@ -1634,8 +1637,14 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
       if (enabledHardwareCommands.isEmpty()) return false
       val command = hardwareCommandFor(event) ?: return false
       if (!enabledHardwareCommands.contains(command)) return false
+      if (isEditingText() && command in EDITING_DEFERRED_PING_COMMANDS) return false
       callback.callAndForget(command)
       return true
+    }
+
+    private fun isEditingText(): Boolean {
+      val focused = runCatching { AndroidHost.activity }.getOrNull()?.currentFocus
+      return focused is EditText
     }
 
     /** Reports Ctrl or Meta held on its own, for the thread jump hints. */
@@ -1676,6 +1685,15 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
       KeyEvent.KEYCODE_META_RIGHT,
     )
 
+    // Leave Shift+Escape and Alt+arrows to focused text fields on Android while editing.
+    private val EDITING_DEFERRED_PING_COMMANDS = setOf(
+      "pingMarkAllRead",
+      "pingPrevious",
+      "pingNext",
+      "pingPreviousUnread",
+      "pingNextUnread",
+    )
+
     private fun hardwareCommandFor(event: KeyEvent): String? {
       if (!event.isCtrlPressed && !event.isMetaPressed && !event.isAltPressed && !event.isShiftPressed) {
         return when (event.keyCode) {
@@ -1686,10 +1704,36 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
           else -> null
         }
       }
+      if (!event.isCtrlPressed && !event.isMetaPressed && !event.isAltPressed && event.isShiftPressed) {
+        return when (event.keyCode) {
+          KeyEvent.KEYCODE_ESCAPE -> "pingMarkAllRead"
+          else -> null
+        }
+      }
+      if (!event.isCtrlPressed && !event.isMetaPressed && event.isAltPressed) {
+        return if (event.isShiftPressed) {
+          when (event.keyCode) {
+            KeyEvent.KEYCODE_DPAD_UP -> "pingPreviousUnread"
+            KeyEvent.KEYCODE_DPAD_DOWN -> "pingNextUnread"
+            else -> null
+          }
+        } else {
+          when (event.keyCode) {
+            KeyEvent.KEYCODE_DPAD_UP -> "pingPrevious"
+            KeyEvent.KEYCODE_DPAD_DOWN -> "pingNext"
+            else -> null
+          }
+        }
+      }
       if ((event.isCtrlPressed || event.isMetaPressed) && event.isAltPressed && !event.isShiftPressed) {
         return when (event.keyCode) {
           KeyEvent.KEYCODE_I -> "toggleInspector"
           KeyEvent.KEYCODE_O -> "arrangeThreads"
+          KeyEvent.KEYCODE_M -> "pingViewAll"
+          KeyEvent.KEYCODE_A -> "pingViewActivity"
+          KeyEvent.KEYCODE_K -> "pingSwitcher"
+          KeyEvent.KEYCODE_T -> "pingViewThreads"
+          KeyEvent.KEYCODE_F -> "pingViewFiles"
           else -> null
         }
       }

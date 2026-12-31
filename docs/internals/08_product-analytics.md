@@ -1,16 +1,32 @@
 # Product analytics
 
-The server owns delivery and tier enforcement for usage events. The web and desktop clients also enforce their own tier before sending analytics fields to a host. The mobile apps have no tier on purpose: a phone can connect to several computers and each computer sends the events, so each computer's level decides. Clients never load an analytics browser SDK, and visiting hosted web without an authenticated connection does not count as product use.
+[User promises and precedence](../user/telemetry.md) · [Tier resolution](../../packages/shared/src/otelEnvironment.ts)
+· [Fleet decisions](../../apps/web/src/lib/telemetryFleet.logic.ts)
 
-## Identity
+## Consent
 
-- **`installId` is the install hash.** Compute it on the first permitted event from a random ID in the state directory. Hosts at Off or waiting for the shell skip identity creation and the startup heartbeat. Ingest stores it as sent.
-- **Identity never comes from a provider.** Do not read a provider's sign-in files or derive an id or owner from a user's OpenAI, Claude, or other provider account, even hashed: users did not sign in to those to be identified by T3 Code.
-- **Resolve owners at query time.** `install.owner_observed` links installs to owners (Connect account, client device). Two Connect accounts are never merged as one person. Off clears the deduplication set and queued links. Active sockets keep their original metadata until they disconnect. When collection resumes, the server reads the linked account again and counts the clients that are still connected as observed now.
-- **Stored owner IDs are keyed.** Ingest replaces each `ownerId` with an HMAC under a key only ingest holds, before it stores or forwards the row. A raw account or device ID alone does not match stored rows; lookups go through ingest.
-- **Hash everywhere with [one helper](../../packages/shared/src/telemetryId.ts).** Clients and servers hash with the same SHA-256 helper so IDs correlate; the server accepts only hashes from clients.
+- Only missing preferences default to Minimal. Unreadable consent means Off without a timestamp.
+  Desktop sends nothing until the preferred shell answers. A working fallback PATH cannot establish consent.
+- Only `server.setTelemetryTier` changes host consent. Keep the saved tier and timestamp together.
+  Locks and pauses cap collection without changing saved choices.
+  Check consent before and after reading IDs on web and desktop, including for remote connections.
+- Until the primary host reports, [web and desktop](../../apps/web/src/lib/telemetryFleet.ts)
+  apply the last stored lock, if any. A remote host that connects first can receive client details
+  before a new Off lock takes effect or miss them until reconnect after that lock is removed.
+- Background sync only lowers. Skip offline, legacy, locked and read-only hosts. Never propagate
+  defaults or overwrite a newer choice. Ties favor privacy. Try each choice once per host
+  per connection. Retry failed writes after reconnect.
+- Raise only explicit, still-eligible targets. Review raises to Minimal. Full applies immediately
+  unless a target host is Off, which requires review. Failed local saves can lower but never raise.
+- Enforce the tier at collection and delivery. Never backfill past events on a raise.
+  On reduction reproject queued batches or drop them, clear pending repeats and invalidate in-flight
+  retries even if consent returns. Off neither flushes nor reports the change.
+- Web relay tracing needs device and primary-host permission. Respect exporter kill switches.
+  [End the consent interval](../../packages/shared/src/relayTracing.ts) immediately on withdrawal.
+  Mobile usage follows each host. Mobile crash and trace switches are independent. Nitro sends no
+  telemetry of its own.
 
-## Attribution boundaries
+## Data boundaries
 
 - On web and desktop, the device's telemetry setting gates all analytics fields on new WebSocket connections. Check before reading IDs and again after the storage read. A mobile client always sends them, and the host drops them below Minimal. Authentication and protocol negotiation work without these fields. A host can be locked at a different level or too old to honor the device's choice.
 - Client dimensions (`surface`, etc.) belong to the event's WebSocket connection, never a

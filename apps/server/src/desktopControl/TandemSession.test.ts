@@ -182,6 +182,33 @@ it.effect("knows what a yes answers that the thread asked for before the pill le
   }).pipe(Effect.scoped),
 );
 
+it.effect.each([
+  "no reply",
+  "words after the reply",
+  "a stop after the reply",
+  "a yes from before the reply",
+] as const)("asks before a step for a yes with %s", (one) =>
+  Effect.gen(function* () {
+    const { session, free, says, decide, launches } = yield* onThread;
+    const reply = session.told("The notes are ready. Send them to Kim?", false);
+    assert.isFalse(yield* says("u1", "mail the notes to Kim"));
+    if (one.endsWith("after the reply")) yield* reply;
+    yield* TestClock.adjust("1 second");
+    yield* Ref.set(free, true);
+    if (one === "words after the reply") yield* says("u2", "what's the weather");
+    if (one === "a stop after the reply") yield* session.stop;
+    yield* TestClock.adjust("1 second");
+    yield* says("u3", "yes");
+    yield* TestClock.adjust("1 second");
+    if (one === "a yes from before the reply") yield* reply;
+    const clear = { action: "send", what: "the notes", to: "Kim", words: "yes" } as const;
+    yield* decide({ actions: [{ kind: "start", goal: "Send the notes to Kim", clear }] });
+    assert.isUndefined((yield* Queue.take(launches)).approved);
+    const { approval } = (yield* session.board).bubbles[0]!;
+    assert.isTrue(approval?.what === "the notes" && approval.approved === undefined);
+  }).pipe(Effect.scoped),
+);
+
 it.effect("tells the thread what bubbles already did from words it gets whole", () =>
   Effect.gen(function* () {
     const { session, pill, utterance, fails, decide } = yield* withPill;
@@ -352,6 +379,29 @@ it.effect("asks nothing about Tandem's own voice, and hears the user talk over i
     assert.isTrue(yield* session.hear({ ...said("the refund went out", true), id: "u3" }));
     assert.isFalse(yield* session.hear({ ...said("the refund went out stop"), id: "u4" }));
   }).pipe(Effect.scoped),
+);
+
+it.effect.each([{ aloud: true }, { aloud: false }])(
+  "asks about a yes to an open question after a statement, once, aloud: $aloud",
+  ({ aloud }) =>
+    Effect.gen(function* () {
+      const { session, decide, reads } = yield* makeSession();
+      const yes = Effect.fnUntraced(function* (id: string) {
+        yield* TestClock.adjust("20 seconds");
+        yield* session.hear({ ...said("yes", true), id });
+        return yield* Queue.takeAll(reads).pipe(Effect.timeoutOption(0));
+      });
+      yield* session.told("Shall I send it to Sam now?", aloud);
+      yield* session.told("The garden plan is ready.", aloud);
+      assert.strictEqual(Option.getOrThrow(yield* yes("u1")).length, 1);
+      yield* decide({ actions: [{ kind: "start", goal: "Send it to Sam" }] });
+      yield* session.told("On it.", aloud);
+      assert.deepStrictEqual(yield* yes("u2"), Option.none());
+      // Stop closes a question too.
+      yield* session.told("And to Kim?", aloud);
+      yield* session.stop;
+      assert.deepStrictEqual(yield* yes("u3"), Option.none());
+    }).pipe(Effect.scoped),
 );
 
 it.effect("still asks again at the end of a request whose last words were not worth an ask", () =>

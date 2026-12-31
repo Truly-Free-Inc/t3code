@@ -141,6 +141,12 @@ export class TandemCallWords {
     return (end !== undefined && this.words[end - 1]?.at?.endMs) || 0;
   }
 
+  /** Where each word of an utterance is in the call's audio, if the call said. */
+  timesOf(id: string) {
+    const span = this.spans.find((one) => one.id === id);
+    return span === undefined ? [] : this.words.slice(span.start, span.end).map(({ at }) => at);
+  }
+
   /** Where the audio after every word it told begins. */
   get untoldFromMs() {
     const last = this.words.at(-1);
@@ -240,13 +246,19 @@ export class WordTimes {
     }
   }
 
+  /** When the audio up to here was heard. */
+  at(ms: number) {
+    const [first] = this.pieces;
+    if (first !== undefined && ms <= first.from) return first.heardAt - (first.from - ms);
+    return this.pieces.findLast(({ from }) => from < ms)?.heardAt ?? monotonicMs();
+  }
+
   /** `toMs`: how much of the audio had been heard when the utterance became this. */
   of(utterance: { readonly id: string; readonly text: string }, toMs: number) {
     const { id } = utterance;
     const key = keyOf(utterance.text);
     const before = this.told.find((one) => one.id === id);
-    const piece = this.pieces.findLast(({ from }) => from < toMs) ?? this.pieces[0];
-    let heardAt = piece?.heardAt ?? monotonicMs();
+    let heardAt = this.at(toMs);
     // The same words again, now that they can't change, are no newer.
     if (before?.key === key) heardAt = Math.min(heardAt, before.heardAt);
     this.told = [...this.told.filter((one) => one !== before).slice(-8), { id, key, heardAt }];

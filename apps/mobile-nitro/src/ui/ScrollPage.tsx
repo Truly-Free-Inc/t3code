@@ -19,6 +19,7 @@ import {
 
 import { KeyboardInset } from "./KeyboardInset.tsx";
 import { useSafeArea } from "./safeArea.ts";
+import { resolveScrollPageAnchorKey } from "./ScrollPage.logic.ts";
 
 type Blocks = { block: { readonly node: ReactNode; readonly gap: number; readonly inset: number } };
 
@@ -97,7 +98,7 @@ export function ScrollPage(props: {
     setRows(createScrollPageDataSource());
   }
   const { scrollTo = null } = props;
-  const [reached, setReached] = useState(scrollTo);
+  const [reached, setReached] = useState<{ readonly key: string } | null>(null);
   // The list holds an anchored row in place, which would fight the keyboard, so let go of it.
   useEffect(() => {
     if (scrollTo === reached) return;
@@ -106,15 +107,18 @@ export function ScrollPage(props: {
   }, [scrollTo, reached]);
   const gap = props.gap ?? 0;
   const inset = props.paddingHorizontal ?? 0;
+  const blocks = eager ? [] : flattenFragments(props.children);
+  const blockKeys = blocks.map((node, index) =>
+    isValidElement(node) && node.key !== null ? String(node.key) : String(index),
+  );
 
   // The native List owns its rows outside React, so each render hands it the current children.
   useEffect(() => {
     if (eager || rows === null) return;
-    const blocks = flattenFragments(props.children);
     rows.replaceData(
       blocks.map((node, index) => ({
         type: "block",
-        key: isValidElement(node) && node.key !== null ? String(node.key) : String(index),
+        key: blockKeys[index] ?? String(index),
         data: { node, gap: index === blocks.length - 1 ? 0 : gap, inset },
       })),
     );
@@ -159,8 +163,12 @@ export function ScrollPage(props: {
         layout={{ flex: 1 }}
         {...(scrollTo === null || scrollTo === reached
           ? {}
-          : // Children.toArray prefixes the keys it is given.
-            { anchorItem: { type: "block" as const, key: `.$${scrollTo.key}` } })}
+          : {
+              anchorItem: {
+                type: "block" as const,
+                key: resolveScrollPageAnchorKey(blockKeys, scrollTo.key),
+              },
+            })}
         {...(props.refreshControl === undefined ? {} : { refreshControl: props.refreshControl })}
         {...(props.background === undefined ? {} : { style: { background: props.background } })}
       />

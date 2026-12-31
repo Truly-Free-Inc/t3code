@@ -75,6 +75,18 @@ func checkTandemCall() {
   check(
     rest(starts: [0, 200.5], ends: [200.5, 300.25]).fromMs == 300, "a time can be a fraction")
 
+  words = TandemCallWords(callId: "c")
+  _ = words.take(
+    keep: 0, settled: ["okay"], tail: [], audioMs: 700, starts: [100], ends: [500])
+  _ = words.take(
+    keep: 1, settled: ["yes"], tail: ["Sam"], audioMs: 1_500, starts: [800, 1_300],
+    ends: [1_100, 1_900])
+  check(
+    words.times(of: "c:2").map { $0?.startMs } == [800, nil]
+      && words.times(of: "c:2").map { $0?.endMs } == [1_100, nil]
+      && words.times(of: "c:1").map { $0?.endMs } == [500] && words.times(of: "c:9").isEmpty,
+    "each word of an utterance has its own time, if the call said and had heard all of it")
+
   func pcm(_ ms: Int, _ value: UInt8) -> Data { Data(repeating: value, count: ms * 32) }
   let audio = TandemCallAudio()
   var sent = Data()

@@ -820,6 +820,20 @@ describe("Messaging collaboration", () => {
     );
   });
 
+  it("closes channel details when Message or View full profile is chosen from a member's card", async () => {
+    setup();
+    await using _ = await renderAt("g:general");
+    for (const action of ["Message", "View full profile"]) {
+      await userEvent.click(page.getByRole("button", { name: "Channel details" }));
+      const details = page.getByRole("dialog");
+      await userEvent.click(details.getByRole("button", { name: "Profile of Bob" }));
+      await userEvent.click(page.getByRole("button", { name: action, exact: true }));
+      await expect
+        .element(page.getByRole("heading", { name: "Channel details" }))
+        .not.toBeInTheDocument();
+    }
+  });
+
   it("uses directory photos in the sidebar and opens a moved DM from search inside a collapsed section", async () => {
     onTestFinished(() => localStorage.removeItem("ping-sections:" + pingScope(environmentId, ME)));
     setup({
@@ -1215,6 +1229,21 @@ describe("Messaging collaboration", () => {
     await userEvent.fill(box, "/dm general");
     await userEvent.keyboard("{Enter}");
     await expect.element(replies.getByText("Nobody here is called “general”.")).toBeVisible();
+  });
+
+  it("opens an empty search from a confidential DM, so its words stay here", async () => {
+    setup({
+      configs: pingFeaturesOn("slashCommands"),
+      overview: overview({ confidentialMode: true }),
+    });
+    await using _ = await renderAt(`c:${BOB}`);
+    const box = page.getByRole("textbox", { name: "Message Bob" });
+    await userEvent.fill(box, "/search private words");
+    await userEvent.keyboard("{Enter}");
+    const dialog = page.getByRole("dialog");
+    await expect.element(dialog).toBeVisible();
+    await expect.element(dialog.getByRole("textbox")).toHaveValue("");
+    expect(JSON.stringify(state.run.mock.calls)).not.toContain("private words");
   });
 
   it("lists a bot's commands after Ping's own, and sends one to its bot", async () => {

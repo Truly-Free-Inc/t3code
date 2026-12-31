@@ -68,17 +68,6 @@ export const HelperCall = Schema.Struct({
 });
 export type HelperCall = Omit<typeof HelperCall.Type, "event">;
 
-/** Which words of the call an utterance is, as the helper marks them. */
-export const HeardByCall = Schema.Struct({
-  callId: Schema.String,
-  /** The version of the transcript, which the call's decisions name. */
-  rev: Schema.Int,
-  /** How many of the utterance's words can no longer change. */
-  settled: Schema.Int,
-  audioMs: Schema.Int,
-});
-export type HeardByCall = typeof HeardByCall.Type;
-
 /** One line for the helper, which it reads at once, even while a batch runs. */
 export type CallLine =
   | {
@@ -287,6 +276,7 @@ export const make = Effect.gen(function* () {
           bubbles: board,
           ...(screen === undefined ? {} : { screen }),
           ...(recent === "" ? {} : { recent }),
+          reports: ["spoke", "shown"],
         },
       });
     }).pipe(telling.withPermits(1));
