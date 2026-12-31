@@ -588,6 +588,7 @@ export function TeamRelayChannelInfoDialog({
                           <TeamRelayPersonPopover
                             pubkey={member}
                             overview={overview}
+                            onNavigate={onClose}
                             trigger={
                               <span className="flex min-w-0 items-center gap-2.5">
                                 <TeamRelayAvatar

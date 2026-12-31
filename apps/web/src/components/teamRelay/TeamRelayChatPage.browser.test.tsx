@@ -820,6 +820,20 @@ describe("Messaging collaboration", () => {
     );
   });
 
+  it("closes channel details when Message or View full profile is chosen from a member's card", async () => {
+    setup();
+    await using _ = await renderAt("g:general");
+    for (const action of ["Message", "View full profile"]) {
+      await userEvent.click(page.getByRole("button", { name: "Channel details" }));
+      const details = page.getByRole("dialog");
+      await userEvent.click(details.getByRole("button", { name: "Profile of Bob" }));
+      await userEvent.click(page.getByRole("button", { name: action, exact: true }));
+      await expect
+        .element(page.getByRole("heading", { name: "Channel details" }))
+        .not.toBeInTheDocument();
+    }
+  });
+
   it("uses directory photos in the sidebar and opens a moved DM from search inside a collapsed section", async () => {
     onTestFinished(() => localStorage.removeItem("ping-sections:" + pingScope(environmentId, ME)));
     setup({
