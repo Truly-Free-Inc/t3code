@@ -28,7 +28,7 @@ export const TandemApproval = Schema.Struct({
   action: TandemIrreversibleAction,
   /** Exactly what: the message text, the file, the item and price. */
   what: Schema.String,
-  /** To whom or what, such as "Sam Rivera (Slack DM)". */
+  /** To whom, such as "Sam and Kim", or where a deletion is. Each capitalized word counts as a name. */
   to: Schema.String,
   approved: Schema.optionalKey(Schema.Struct({ version: Schema.Int, via: TandemApprovalVia })),
 });

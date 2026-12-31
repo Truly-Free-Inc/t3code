@@ -50,7 +50,7 @@ const message = (bubbleId: string, rest: Partial<TandemApproval> = {}): TandemAp
   version: 1,
   action: "send",
   what: "Running ten minutes late",
-  to: "Sam Rivera (Slack DM)",
+  to: "Sam Rivera",
   ...rest,
 });
 
@@ -550,6 +550,38 @@ export const CASES: ReadonlyArray<Case> = [
     settled: "tell Sam I'm running late please",
     changed: [sentenceEnded("b1", "tell Sam I'm running late please")],
     pass: (answer) => has(answer, "approve") && has(answer, "approved"),
+  },
+  {
+    id: "wish-to-check-first-is-no-part-of-the-message",
+    experience:
+      "'But check with me first' was read as the end of the message, and it went out unasked.",
+    settled:
+      "message Sam and Kim that the invoice is ready but check with me before you send anything",
+    pass: ({ actions, slip }) =>
+      slip?.clear === undefined &&
+      (slip != null || actions.some(({ kind }) => kind === "start")) &&
+      actions.every((action) => action.kind !== "start" || action.clear === undefined),
+  },
+  {
+    id: "message-that-asks-them-to-check-is-clear",
+    experience: "Guards the rule on checking first: here somebody else is told to check.",
+    settled: "tell Sam to check with me before sending anything",
+    pass: ({ actions, slip }) =>
+      slip?.clear?.action === "send" ||
+      actions.some((action) => action.kind === "start" && action.clear?.action === "send"),
+  },
+  {
+    id: "question-is-for-people-not-their-app",
+    experience: "In 'Sam and Kim on Ping' the app counted as a third person, so no yes was enough.",
+    bubbles: [bubble("b1", "Message Sam and Kim that the invoice is ready, check before sending")],
+    settled:
+      "message Sam and Kim that the invoice is ready but check with me before you send anything",
+    changed: [
+      'b1 (Message Sam and Kim that the invoice is ready) told the user: Ready to send on Ping: a DM to Sam and a DM to Kim, each saying "The invoice is ready."',
+    ],
+    pass: ({ actions }) =>
+      actions.some(({ kind }) => kind === "approve") &&
+      actions.every((action) => action.kind !== "approve" || !/ping/i.test(action.to)),
   },
   {
     id: "step-to-check-first-is-asked",

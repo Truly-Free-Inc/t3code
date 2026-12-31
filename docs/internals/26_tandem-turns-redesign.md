@@ -270,7 +270,8 @@ Decided by Braden:
   with no bubble and no confirmation. That judgement is the orchestrator model's; Braden closed
   it as a design question (it comes from the orchestrator, with no written criteria).
 - **An approval bubble is only for when Tandem is not sure** the user wants the action, or the
-  instruction is incomplete. It appears in advance, as soon as the conversation seems to be heading
+  instruction is incomplete, or they asked to check it first. The rules tell the model that such a
+  wish is for Tandem and never part of the message. It appears in advance, as soon as the conversation seems to be heading
   toward that action, so approving is instant, and it updates or pops with the words like any
   bubble. It shows the action, exactly what (the text, a file preview, the item and price) and to
   whom or what. It sits next to the action on screen (see the design principle) and stays visible
