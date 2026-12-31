@@ -1138,6 +1138,7 @@ describe("Messaging collaboration", () => {
 
   it("marks a conversation with a draft from another computer until it is sent", async () => {
     setup({ configs: pingFeaturesOn("drafts") });
+    state.run.mockResolvedValue({ _tag: "Success", value: { doc: "drafts", entries: [] } });
     await using view = await renderAt("g:general");
     const value = { text: "from my laptop", attachments: [], updatedAt: 1 };
     view.registry.set(pingDraftsDocument, { "g:dm-1": { id: "g:dm-1", value, updatedAt: 1 } });
