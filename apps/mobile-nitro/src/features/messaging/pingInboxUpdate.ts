@@ -8,13 +8,18 @@ import { nextPingRow } from "@t3tools/client-runtime/state/ping-sidebar";
 import { runAtomCommand, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { isTeamRelayError, teamRelayFailure } from "@t3tools/client-runtime/state/team-relay";
 import {
-  channelTimeline,
   mergeConversation,
+  messagingConversationLevel,
   newClientOperationId,
   type MessagingTimelineItem,
 } from "@t3tools/client-runtime/state/team-relay-messaging";
 import type { TeamRelayLiveState } from "@t3tools/client-runtime/state/team-relay";
+import type {
+  ForwardDestination,
+  MessagingConversationPrefs,
+} from "@t3tools/client-runtime/state/team-relay-messaging-actions";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { MessagingConversationNotify } from "@t3tools/contracts/settings";
 import type {
   PingStateEntries,
   PingStateUpdate,
@@ -22,8 +27,12 @@ import type {
 } from "@t3tools/contracts/pingState";
 import type {
   TeamRelayAttachment,
+  TeamRelayChatAction,
+  TeamRelayChatActionResult,
   TeamRelayChatHistory,
+  TeamRelayChatMessage,
   TeamRelayChatOverview,
+  TeamRelayChatSearchHit,
   TeamRelayConversation,
 } from "@t3tools/contracts/teamRelayChat";
 import * as Atom from "effect/reactivity/Atom";
@@ -40,7 +49,9 @@ import {
   useHardwareKeyboardCommand,
   type HardwareKeyboardCommand,
 } from "../keyboard/hardwareKeyboardCommands.ts";
+import { flipConversationMute, updateConversationNotifyLevel } from "./messagingPrefsStore.ts";
 import { teamRelayEnvironment } from "./messagingState.ts";
+import { locateConversationMessage } from "./pingRound3.logic.ts";
 import {
   getDrawnPingSections,
   markAllPingRead,
@@ -48,6 +59,7 @@ import {
   showBriefToast,
   usePingFeature,
 } from "./pingSidebarStorage.ts";
+import { applyNitroMuteChoice, applyNitroNotifyChoice } from "./pingSidebarStorage.logic.ts";
 
 const NO_THREADS_DOC = Atom.make((): PingStateEntries<"threads"> | null => null);
 const NO_THREAD_ENTRY = Atom.make(
@@ -165,7 +177,7 @@ export { buildThreadFollowIndex, threadFollowForMessage } from "./pingSidebarSto
 
 /**
  * Finds `messageId` in the already-loaded conversation pages, loading up to `maxPages` older
- * pages when needed. Returns whether the message is in the channel timeline, inside a thread, or
+ * pages when needed. Returns whether the message is in the open timeline, inside a thread, or
  * not found, along with any newly loaded pages to merge into state.
  */
 export async function findOrLoadConversationMessage(input: {
@@ -184,27 +196,13 @@ export async function findOrLoadConversationMessage(input: {
     | { readonly _tag: "thread"; readonly rootId: string }
     | null;
 }> {
-  const locate = (merged: ReadonlyArray<MessagingTimelineItem>) => {
-    const timeline = channelTimeline(merged);
-    if (timeline.some((entry) => entry.id === input.messageId)) {
-      return { _tag: "channel" as const };
-    }
-    const reply = merged.find(
-      (entry) => entry.kind === "message" && entry.message.id === input.messageId,
-    );
-    if (reply?.kind === "message" && reply.message.rootId) {
-      return { _tag: "thread" as const, rootId: reply.message.rootId };
-    }
-    return null;
-  };
-
   let pages = [...input.older];
   let page = pages.at(-1) ?? input.newest;
   let merged = mergeConversation(
     input.newest === null ? pages : [input.newest, ...pages],
     input.live,
   );
-  let target = locate(merged);
+  let target = locateConversationMessage(merged, input.rootId, input.messageId);
   let attempts = 0;
   const cap = input.maxPages ?? 8;
   const historyInput = {
@@ -237,7 +235,7 @@ export async function findOrLoadConversationMessage(input: {
       input.newest === null ? pages : [input.newest, ...pages],
       input.live,
     );
-    target = locate(merged);
+    target = locateConversationMessage(merged, input.rootId, input.messageId);
   }
 
   return { pages, target };
@@ -254,6 +252,8 @@ export function usePingConversationShortcuts(input: {
   readonly activityOn: boolean;
   readonly threadsOn: boolean;
   readonly filesOn: boolean;
+  readonly searchOn: boolean;
+  readonly onOpenSwitcher: () => void;
   readonly navigation: StackNavigationProp<DetailRoutes>;
 }): void {
   const {
@@ -266,6 +266,8 @@ export function usePingConversationShortcuts(input: {
     activityOn,
     threadsOn,
     filesOn,
+    searchOn,
+    onOpenSwitcher,
     navigation,
   } = input;
   const m = useMessages();
@@ -279,9 +281,14 @@ export function usePingConversationShortcuts(input: {
     if (activityOn) enabledShortcuts.push("pingViewActivity");
     if (threadsOn) enabledShortcuts.push("pingViewThreads");
     if (filesOn) enabledShortcuts.push("pingViewFiles");
+    if (searchOn) enabledShortcuts.push("pingSwitcher");
   }
 
   useHardwareKeyboardCommand(enabledShortcuts, (command) => {
+    if (command === "pingSwitcher") {
+      onOpenSwitcher();
+      return true;
+    }
     if (command === "pingViewAll") {
       requestPingView("all");
       if (navigation.canGoBack()) navigation.goBack();
@@ -381,6 +388,196 @@ export async function sharePingFileToGroup(input: {
   );
 }
 
+/** Resolves a forward/share picker destination to its target groupId, starting a DM if needed. */
+export async function resolveForwardDestinationGroupId(
+  destination: ForwardDestination,
+  run: (input: TeamRelayChatAction, fallback: string) => Promise<TeamRelayChatActionResult | null>,
+  m: MessageResolver,
+): Promise<string | undefined> {
+  if (destination._tag === "conversation") return destination.channel.groupId;
+  const started = await run(
+    { _tag: "startDm", people: [destination.person.pubkey] },
+    m(msg("Couldn't start direct message.")),
+  );
+  return started?.groupId;
+}
+
+/** Legacy in-conversation search used when `pingFeatures.search` is turned off. */
+export async function searchLegacyPingConversation(input: {
+  readonly groupId: string | null;
+  readonly conversationKey: string;
+  readonly items: ReadonlyArray<MessagingTimelineItem>;
+  readonly query: string;
+  readonly run: (
+    action: TeamRelayChatAction,
+    fallback: string,
+  ) => Promise<TeamRelayChatActionResult | null>;
+  readonly m: MessageResolver;
+}): Promise<ReadonlyArray<TeamRelayChatSearchHit>> {
+  if (input.groupId === null) {
+    const lower = input.query.toLowerCase();
+    return input.items.flatMap((item) =>
+      item.kind === "message" && item.message.content.toLowerCase().includes(lower)
+        ? [{ groupId: input.conversationKey, message: item.message }]
+        : [],
+    );
+  }
+  const result = await input.run(
+    { _tag: "search", search: { query: input.query, groupIds: [input.groupId], limit: 50 } },
+    input.m(msg("Couldn't search messages.")),
+  );
+  return result?.found ?? [];
+}
+
+/** Loads the next older history page for a conversation or thread; returns null on failure. */
+export async function loadOlderPingHistoryPage(input: {
+  readonly environmentId: EnvironmentId;
+  readonly conversation: TeamRelayConversation;
+  readonly rootId: string | null;
+  readonly items: ReadonlyArray<MessagingTimelineItem>;
+  readonly lastPage: TeamRelayChatHistory | null;
+}): Promise<TeamRelayChatHistory | null> {
+  const oldest = input.items.find(
+    (item) => item.kind === "message" && item.message.id !== input.rootId,
+  );
+  const result = await runAtomCommand(
+    appAtomRegistry,
+    teamRelayEnvironment.chatHistoryPage,
+    {
+      environmentId: input.environmentId,
+      input: {
+        conversation: input.conversation,
+        ...(input.rootId !== null ? { threadRootId: input.rootId } : {}),
+        ...(oldest?.kind === "message" ? { before: oldest.message.createdAt } : {}),
+        ...(input.lastPage?.nextCursor ? { cursor: input.lastPage.nextCursor } : {}),
+      },
+    },
+    { reportFailure: false },
+  );
+  return result._tag === "Success" ? result.value : null;
+}
+
+/** Forwards a message to a channel or person (idempotently keyed in `operations`), returning true on success. */
+export async function forwardPingMessage(input: {
+  readonly sourceGroupId: string;
+  readonly message: TeamRelayChatMessage;
+  readonly destination: ForwardDestination;
+  readonly operations: Map<string, string>;
+  readonly run: (
+    action: TeamRelayChatAction,
+    fallback: string,
+  ) => Promise<TeamRelayChatActionResult | null>;
+  readonly m: MessageResolver;
+}): Promise<boolean> {
+  const targetGroupId = await resolveForwardDestinationGroupId(
+    input.destination,
+    input.run,
+    input.m,
+  );
+  if (targetGroupId === undefined) return false;
+  const forwardKey = `${input.message.id}:${targetGroupId}`;
+  const operation = input.operations.get(forwardKey) ?? newClientOperationId();
+  input.operations.set(forwardKey, operation);
+  const done = await input.run(
+    {
+      _tag: "forward",
+      sourceGroupId: input.sourceGroupId,
+      eventId: input.message.id,
+      groupId: targetGroupId,
+      clientOperationId: operation,
+    },
+    input.m(msg("Couldn't forward the message.")),
+  );
+  if (done === null) return false;
+  input.operations.delete(forwardKey);
+  showBriefToast(input.m(msg("Forwarded")));
+  return true;
+}
+
+/** Resolves a picker destination and shares an existing Ping file attachment into it. */
+export async function sharePingFileToDestination(input: {
+  readonly environmentId: EnvironmentId;
+  readonly sourceGroupId: string;
+  readonly destination: ForwardDestination;
+  readonly attachment: TeamRelayAttachment;
+  readonly run: (
+    action: TeamRelayChatAction,
+    fallback: string,
+  ) => Promise<TeamRelayChatActionResult | null>;
+  readonly m: MessageResolver;
+}): Promise<string | null> {
+  const destinationGroupId = await resolveForwardDestinationGroupId(
+    input.destination,
+    input.run,
+    input.m,
+  );
+  if (destinationGroupId === undefined) return null;
+  return sharePingFileToGroup({
+    environmentId: input.environmentId,
+    sourceGroupId: input.sourceGroupId,
+    destinationGroupId,
+    attachment: input.attachment,
+    m: input.m,
+  });
+}
+
+/** Resolves mute state and mute/notification choice handlers for a single Ping conversation. */
+export function useNitroConversationMute(input: {
+  readonly conversationKey: string;
+  readonly conversationKind: "public" | "private" | "dm" | "confidential" | "t3_thread";
+  readonly prefs: MessagingConversationPrefs;
+  readonly effectiveNotifyOverrides: Readonly<Record<string, MessagingConversationNotify>>;
+  readonly muteSyncOn: boolean;
+  readonly muteSynced: boolean;
+  readonly syncMute: (key: string, muted: boolean) => void;
+}) {
+  const m = useMessages();
+  const loadingToast = () =>
+    showBriefToast(m(msg("Ping is still loading your sidebar. Try again in a moment.")));
+  const isMuted =
+    messagingConversationLevel({
+      key: input.conversationKey,
+      kind: input.conversationKind,
+      global: "dms-and-mentions",
+      overrides: input.muteSynced ? input.effectiveNotifyOverrides : input.prefs.notifyOverrides,
+    }) === "nothing";
+  const toggleMute = () => {
+    applyNitroMuteChoice({
+      sidebarOn: input.muteSyncOn,
+      synced: input.muteSynced,
+      key: input.conversationKey,
+      nextMuted: !isMuted,
+      syncMute: input.syncMute,
+      flipLocal: () =>
+        flipConversationMute({
+          key: input.conversationKey,
+          kind: input.conversationKind,
+          global: "dms-and-mentions",
+        }),
+      onLoading: loadingToast,
+    });
+  };
+  const onChooseNotify = (level: MessagingConversationNotify) => {
+    applyNitroNotifyChoice({
+      sidebarOn: input.muteSyncOn,
+      synced: input.muteSynced,
+      key: input.conversationKey,
+      level,
+      deviceOverride: input.prefs.notifyOverrides[input.conversationKey],
+      syncMute: input.syncMute,
+      updateLocalLevel: (nextLevel) =>
+        updateConversationNotifyLevel({
+          key: input.conversationKey,
+          kind: input.conversationKind,
+          global: "dms-and-mentions",
+          level: nextLevel,
+        }),
+      onLoading: loadingToast,
+    });
+  };
+  return { isMuted, toggleMute, onChooseNotify };
+}
+
 /** Asks for confirmation before deleting a Ping message for everyone. */
 export function confirmDeletePingMessage(m: MessageResolver): Promise<boolean> {
   return confirmAlert({
@@ -401,9 +598,11 @@ export function buildConversationNavMenu(input: {
   readonly isMuted: boolean;
   readonly isPinned: boolean;
   readonly canSummarize: boolean;
+  readonly searchOn?: boolean;
   readonly threadFollowAvailable: boolean;
   readonly threadFollowing: boolean;
   readonly onOpenSettings: () => void;
+  readonly onOpenSearch?: () => void;
   readonly onToggleMute: () => void;
   readonly onTogglePin: () => void;
   readonly onOpenSummary: () => void;
@@ -415,10 +614,22 @@ export function buildConversationNavMenu(input: {
     return {
       title: m(msg("Conversation settings")),
       items: [
+        ...(input.searchOn && input.onOpenSearch
+          ? [
+              {
+                id: "search",
+                icon: "magnifyingglass",
+                title: m(msg("Search Ping")),
+                onPress: input.onOpenSearch,
+              },
+            ]
+          : []),
         {
           id: "settings",
-          icon: "magnifyingglass",
-          title: m(msg("Conversation settings & search")),
+          icon: input.searchOn ? "gearshape" : "magnifyingglass",
+          title: input.searchOn
+            ? m(msg("Conversation settings"))
+            : m(msg("Conversation settings & search")),
           onPress: input.onOpenSettings,
         },
         {

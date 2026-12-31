@@ -1,4 +1,9 @@
 import {
+  createDraftQueue,
+  toWireDraft,
+  type DraftVersion,
+} from "@t3tools/client-runtime/state/ping-drafts";
+import {
   EMPTY_LAYOUT,
   pingActivity,
   pingScope,
@@ -7,20 +12,25 @@ import {
 import { pingInbox } from "@t3tools/client-runtime/state/team-relay-messaging";
 import { EMPTY_MESSAGING_PREFS } from "@t3tools/client-runtime/state/team-relay-messaging-actions";
 import type { PingStateEntries } from "@t3tools/contracts/pingState";
+import { TeamRelayError } from "@t3tools/contracts/teamRelay";
 import type { TeamRelayChatOverview } from "@t3tools/contracts/teamRelayChat";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import type { M } from "gt-i18n";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import {
+  classifyDraftSaveFailure,
   clearSubmittedDraft,
   collectNewDueAnnouncements,
+  createComposerSubmitStore,
+  createHeldDraftStore,
+  createPreSnapshotDraftStore,
+  draftInComposer,
   dueLaterReminders,
-  laterReminderUpgradeChanges,
   phoneDraftImport,
   phoneLaterImport,
   reconcileLocalDraftsAfterImport,
-  skippedDraftConflicts,
+  reconcilePendingPhoneDrafts,
 } from "./pingLaterDrafts.logic.ts";
 import { buildNitroPingList, type NitroPingFlags } from "./pingNitroInbox.ts";
 import { accountConversationKeys } from "./pingSidebarStorage.logic.ts";
@@ -50,6 +60,9 @@ const ALL_FLAGS_OFF: NitroPingFlags = {
   shortcuts: false,
   emoji: false,
   huddles: false,
+  search: false,
+  directory: false,
+  notifications: false,
 };
 
 function makeOverview(): TeamRelayChatOverview {
@@ -127,10 +140,9 @@ describe("Later one-time import and reminder upgrade", () => {
       "m-deleted": { id: "m-deleted", value: null, updatedAt: 100 },
     };
 
-    const imported = phoneLaterImport(prefs, keys, entries, NOW_MS);
+    const { input: imported } = phoneLaterImport(prefs, keys, entries, NOW_MS);
     expect(imported.import).toBe(true);
     expect(imported.doc).toBe("later");
-    if (imported.doc !== "later") throw new Error("expected later update");
     const byId = new Map(imported.changes.map((c) => [c.id, c.value]));
     expect(byId.has("m-other-account")).toBe(false);
     expect(byId.get("m-general")).toMatchObject({
@@ -179,9 +191,9 @@ describe("Later one-time import and reminder upgrade", () => {
       ],
     };
 
-    const upgrades = laterReminderUpgradeChanges(prefs, keys, entries, NOW_MS);
-    expect(upgrades).toHaveLength(1);
-    expect(upgrades[0]).toMatchObject({
+    const { reminders } = phoneLaterImport(prefs, keys, entries, NOW_MS);
+    expect(reminders.changes).toHaveLength(1);
+    expect(reminders.changes[0]).toMatchObject({
       id: "m-existing",
       expectedUpdatedAt: 500,
       value: { remindAt: NOW_MS + 3_600_000 },
@@ -209,15 +221,13 @@ describe("Drafts one-time import and conflict preservation", () => {
       },
     };
 
-    const imported = phoneDraftImport(local.entries(), entries, NOW_MS);
+    const { input: imported, conflicts } = phoneDraftImport(local.entries(), entries, NOW_MS);
     expect(imported.changes.map((c) => c.id)).toEqual(["g:general"]);
 
-    const conflicts = skippedDraftConflicts(local.entries(), entries, NOW_MS);
     expect(conflicts).toHaveLength(1);
     expect(conflicts[0]).toMatchObject({
-      key: "g:general/root-1",
       id: "g:general:root-1",
-      wire: { text: "My unsent phone reply" },
+      value: { text: "My unsent phone reply" },
     });
   });
 
@@ -229,7 +239,12 @@ describe("Drafts one-time import and conflict preservation", () => {
       "g:general": { id: "g:general", value: null, updatedAt: NOW_MS - 1_000 },
     };
 
-    const conflicts = skippedDraftConflicts(local.entries(), entries, NOW_MS);
+    const { confirmedKeys: tombstoneConfirmed, conflicts } = reconcileLocalDraftsAfterImport(
+      local.entries(),
+      entries,
+      NOW_MS,
+    );
+    expect(tombstoneConfirmed).toEqual([]);
     expect(conflicts).toHaveLength(1);
     expect(conflicts[0]).toMatchObject({
       key: "g:general",
@@ -257,6 +272,154 @@ describe("Drafts one-time import and conflict preservation", () => {
     const reconciled = reconcileLocalDraftsAfterImport(both.entries(), postImportEntries, NOW_MS);
     expect(reconciled.confirmedKeys).toEqual(["g:synced-ok"]);
     expect(reconciled.conflicts.map((c) => c.key)).toEqual(["g:general"]);
+  });
+
+  it("never resurrects a deleted desktop draft across sync off -> phone draft -> desktop delete -> sync on (C1)", async () => {
+    const activityDrafts = new Map<string, PingDraft>();
+    const preSnapshot = createPreSnapshotDraftStore();
+    const firstDraft: PingDraft = { text: "offline phone text", attachments: [], picked: [] };
+    const secondDraft: PingDraft = { text: "brand new typing", attachments: [], picked: [] };
+    activityDrafts.set("g:general", firstDraft);
+    activityDrafts.set("g:in-flight", firstDraft);
+
+    // Desktop deleted g:general (tombstone) while sync was off; g:in-flight has no server entry yet.
+    const entries: PingStateEntries<"drafts"> = {
+      "g:general": { id: "g:general", value: null, updatedAt: NOW_MS - 1_000 },
+    };
+
+    // Leftover phone draft in activity.drafts must NOT appear as pre-snapshot typing.
+    expect(preSnapshot.get("scope-1:g:general")).toBeUndefined();
+
+    const savedUpdates: Array<ReadonlyArray<{ readonly id: string; readonly value: unknown }>> = [];
+    const conflicts: Array<{ readonly id: string; readonly text: string }> = [];
+
+    const result = await reconcilePendingPhoneDrafts({
+      drafts: activityDrafts,
+      entries,
+      now: NOW_MS,
+      saveImport: async (input) => {
+        savedUpdates.push(input.changes);
+        // Simulate the user overwriting g:in-flight locally while the import RPC is in flight.
+        activityDrafts.set("g:in-flight", secondDraft);
+        return {
+          "g:in-flight": {
+            id: "g:in-flight",
+            value: input.changes[0]!.value,
+            updatedAt: NOW_MS,
+          },
+        };
+      },
+      recordConflict: (id, wire) => conflicts.push({ id, text: wire.text }),
+    });
+
+    expect(result).toBe("reconciled");
+    // Must NEVER send g:general over the desktop deletion tombstone!
+    expect(savedUpdates).toHaveLength(1);
+    expect(savedUpdates[0]?.map((c) => c.id)).toEqual(["g:in-flight"]);
+    // g:general becomes a conflict choice ("Save mine / Use synced") and its old local entry is removed.
+    expect(conflicts).toEqual([{ id: "g:general", text: "offline phone text" }]);
+    expect(activityDrafts.has("g:general")).toBe(false);
+    // g:in-flight was replaced locally while in flight, so the newer local object MUST NOT be deleted!
+    expect(activityDrafts.get("g:in-flight")).toBe(secondDraft);
+  });
+
+  it("keeps the send/schedule lock across unmount+remount and never clears newer text (C2)", () => {
+    const store = createComposerSubmitStore();
+    const place = "env-1:me:g:general";
+    const notifications: boolean[] = [];
+    const unsubscribe = store.subscribe(() => notifications.push(store.isSubmitting(place)));
+
+    try {
+      // 1. Start slow schedule on initial mount.
+      const first = store.beginSubmit(place);
+      expect(first).not.toBeNull();
+      expect(store.isSubmitting(place)).toBe(true);
+
+      // 2. User switches to Files tab and back (new composer instance reads same store).
+      expect(store.isSubmitting(place)).toBe(true);
+      // Second schedule attempt on the remounted composer MUST be blocked!
+      expect(store.beginSubmit(place)).toBeNull();
+
+      // 3. User edits text on the remounted composer while the slow schedule is still in flight.
+      store.noteEdit(place);
+
+      // 4. Slow 1st schedule finishes: revision changed, so newer text MUST NOT be cleared!
+      expect(store.isCurrentRevision(place, first!.revision)).toBe(false);
+      const patch = clearSubmittedDraft(
+        { text: "typed after remount", picked: [], attachments: [] },
+        {
+          text: "typed after remount",
+          attachmentShas: new Set(),
+          clearAttachments: true,
+          revisionMatches: store.isCurrentRevision(place, first!.revision),
+        },
+      );
+      expect(patch.text).toBeUndefined();
+
+      store.endSubmit(place);
+      expect(store.isSubmitting(place)).toBe(false);
+      expect(notifications).toEqual([true, false]);
+    } finally {
+      unsubscribe();
+    }
+  });
+
+  it("keeps a draft queued on a wrong-account refusal while preserving the captured me (B2)", async () => {
+    expect(
+      classifyDraftSaveFailure(new TeamRelayError({ reason: "conflict", detail: "stale" })),
+    ).toBe("conflict");
+    expect(
+      classifyDraftSaveFailure(new TeamRelayError({ reason: "too-large", detail: "big" })),
+    ).toBe("too-large");
+    expect(
+      classifyDraftSaveFailure(
+        new TeamRelayError({ reason: "refused", detail: "different account signed in" }),
+      ),
+    ).toBe(false);
+
+    vi.useFakeTimers();
+    try {
+      const queue = createDraftQueue();
+      let signedIn = BOB;
+      const seenMe: string[] = [];
+      const meAtTyping = ME;
+      const saveForTypingAccount = async (
+        changes: ReadonlyArray<{ readonly id: string; readonly value: unknown }>,
+      ) => {
+        seenMe.push(meAtTyping);
+        if (signedIn !== meAtTyping) {
+          return classifyDraftSaveFailure(
+            new TeamRelayError({ reason: "refused", detail: "wrong account" }),
+          );
+        }
+        return changes.map((c) => ({ id: c.id, updatedAt: NOW_MS }));
+      };
+
+      queue.put(
+        {
+          id: "g:general",
+          value: { text: "Alice draft", attachments: [], mentions: [], updatedAt: NOW_MS },
+          expectedUpdatedAt: null,
+        },
+        saveForTypingAccount,
+      );
+      await vi.advanceTimersByTimeAsync(1_100);
+      // Refused while BOB is signed in -> stays queued and keeps sending original ME!
+      expect(seenMe.length).toBeGreaterThanOrEqual(1);
+      expect(seenMe.every((id) => id === ME)).toBe(true);
+      expect(queue.get("g:general")?.value?.text).toBe("Alice draft");
+
+      // Once ME is back, retry delivers with the original captured `me`.
+      const attemptsBefore = seenMe.length;
+      signedIn = ME;
+      queue.retryNow();
+      await vi.advanceTimersByTimeAsync(1_100);
+      expect(seenMe.length).toBeGreaterThan(attemptsBefore);
+      expect(seenMe.every((id) => id === ME)).toBe(true);
+      expect(queue.get("g:general")).toBeUndefined();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 
@@ -355,7 +518,6 @@ describe("In-app reminder and failed scheduled send delivery", () => {
     const first = collectNewDueAnnouncements({
       me: ME,
       subscribedAt,
-      device: EMPTY_MESSAGING_PREFS,
       later,
       scheduled,
       seenReminders,
@@ -368,7 +530,6 @@ describe("In-app reminder and failed scheduled send delivery", () => {
     const second = collectNewDueAnnouncements({
       me: ME,
       subscribedAt,
-      device: EMPTY_MESSAGING_PREFS,
       later,
       scheduled,
       seenReminders,
@@ -380,7 +541,7 @@ describe("In-app reminder and failed scheduled send delivery", () => {
     expect(due.map((item) => item.id)).toEqual(["new-due", "old-due"]);
   });
 
-  it("still announces an imported reminder in-app even when the phone's old prefs held the same remindAt (B7)", () => {
+  it("still announces an imported reminder in-app without OS-alarm suppression (B7)", () => {
     const subscribedAt = NOW_MS;
     const remindAt = NOW_MS + 1_000;
     const later: PingStateEntries<"later"> = {
@@ -398,23 +559,10 @@ describe("In-app reminder and failed scheduled send delivery", () => {
         updatedAt: subscribedAt + 1_000,
       },
     };
-    const deviceWithOldReminder = {
-      ...EMPTY_MESSAGING_PREFS,
-      reminders: [
-        {
-          messageId: "imported-rem",
-          conversationKey: "g:general",
-          author: "Bob",
-          excerpt: "Follow up",
-          remindAt,
-        },
-      ],
-    };
 
     const notices = collectNewDueAnnouncements({
       me: ME,
       subscribedAt,
-      device: deviceWithOldReminder,
       later,
       scheduled: null,
       seenReminders: new Map(),
@@ -422,6 +570,66 @@ describe("In-app reminder and failed scheduled send delivery", () => {
     });
     expect(notices).toHaveLength(1);
     expect(notices[0]).toMatchObject({ kind: "reminder", text: "Follow up" });
+  });
+
+  it("records reminders and failed scheduled sends that came due while Do Not Disturb is on as seen so they never replay afterwards (C5)", () => {
+    const subscribedAt = NOW_MS;
+    const seenReminders = new Map<string, number>();
+    const announcedScheduled = new Set<string>();
+    const later: PingStateEntries<"later"> = {
+      "dnd-rem": {
+        id: "dnd-rem",
+        value: {
+          conversationKey: "g:general",
+          eventId: "dnd-rem",
+          text: "Quiet reminder",
+          createdAt: NOW_MS - 10_000,
+          state: "in_progress",
+          remindAt: NOW_MS + 1_000,
+          notifiedBy: ME,
+        },
+        updatedAt: subscribedAt + 1_000,
+      },
+    };
+    const scheduled: PingStateEntries<"scheduled"> = {
+      "dnd-fail": {
+        id: "dnd-fail",
+        value: {
+          groupId: "general",
+          content: "Quiet failed post",
+          attachments: [],
+          sendAt: NOW_MS + 500,
+          state: "failed",
+          hostKey: ME,
+          error: "Offline",
+        },
+        updatedAt: subscribedAt + 2_000,
+      },
+    };
+
+    // While Do Not Disturb is on, nothing is announced, AND both items are recorded as seen.
+    const whileDnd = collectNewDueAnnouncements({
+      me: ME,
+      subscribedAt,
+      doNotDisturb: true,
+      later,
+      scheduled,
+      seenReminders,
+      announcedScheduled,
+    });
+    expect(whileDnd).toEqual([]);
+
+    // Once Do Not Disturb turns off, previously due items must NOT pop up.
+    const afterDnd = collectNewDueAnnouncements({
+      me: ME,
+      subscribedAt,
+      doNotDisturb: false,
+      later,
+      scheduled,
+      seenReminders,
+      announcedScheduled,
+    });
+    expect(afterDnd).toEqual([]);
   });
 });
 
@@ -501,5 +709,66 @@ describe("buildNitroPingList Round 2 flags", () => {
     expect(lpOption?.on).toBe(true);
     lpOption?.select();
     expect(toggleLinkPreviews).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("a phone draft that disagrees with the synced one", () => {
+  const phoneDraft = (text: string, sha256?: string) =>
+    toWireDraft(
+      {
+        text,
+        picked: [],
+        attachments: sha256 ? [{ sha256, name: "plan.pdf", mime: "application/pdf", size: 1 }] : [],
+      },
+      NOW_MS,
+    );
+
+  it("is joined by a second one, never replaced, until its own editor changes it", () => {
+    const store = createHeldDraftStore({ read: () => null, write: async () => {} });
+    const typing: DraftVersion = { stamp: null, conflict: true };
+    store.hold("me:g:general", phoneDraft("typed while loading", "file-1"), typing);
+    store.hold("me:g:general", phoneDraft("typed while loading!", "file-1"), typing);
+    store.hold("me:g:general", phoneDraft("written with sync off", "file-2"));
+
+    const both = "typed while loading!\n\nwritten with sync off";
+    expect(store.get("me:g:general")?.text).toBe(both);
+    expect(store.get("me:g:general")?.attachments.map(({ sha256 }) => sha256)).toEqual([
+      "file-1",
+      "file-2",
+    ]);
+    // Its own earlier save ending can't clear the text that joined it.
+    store.hold("me:g:general", null, typing);
+    expect(store.get("me:g:general")?.text).toBe(both);
+
+    const continued: DraftVersion = { stamp: null, conflict: true };
+    store.own(store.get("me:g:general")!, continued);
+    store.hold("me:g:general", phoneDraft("one message"), continued);
+    expect(store.get("me:g:general")?.text).toBe("one message");
+    expect(store.get("someone-else:g:general")).toBeNull();
+  });
+
+  it("loses only the sent text when it joined a message that was being sent", () => {
+    const store = createHeldDraftStore({ read: () => null, write: async () => {} });
+    const sending: DraftVersion = { stamp: null, conflict: true };
+    store.hold("me:g:general", phoneDraft("sent", "file-1"), sending);
+    store.hold("me:g:general", phoneDraft("still a draft", "file-2"));
+    store.dropSent("me:g:general", { text: "sent", attachmentShas: new Set(["file-1"]) });
+    expect(store.get("me:g:general")).toMatchObject({
+      text: "still a draft",
+      attachments: [{ sha256: "file-2" }],
+    });
+  });
+
+  it("is what a finished send cleans up, so attachments that weren't sent stay", () => {
+    const held = phoneDraft("hello", "file-1");
+    const continued = draftInComposer(held, undefined, null)!;
+    expect(
+      clearSubmittedDraft(
+        { ...continued, picked: [] },
+        { text: "hello", attachmentShas: new Set(), clearAttachments: false },
+      ),
+    ).toMatchObject({ text: "", attachments: held.attachments });
+    expect(draftInComposer(null, { value: null }, held)).toBeNull();
+    expect(draftInComposer(null, undefined, held)).toBe(held);
   });
 });

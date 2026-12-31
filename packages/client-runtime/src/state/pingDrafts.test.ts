@@ -1,6 +1,7 @@
 import { expect, it, vi } from "vite-plus/test";
 import {
   createDraftQueue,
+  currentDrafts,
   draftDestination,
   restoreDraft,
   toWireDraft,
@@ -29,12 +30,15 @@ it("coalesces typing across threads and keeps a send's deletion ahead of a late 
     await vi.advanceTimersByTimeAsync(999);
     expect(save).toHaveBeenCalledTimes(1);
     expect(queue.get(id)?.value).toBeNull();
+    const saved = { [id]: { id, value, updatedAt: 2 } };
+    expect(currentDrafts(saved, queue.changes())).toEqual([{ id: thread, value: edited }]);
     await vi.advanceTimersByTimeAsync(1);
     expect(save).toHaveBeenLastCalledWith([
       { id: thread, value: edited, expectedUpdatedAt: null },
       { id, value: null, expectedUpdatedAt: 2 },
     ]);
     expect(queue.get(id)).toBeUndefined();
+    expect(queue.changes()).toEqual([]);
   } finally {
     vi.useRealTimers();
   }
@@ -156,6 +160,35 @@ it("continues from an unacknowledged save without overwriting a different edit",
       { id, value: next, expectedUpdatedAt: 7, previousDraft: first },
     ]);
     expect(version.stamp).toBe(10);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("never sends a draft someone chose to drop, whether it waits for a retry or is being saved", async () => {
+  vi.useFakeTimers({ now: 0 });
+  try {
+    const queue = createDraftQueue();
+    const offline = Promise.withResolvers<false>();
+    const save = vi.fn().mockResolvedValueOnce(false).mockReturnValueOnce(offline.promise);
+    const id = "g:general";
+    const change = { id, value: { text: "mine", attachments: [], updatedAt: 1 } };
+    queue.put(change, save, { stamp: 5 });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(save).toHaveBeenCalledTimes(1);
+    queue.discard(id);
+    expect(queue.changes()).toEqual([]);
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect(save).toHaveBeenCalledTimes(1);
+
+    queue.put(change, save, { stamp: 5 });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(save).toHaveBeenCalledTimes(2);
+    queue.discard(id);
+    offline.resolve(false);
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect(save).toHaveBeenCalledTimes(2);
+    expect(queue.get(id)).toBeUndefined();
   } finally {
     vi.useRealTimers();
   }

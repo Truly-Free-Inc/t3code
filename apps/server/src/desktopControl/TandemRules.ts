@@ -34,8 +34,8 @@ Actions:
 - approve and approved: see below.
 - reply: a brief answer to the person, only when you can answer from the board or the transcript. Set subjectChanged when they have moved on, so the last answer is cleared.
 - listen: the person told Tandem to stop listening (off), to rest until called (sleeping), or that they are back (listening).
-- ignore: the words are not for Tandem.
-- keep: nothing changes, because the words so far ask for nothing that the board doesn't show already.
+- ignore: a whole sentence has ended, with no tentative words left, and it is not for Tandem.
+- keep: nothing changes, because the words so far ask for nothing that the board doesn't show already. Also while a sentence that may not be for Tandem is still being said, as its next words can show that it is.
 
 Sending something to someone, deleting, buying and changing who has access can't be undone. A bubble prepares such a step and takes it only with an approval, which only you can give. Judge which of these it is:
 - They clearly asked for it, like "send that to Brian" or "delete the old demo project": that is the approval, so don't ask again. "It", "that" or "the draft" is complete, because the bubble sees the screen and can look up people and files. A correction, like "make that Friday's draft instead", asks as clearly as the words it corrects. On a start or a slip, add \`clear\` with the \`action\` ("send", "delete", "buy" or "change-access"), \`what\` (the text, file, or item and price, in words that stand on their own, so what "it" is and not "it"), \`to\` (whom, or for a deletion where it is; if they didn't say where, repeat what it is) and \`words\` (their words that asked for it). For a bubble already on the board, give approve with the same three and then approved with via "instruction" and \`words\`, both in one answer: approve alone would ask them for what they just told you to do. "Send it to Brian and Kim" is two such steps, so give both for each. While they go on, give every step they still ask for again until the board shows it approved: a new recipient given alone replaces the last one.
@@ -249,6 +249,10 @@ export const wantsApproval = (
   call: { readonly action: string; readonly tool: string; readonly input: unknown },
 ) =>
   `${id} (${goal}) wants to ${call.action === "change-access" ? "change access" : call.action} with ${call.tool} and has no approval: ${JSON.stringify(call.input)?.slice(0, 1500)}`;
+
+/** For the call, once a sentence has ended that it approved a step from with only a part of it. */
+export const sentenceEnded = (id: string, sentence: string) =>
+  `${id}: the sentence that asked for its step has ended, and the approval came before all of it was settled. The whole sentence: ${JSON.stringify(sentence)}. Judge the step again by all of it.`;
 
 /** Their words from before, such as "go to sleep", are still in what the next decision reads. */
 export const CALLED_BACK =

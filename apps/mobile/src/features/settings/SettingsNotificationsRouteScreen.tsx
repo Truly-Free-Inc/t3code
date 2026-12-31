@@ -1,3 +1,4 @@
+import { PingNotificationLink } from "../messaging/PingNotificationSettings";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { getMessages, msg, useGT, useMessages } from "gt-react-native";
 import * as Dialog from "../../components/ui/Dialog";
@@ -203,6 +204,7 @@ export function SettingsNotificationsRouteScreen() {
           contentInsetAdjustmentBehavior="automatic"
           contentContainerClassName="px-5 pt-4"
         >
+          <PingNotificationLink />
           <Text className="text-base text-foreground-muted">
             {gt`Notifications require ${{ product: "T3 Connect" }} in this app build.`}
           </Text>
@@ -276,6 +278,7 @@ function TeamRelayNotificationsRouteScreen() {
             />
           ) : null}
         </SettingsSection>
+        <PingNotificationLink />
       </ScrollView>
     </SettingsScreen>
   );
@@ -649,6 +652,7 @@ function ConfiguredSettingsNotificationsRouteScreen() {
           paddingBottom: Math.max(insets.bottom, 18) + 18,
         }}
       >
+        <PingNotificationLink />
         <SettingsSection title={gt`Agent activity`}>
           <SettingsSwitchRow
             icon="bell.badge"

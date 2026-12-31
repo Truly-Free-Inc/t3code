@@ -290,6 +290,89 @@ describe("Ping state on a client", () => {
     }),
   );
 
+  it.effect("waits for the notification choices, but not forever", () =>
+    Effect.gen(function* () {
+      const events = yield* Queue.unbounded<PingStateEvent>();
+      const { ping, registry, config } = yield* openClient({
+        events: () => Stream.fromQueue(events),
+        update: () => Effect.die("unused"),
+      });
+      const notifying = (notifications: boolean) => {
+        const base = configWith(false);
+        const pingFeatures = { ...base.settings.pingFeatures, notifications };
+        return { ...base, settings: { ...base.settings, pingFeatures } } as ServerConfig;
+      };
+      registry.set(config, notifying(false));
+      const seen = yield* Queue.unbounded<unknown>();
+      registry.subscribe(ping.pingNotifySynced(DESK), (synced) => Queue.offerUnsafe(seen, synced), {
+        immediate: true,
+      });
+      expect(yield* Queue.take(seen)).toBeNull();
+
+      registry.set(config, notifying(true));
+      expect(yield* Queue.take(seen)).toBe("loading");
+      yield* TestClock.adjust("9 seconds");
+      expect(yield* Queue.size(seen)).toBe(0);
+      yield* TestClock.adjust("1 second");
+      expect(yield* Queue.take(seen)).toEqual({ muted: new Map(), prefs: null });
+
+      // It came after all.
+      yield* Queue.offer(events, {
+        _tag: "snapshot",
+        sync: "syncing",
+        docs: [
+          {
+            doc: "sidebar",
+            entries: [{ id: "mute:g:launch", value: { muted: true }, updatedAt: 1 }],
+          },
+          {
+            doc: "notifications",
+            entries: [{ id: "keywords", value: { words: ["deploy"] }, updatedAt: 1 }],
+          },
+        ],
+      });
+      yield* Queue.take(seen);
+      expect(registry.get(ping.pingNotifySynced(DESK))).toEqual({
+        muted: new Map([["g:launch", true]]),
+        prefs: { keywords: ["deploy"] },
+      });
+    }),
+  );
+
+  it.effect("falls back to phone mutes after ten seconds waiting for Sidebar alone", () =>
+    Effect.gen(function* () {
+      const events = yield* Queue.unbounded<PingStateEvent>();
+      const { ping, registry, config } = yield* openClient({
+        events: () => Stream.fromQueue(events),
+        update: () => Effect.die("unused"),
+      });
+      registry.set(config, configWith(true));
+      const choices = ping.pingNotifySynced(DESK, { includeSidebarMutes: true });
+      const seen = yield* Queue.unbounded<unknown>();
+      registry.subscribe(choices, (value) => Queue.offerUnsafe(seen, value), { immediate: true });
+      expect(yield* Queue.take(seen)).toBe("loading");
+      yield* TestClock.adjust("9 seconds");
+      expect(yield* Queue.size(seen)).toBe(0);
+      yield* TestClock.adjust("1 second");
+      expect(registry.get(choices)).toBeNull();
+      expect(yield* Queue.take(seen)).toBeNull();
+      yield* Queue.offer(events, {
+        _tag: "snapshot",
+        sync: "syncing",
+        docs: [
+          {
+            doc: "sidebar",
+            entries: [{ id: "mute:g:launch", value: { muted: true }, updatedAt: 1 }],
+          },
+        ],
+      });
+      expect(yield* Queue.take(seen)).toEqual({
+        muted: new Map([["g:launch", true]]),
+        prefs: null,
+      });
+    }),
+  );
+
   it.effect("asks nothing more while every flag is off, until one turns on", () =>
     Effect.gen(function* () {
       const asked = yield* Queue.unbounded<string>();
@@ -450,6 +533,44 @@ describe("Ping state on a client", () => {
         yield* Queue.take(answers);
       }
       expect(yield* Queue.size(asked)).toBe(3);
+    }),
+  );
+
+  it.effect("doesn't show someone's draft to whoever signed in before it was saved", () =>
+    Effect.gen(function* () {
+      const asked = yield* Deferred.make<void>();
+      const answer = yield* Deferred.make<void>();
+      const { ping, registry } = yield* openClient({
+        events: () =>
+          Stream.concat(
+            Stream.succeed<PingStateEvent>({
+              _tag: "snapshot",
+              sync: "syncing",
+              docs: [{ doc: "drafts", entries: [] }],
+            }),
+            Stream.never,
+          ),
+        update: () =>
+          Deferred.succeed(asked, undefined).pipe(
+            Effect.andThen(Deferred.await(answer)),
+            Effect.andThen(new TeamRelayError({ reason: "refused", detail: "Someone else." })),
+          ),
+      });
+      const drafts = ping.pingDocument(DESK, "drafts");
+      const ready = yield* Queue.unbounded<void>();
+      registry.subscribe(drafts, (entries) => entries && Queue.offerUnsafe(ready, undefined));
+      yield* Queue.take(ready);
+      const value = { text: "Mine", attachments: [], updatedAt: 1 };
+      const saving = yield* ping.updatePingState
+        .run(registry, {
+          environmentId: DESK,
+          input: { doc: "drafts", me: "me", changes: [{ id: "g:general", value }] },
+        })
+        .pipe(Effect.flip, Effect.forkChild);
+      yield* Deferred.await(asked);
+      expect(registry.get(drafts)).toEqual({});
+      yield* Deferred.succeed(answer, undefined);
+      yield* Fiber.join(saving);
     }),
   );
 

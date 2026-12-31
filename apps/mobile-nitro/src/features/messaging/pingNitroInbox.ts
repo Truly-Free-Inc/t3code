@@ -47,6 +47,9 @@ export interface NitroPingFlags {
   readonly shortcuts: boolean;
   readonly emoji: boolean;
   readonly huddles: boolean;
+  readonly search: boolean;
+  readonly directory: boolean;
+  readonly notifications: boolean;
 }
 
 const INACTIVE_DAYS_PRESETS = [7, 14, 30, 60, 90] as const;
@@ -126,6 +129,10 @@ export function buildNitroPingList(input: {
   readonly mute: (row: PingRow) => void;
   readonly markAllRead: () => void;
   readonly openEmojiAdmin: () => void;
+  readonly openSearch?: (() => void) | undefined;
+  readonly openSwitcher?: (() => void) | undefined;
+  readonly openNotifySettings?: (() => void) | undefined;
+  readonly draftConversations?: ReadonlySet<string> | undefined;
   readonly linkPreviewsSetting?:
     | {
         readonly enabled: boolean;
@@ -163,6 +170,7 @@ export function buildNitroPingList(input: {
   if (filter === "saved" && flags.later) filter = "later";
   if (filter === "sent" && draftsViewOn) filter = "drafts";
   if (filter === "files" && !flags.files) filter = "all";
+  if (filter === "people-directory" && !flags.directory) filter = "all";
 
   const anyFlagOn =
     flags.sidebar ||
@@ -175,7 +183,10 @@ export function buildNitroPingList(input: {
     flags.linkPreviews ||
     flags.shortcuts ||
     flags.emoji ||
-    flags.huddles;
+    flags.huddles ||
+    flags.search ||
+    flags.directory ||
+    flags.notifications;
 
   if (!anyFlagOn) {
     const legacy = mobilePingList({
@@ -204,7 +215,14 @@ export function buildNitroPingList(input: {
       sidebarOptions: [] as ReadonlyArray<NitroSidebarOptionItem>,
       unreadOnlyActive: false,
       clearUnreadOnly: () => undefined,
-      activeCustomView: null as "activity" | "threads" | "later" | "drafts" | "files" | null,
+      activeCustomView: null as
+        | "activity"
+        | "threads"
+        | "later"
+        | "drafts"
+        | "files"
+        | "people-directory"
+        | null,
     };
   }
 
@@ -243,11 +261,27 @@ export function buildNitroPingList(input: {
       : { id: "drafts", title: m(msg("Drafts")) + " · " + recent.drafts.length },
     ...(draftsViewOn ? [] : [{ id: "sent", title: m(msg("Sent this session")) }]),
     ...(flags.files ? [{ id: "files", title: m(msg("Files")) }] : []),
+    ...(flags.directory ? [{ id: "people-directory", title: m(msg("People directory")) }] : []),
     { id: "agents", title: m(msg("Agent sessions")) },
   ];
 
   const actions: PingMenuChoice[] = [
     ...shortcuts.map((item) => ({ ...item, select: () => setFilter(item.id) })),
+    ...(flags.search && input.openSearch
+      ? [{ id: "search-messages", title: m(msg("Search messages")), select: input.openSearch }]
+      : []),
+    ...(flags.search && input.openSwitcher
+      ? [{ id: "switcher", title: m(msg("Jump to conversation")), select: input.openSwitcher }]
+      : []),
+    ...(flags.notifications && input.openNotifySettings
+      ? [
+          {
+            id: "notify-settings",
+            title: m(msg("Notification settings")),
+            select: input.openNotifySettings,
+          },
+        ]
+      : []),
     { id: "directory", title: m(msg("Directories")), select: input.directory },
     { id: "new", title: m(msg("Create section")), select: () => edit({ name: "", emoji: "" }) },
     ...(flags.shortcuts
@@ -270,7 +304,14 @@ export function buildNitroPingList(input: {
     custom: "",
   };
 
-  const activeCustomView: "activity" | "threads" | "later" | "drafts" | "files" | null =
+  const activeCustomView:
+    | "activity"
+    | "threads"
+    | "later"
+    | "drafts"
+    | "files"
+    | "people-directory"
+    | null =
     filter === "activity" && flags.activity
       ? "activity"
       : filter === "threads" && flags.threads
@@ -281,11 +322,13 @@ export function buildNitroPingList(input: {
             ? "drafts"
             : filter === "files" && flags.files
               ? "files"
-              : null;
+              : filter === "people-directory" && flags.directory
+                ? "people-directory"
+                : null;
 
   const grouped = filter === "all" || filter === "unread" || filter === "mentions";
   const list = filter === "unread" ? unread : filter === "mentions" ? mentions : rows;
-  const draftKeys = new Set(recent.drafts.map((entry) => entry.key));
+  const draftKeys = input.draftConversations ?? new Set(recent.drafts.map((entry) => entry.key));
   const groups = grouped
     ? groupPingRows(list, layout, {
         searching: !!query.trim() || filter !== "all",
@@ -365,6 +408,22 @@ export function buildNitroPingList(input: {
       })),
     );
   }
+  if (flags.search && input.openSearch) {
+    sidebarOptions.push({
+      id: "act:search",
+      title: m(msg("Search messages")),
+      group: m(msg("Actions")),
+      select: input.openSearch,
+    });
+  }
+  if (flags.search && input.openSwitcher) {
+    sidebarOptions.push({
+      id: "act:switcher",
+      title: m(msg("Jump to conversation")),
+      group: m(msg("Actions")),
+      select: input.openSwitcher,
+    });
+  }
   if (flags.shortcuts) {
     sidebarOptions.push({
       id: "act:markAllRead",
@@ -379,6 +438,14 @@ export function buildNitroPingList(input: {
       title: m(msg("Create section")),
       group: m(msg("Actions")),
       select: () => edit({ name: "", emoji: "" }),
+    });
+  }
+  if (flags.notifications && input.openNotifySettings) {
+    sidebarOptions.push({
+      id: "opt:notifySettings",
+      title: m(msg("Notification settings")),
+      group: m(msg("Preferences")),
+      select: input.openNotifySettings,
     });
   }
   if (flags.linkPreviews && input.linkPreviewsSetting && !input.linkPreviewsSetting.disabled) {

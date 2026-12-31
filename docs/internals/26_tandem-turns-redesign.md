@@ -162,7 +162,7 @@ the wrong thing; the target is on a display the user is not looking at.
 | -------------------------------------------------------- | -------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Starting a bubble                                        | Nothing beyond usage: a new bubble's reads and prep can be popped    | Decided: start as soon as an action and a target are both present, with no wait for the words to settle; update or pop if the words change.                                                                                                                                                                     |
 | Clarifying questions                                     | A wrong step that cannot be undone                                   | Act on the best guess and say what it was. Ask only when there is no reasonable guess, or a wrong guess cannot be undone.                                                                                                                                                                                       |
-| Ignoring background talk                                 | Real: speech to someone else becoming an action (the 2026-12-29 bug) | Kept, but only for speech that is clearly not for Tandem. Ignored words stay visible, dimmed, in the live transcript, and "do that" or "that was for you" acts on the last ignored phrase, so a wrong ignore costs one sentence, not a repeat of the request.                                                   |
+| Ignoring background talk                                 | Real: speech to someone else becoming an action (the 2026-12-29 bug) | Kept, but only for speech that is clearly not for Tandem. "Do that" or "that was for you" acts on the last ignored phrase, so a wrong ignore costs one sentence, not a repeat of the request. Not built yet: showing ignored words dimmed in the live transcript.                                               |
 | Approval for send, delete, buy, role changes             | Real: an irreversible step the user did not want                     | A clear, completed instruction is the approval. An approval bubble, answered by voice, only when Tandem is not sure or the instruction is incomplete; it appears in advance. Both wait for the end of their sentence.                                                                                           |
 | The tool-layer approval check                            | The same, enforced so a model cannot skip it                         | Irreversible tools run only with an approval on record; a clear instruction counts. Screen clicks cannot be classed exactly (open question 9).                                                                                                                                                                  |
 | When Tandem speaks                                       | Not talking over the user, not hearing itself                        | Never by default, only when needed (decided); with voice off, text and pointing.                                                                                                                                                                                                                                |
@@ -247,6 +247,10 @@ user talks on, can't be told apart from new ones and count as new.
   and there is no timeout. While replies wait:
   - a bubble's newer reply replaces its older one, and what a popped bubble had to say is dropped;
     Tandem's own thread keeps all of its replies;
+  - an answer from the session waits behind its older ones, as the model may have been told that those
+    were heard and so gives only an addition. A call that knew which of its replies wait can mark a
+    reply `complete`: it holds what they would say, and they aren't said any more;
+  - a reply with the same words as the last one of its speaker that waits isn't added;
   - the user cutting off the one being said puts the others on cards, and Stop drops them
     (`WAITING_ONCE_CUT`); they stay readable in their threads. Talking in the pause before the next
     one, while it is still being made, does the same to that one: the player then has no reply to
@@ -323,6 +327,13 @@ before the handler):
   everything said until that step. Words that answered one of two questions don't answer the other in
   a later decision, so after "send both" the second may wait on with its card, unless one decision
   approves both. The question is never dropped, and no list of words decides it, so it works in any language.
+- **A no to a step uses up what was said about it before,** as doing the step does, so a later decision
+  on those words neither takes the step nor asks again, in whichever bubble. A no on the card and
+  closing the bubble count from the click. A decision that drops the bubble uses up everything before
+  the utterance it was dropped in. Where it isn't sure what the no was to, older words make a
+  question instead: when other work came with it, as that can be a correction or a move, and when the
+  question was in a refused call's words, which name nobody. After a correction only the replaced text
+  is asked about. Asked for in new words, a step is approved as usual.
 - **The check on a step compares as well,** so two bubbles that were approved with the same yes
   can't both take it. A step counts as done when its call is let through, and no longer once the
   call failed in a way that certainly did nothing: its handler never ran, or the message was refused
@@ -370,7 +381,9 @@ before the handler):
   its step already waited for an answer: a "yes" is sometimes called one. A waiting step of the same
   kind in that bubble is enough, as one decision can replace the step and approve it. A yes that was
   used approves no second step either way, whatever either is called and also when the second is new:
-  the same quote is the same yes, while "text Kim the notes" after a "yes" is a request of its own.
+  a quote with any of the same words is the same yes, so "yes please" is no new one after "yes", while
+  "text Kim the notes" said after it is a request of its own. A request that is quoted along with the
+  used yes becomes a question.
   A typed yes is finished
   already. "Yes", a pause long enough to end the
   utterance, and then "honey" are two sentences.
@@ -378,8 +391,9 @@ before the handler):
   one brings its own step, so nobody was asked about it, and nothing shows while it waits. It counts
   as the sentence ends if the model gave it with all of that read; words that aren't worth an answer,
   such as "um", don't matter. A quote that stops before words that could still change was given
-  without those, so it waits for the answer that reads them settled. On the call, which may give no
-  other answer, it becomes a question. If the user went on, as in "text Sam that I'm late, but check
+  without those, so it waits for the answer that reads them settled. The call may see nothing
+  new in the end of a sentence, so it gets a report with the whole of it. If it answers nothing, the
+  fallback decides, as for any report it has to decide on, and the step is a question until then. If the user went on, as in "text Sam that I'm late, but check
   with me
   first", the answer that read the rest has to give it again, or it becomes a question. So does one
   that a later answer only asks about. While a next sentence is being said it also waits for the model
@@ -886,7 +900,8 @@ connection drops, the session runs the earlier design for as long as needed:
 - **Model.** A fast hosted model on the user's own subscription: Haiku through Claude,
   or a GPT mini through Codex. One warm, reused provider session, because agent providers cost
   seconds to start one (doc 20). Asking about once a second, and only while words change, is the
-  usage control. Haiku tends to hold back on words still marked tentative, so an utterance that ends
+  usage control. A model that ignored the first words of a sentence tends to repeat that to its end,
+  so the rules allow `ignore` only once a whole sentence has ended. Haiku tends to hold back on words still marked tentative, so an utterance that ends
   on such words gets one more ask.
 - **Nothing said is saved.** Asks carry the transcript, so they never go through a thread: thread
   messages, the event history and provider session files would all keep it. The provider session has

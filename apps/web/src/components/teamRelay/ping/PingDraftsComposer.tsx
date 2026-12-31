@@ -35,7 +35,7 @@ export function useComposerDraft(
   initialDraft: string,
   groups: readonly PingGroupTarget[],
 ) {
-  const actions = usePingActions(environmentId);
+  const actions = usePingActions(environmentId, overview.me);
   const sync = "queue" in drafts && actions.drafts && key?.startsWith("g:") === true;
   const id = wireDraftId(key ?? "");
   const remote = useAtomValue(
@@ -166,6 +166,7 @@ export function useDraftBuffer(
       persist(current, version);
     } else {
       typed.current = null;
+      queue?.discard(id);
       clearConflict(null);
     }
     setEditing(typed.current);
