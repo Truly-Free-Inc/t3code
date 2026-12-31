@@ -781,6 +781,9 @@ export const make = Effect.gen(function* () {
     if (applied.state.board.listening === "sleeping") {
       yield* Ref.update(callWords, TandemReading.dozeOff);
     }
+    const readWords = words.words.slice(0, Math.max(0, read.words - words.dropped));
+    const kinds = [...actions.map(({ kind }) => kind), ...(slip === undefined ? [] : ["slip"])];
+    yield* Ref.update(told, (now) => TandemRelevance.answered(now, readWords, kinds));
     yield* handover.decided(board, applied.state.board, actions, read.words);
     if (from === undefined) yield* thread.talkRead;
     const effects = yield* withoutOldReply(applied.effects, read, from ? undefined : fromFallback);
@@ -1322,6 +1325,7 @@ export const make = Effect.gen(function* () {
     stop: Effect.gen(function* () {
       // First of all, as the check on a step reads it, and a decision can hold the lock for seconds.
       const at = yield* stop.pressed;
+      yield* Ref.update(told, TandemRelevance.stopped);
       yield* thread.stopped;
       yield* source.stop;
       yield* call.stop;
