@@ -1,3 +1,4 @@
+import { TruSphereSignInButton } from "../cloud/TruSphereSignInButton";
 import { MOBILE_IDENTITY } from "@t3tools/shared/installIdentity";
 import { useCloudAccount } from "../cloud/useCloudAccount";
 import { useAtomValue } from "@effect/atom-react";
@@ -133,26 +134,32 @@ export function WelcomeRouteScreen() {
           >
             {gt`Sign in once to connect to all your computers.`}
           </Text>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={signIn}
-            onPress={openAccount}
-            className="mt-9 min-h-[54px] w-full flex-row items-center justify-center gap-2.5 rounded-[18px] px-4 py-3 active:opacity-75"
-            style={{ backgroundColor: colors.foreground }}
-          >
-            <Text
-              className="shrink text-center font-t3-bold"
-              style={{ fontSize: 17, color: colors.background }}
+          {isTruSphere ? (
+            <View className="mt-9 w-full">
+              <TruSphereSignInButton variant="welcome" onPress={openAccount} />
+            </View>
+          ) : (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={signIn}
+              onPress={openAccount}
+              className="mt-9 min-h-[54px] w-full flex-row items-center justify-center gap-2.5 rounded-[18px] px-4 py-3 active:opacity-75"
+              style={{ backgroundColor: colors.foreground }}
             >
-              {signIn}
-            </Text>
-            <SymbolView
-              name="arrow.right"
-              size={17}
-              weight="semibold"
-              tintColor={colors.background}
-            />
-          </Pressable>
+              <Text
+                className="shrink text-center font-t3-bold"
+                style={{ fontSize: 17, color: colors.background }}
+              >
+                {signIn}
+              </Text>
+              <SymbolView
+                name="arrow.right"
+                size={17}
+                weight="semibold"
+                tintColor={colors.background}
+              />
+            </Pressable>
+          )}
           <Pressable
             accessibilityRole="button"
             accessibilityLabel={pair}
