@@ -14,7 +14,9 @@ import type {
 } from "@t3tools/contracts/tandemSession";
 
 import * as Records from "./TandemApprovalRecords.ts";
+import { isBareAnswer } from "./TandemRelevance.ts";
 import { correctionText } from "./TandemRules.ts";
+import * as TandemSpans from "./TandemSpans.ts";
 import type * as TandemTranscript from "./TandemTranscript.ts";
 
 /** Words for a bubble that its thread has not been sent yet. */
@@ -60,6 +62,7 @@ export interface SessionState {
     readonly from: number;
     readonly words: number;
     readonly by: ReadonlyArray<string>;
+    readonly spans?: TandemSpans.Spans | undefined;
     /** Nobody could say what it meant for this step, so for that one it can be given again. */
     readonly freeFor?: string;
   }>;
@@ -126,6 +129,8 @@ export interface ApplyContext {
   ) => TandemTranscript.Ground | undefined;
   /** What more is known of a yes, which counts once the sentence it is in has ended. */
   readonly yes?: (ground: TandemTranscript.Ground) => Omit<Records.Grounds, "said">;
+  /** What Tandem had said just before these words, if they can be a yes to that. */
+  readonly replied?: (ground: TandemTranscript.Ground) => string | undefined;
   /** From the call, whose approval of a step that already waited is asked about. */
   readonly confirms?: boolean;
   /** The steps that waited for an answer before this decision. */
@@ -636,7 +641,17 @@ const askedClearly = (
     given: true,
   });
   if (ground === undefined) return { state: asked, effects: applied.effects };
-  const { state, told } = instruct(asked, bubbleId, step, ground, decisionId, context);
+  const replied = context.replied?.(ground);
+  const { state, told } = instruct(
+    asked,
+    bubbleId,
+    step,
+    step.words,
+    ground,
+    decisionId,
+    context,
+    replied,
+  );
   if (told === undefined) return { state, effects: applied.effects };
   const starts = (effect: SessionEffect) =>
     effect.kind === "launch" && effect.bubbleId === bubbleId ? effect : undefined;
@@ -655,6 +670,15 @@ const askedClearly = (
 
 const NONE_WAITING: ReadonlySet<string> = new Set();
 
+type Said = Pick<TandemTranscript.Ground, "words" | "spans">;
+
+/**
+ * Whether the first of these were over by the end of the others. Their places tell that only while no
+ * word before them is heard anew, so where the call timed both, that does.
+ */
+const isOverBy = (one: Said, other: Said) =>
+  TandemSpans.isOverBy(one.spans, other.spans) ?? one.words <= other.words;
+
 /**
  * Whether an earlier decision used these words as an answer. A spoken yes uses up everything said
  * before its end; besides that, only the utterance an answer was in counts.
@@ -670,7 +694,7 @@ const isUsed = (
     (one) =>
       one.decisionId !== decisionId &&
       (approvalId === undefined || one.freeFor !== approvalId) &&
-      ground.words <= one.words &&
+      isOverBy(ground, one) &&
       ((via === "spoken-yes" && one.via === "spoken-yes") ||
         // The last of them is the quote's text.
         one.by.slice(0, -1).some((source) => ground.by?.slice(0, -1).includes(source))),
@@ -679,7 +703,7 @@ const isUsed = (
 /** Whether an earlier decision used some of these very words as an answer, to whichever step. */
 const isQuoteUsed = (
   { answers }: SessionState,
-  { from = Infinity, words }: TandemTranscript.Ground,
+  { from = Infinity, words, spans }: TandemTranscript.Ground,
   decisionId: string,
   approvalId: string | undefined,
 ) =>
@@ -687,28 +711,35 @@ const isQuoteUsed = (
     (one) =>
       one.decisionId !== decisionId &&
       (approvalId === undefined || one.freeFor !== approvalId) &&
-      Math.max(from, one.from) < Math.min(words, one.words),
+      (TandemSpans.overlap(spans, one.spans) ??
+        Math.max(from, one.from) < Math.min(words, one.words)),
   );
 
 const withAnswer = (
   before: SessionState,
   now: SessionState,
   via: TandemApprovalVia,
-  { words, from = words, by = [] }: TandemTranscript.Ground,
+  { words, from = words, by = [], spans }: TandemTranscript.Ground,
   decisionId: string,
 ): SessionState =>
   now === before
     ? before
-    : { ...now, answers: [...now.answers, { via, decisionId, from, words, by }] };
+    : { ...now, answers: [...now.answers, { via, decisionId, from, words, by, spans }] };
 
-/** An instruction for a step, which is an answer when such a step waited already. */
+/**
+ * An instruction for a step, which is an answer when such a step waited already. A bare "yes" names
+ * no step, so it can be nothing else, or one from before the step could approve it. It can also
+ * answer what Tandem said in its own words, before any step was there: `replied`.
+ */
 const instruct = (
   state: SessionState,
   bubbleId: string,
   step: Records.Step,
+  quote: string | undefined,
   ground: TandemTranscript.Ground,
   decisionId: string,
   context: ApplyContext,
+  replied?: string,
 ) => {
   const approvals = state.work.get(bubbleId)?.approvals ?? NO_APPROVALS;
   // The call can also replace a waiting step by one of a new bubble, in one decision or in two.
@@ -717,14 +748,26 @@ const instruct = (
     Records.answersOne(approvals, bubbleId, step, context.waiting ?? NONE_WAITING, anyBubble) ||
     (anyBubble && (context.waitedAt?.get(step.action) ?? -Infinity) >= ground.said);
   const id = Records.pendingFor(approvals, step)?.approval.id;
+  const isYes = quote !== undefined && isBareAnswer(quote);
+  const isEarly = id !== undefined && context.yes?.(ground).isEarly?.(id, step.action) === true;
+  const isToReply = isYes && (!answers || isEarly);
+  if (isToReply && replied === undefined) return { state, told: undefined };
   // "Yes, and text Kim the notes" still asks for Kim's, but its "yes" alone doesn't.
   const used =
     isQuoteUsed(state, ground, decisionId, id) ||
-    (answers && isUsed(state, "instruction", ground, decisionId, id));
+    ((answers || isToReply) &&
+      isUsed(state, isYes ? "spoken-yes" : "instruction", ground, decisionId, id));
   if (used) return { state, told: undefined };
-  const grounds = instructed(context, ground, answers);
-  const given = approve(state, bubbleId, "instruction", grounds, step);
-  return answers
+  // On the call a model is asked whether that is what they said yes to.
+  const grounds = instructed(context, ground, isToReply ? context.confirms === true : answers);
+  const given = approve(
+    state,
+    bubbleId,
+    "instruction",
+    isToReply ? { ...grounds, replied } : grounds,
+    step,
+  );
+  return answers || isToReply
     ? {
         ...given,
         state: withAnswer(state, given.state, "instruction", ground, decisionId),
@@ -858,7 +901,17 @@ const applyAction = (
         const ground = step && groundFor(state, step, action.words, context).ground;
         // No words for it that are new enough, so the question stays.
         if (step === undefined || ground === undefined) return unchanged;
-        const given = instruct(state, bubble.id, step, ground, decisionId, context);
+        const replied = context.replied?.(ground);
+        const given = instruct(
+          state,
+          bubble.id,
+          step,
+          action.words,
+          ground,
+          decisionId,
+          context,
+          replied,
+        );
         return tellApproved(given.state, bubble.id, given.told, decisionId);
       }
       const open = Records.asking(approvals);

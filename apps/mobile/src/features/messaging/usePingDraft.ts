@@ -135,6 +135,7 @@ export function usePingDraft(
   const resolve = (mine: boolean) => {
     if (!sync || remote === undefined) return;
     if (!mine) {
+      queue?.discard(id);
       keep(null);
       typed.current = null;
       setLocal(null);
