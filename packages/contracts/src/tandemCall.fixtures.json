@@ -32,7 +32,8 @@
         }
       ],
       "screen": "Slack, DM with Sam Rivera",
-      "recent": "see what Sam wants in Slack"
+      "recent": "see what Sam wants in Slack",
+      "reports": ["spoke", "shown"]
     },
     {
       "type": "board",
@@ -44,7 +45,8 @@
     { "type": "screen", "summary": "Stripe, Payments" },
     { "type": "listening", "state": "sleeping" },
     { "type": "mic", "state": "closed", "pushToTalk": true },
-    { "type": "spoke", "text": "It's right here." }
+    { "type": "spoke", "text": "It's right here." },
+    { "type": "shown", "text": "Shall I send it?" }
   ],
   "server": [
     {

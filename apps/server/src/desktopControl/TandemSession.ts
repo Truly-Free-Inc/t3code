@@ -1248,7 +1248,10 @@ export const make = Effect.gen(function* () {
     }, lock.withPermits(1)),
     telling: replies.telling,
     told: Effect.fn("TandemSession.told")(function* (text, aloud) {
-      if (aloud) yield* call.tell({ type: "spoke", text });
+      const { listening } = (yield* SubscriptionRef.get(state)).board;
+      // A closed microphone can't pick it up, and what the call hears of it later must not read as
+      // being said then.
+      yield* call.tell({ type: aloud && listening !== "off" ? "spoke" : "shown", text });
       yield* replies.told(text, TandemTranscript.wordCount(yield* Ref.get(transcript)));
       const at = yield* Clock.currentTimeMillis;
       yield* Ref.update(told, (before) => TandemRelevance.tell(text, { aloud, at }, before));
