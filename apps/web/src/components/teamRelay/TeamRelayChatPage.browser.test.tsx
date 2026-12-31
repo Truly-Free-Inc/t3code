@@ -1141,7 +1141,10 @@ describe("Messaging collaboration", () => {
     await using view = await renderAt("g:general");
     const value = { text: "from my laptop", attachments: [], updatedAt: 1 };
     view.registry.set(pingDraftsDocument, { "g:dm-1": { id: "g:dm-1", value, updatedAt: 1 } });
-    state.run.mockImplementation(async () => {
+    // Every command goes through this one, also those that opening a conversation sends.
+    state.run.mockImplementation(async (value) => {
+      const { input } = value as { input: { doc?: string } };
+      if (input.doc !== "drafts") return { _tag: "Success", value: {} };
       view.registry.set(pingDraftsDocument, {});
       return { _tag: "Success", value: { doc: "drafts", entries: [] } };
     });
