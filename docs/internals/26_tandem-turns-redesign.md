@@ -350,17 +350,21 @@ before the handler):
   or shown before it, with nothing else from the user in between. On the call the model that is asked about a yes sees that reply. The
   words are a list in English. Others, as an early "do it", are
   an instruction, for which the next rule holds.
-- **An instruction answers no question that came up after its sentence began.** A question can come up
-  in the middle of "delete the old demo project, but ask me before you do it", and at the end the
-  model can call all of that an instruction, or either half. So a yes goes by the last of its words,
-  and an instruction by the start of the utterance its quote begins in, or that it ends in when no
-  quote is found. An earlier one changes nothing: the bubble isn't told of an answer and the same
+- **A sentence answers no question that came up after it began.** A question can come up in the middle
+  of "delete the old demo project, but ask me before you do it", and at the end the model can call all
+  of that an instruction or a yes, or either half. So an answer goes by the start of the utterance its
+  quote begins in, and only one that opens with a yes word ("yes, delete it") by its own first word.
+  An instruction without a quote that is found rests on all that was said, so it goes by the first of
+  those words. An earlier one changes nothing: the bubble isn't told of an answer and the same
   question stays. Saying it again after a pause counts, in the same words or others. This costs one
   yes on a clear request whose question came up before its end, also when an answer nobody could
-  read made it a question. It holds on both paths. The question can be about that step in the
-  bubble's work, about one with the same words in another bubble, or about the same kind of step in
-  the same bubble, as the model can word it anew. In the last case it is another step, with its own
-  approval, when it is for other people or when the answer names the question's step as well.
+  read made it a question, and a second yes when the model words the step anew beside the question.
+  It holds on both paths. The question goes by when it was last reworded, and it still counts here
+  once its bubble is closed or merged, or its step changed. It can be about that step, about one with
+  the same words in another bubble, or about the same kind of step in the same bubble or one that is
+  gone. In the last case it is another step, with its own approval, when it is for other people or
+  when the answer gives the question's step an instruction of its own. Two cases stay open: "but ask me
+  first" said after a pause, and a reworded step in a second bubble beside the first.
 - **A yes reaches the bubble in the user's words** when the question changed after it was shown. With
   "yes, send the one to Sam" the model makes a question about two people one about Sam, so the
   bubble gets what was asked, the answer and what it is now, and does what was answered.
