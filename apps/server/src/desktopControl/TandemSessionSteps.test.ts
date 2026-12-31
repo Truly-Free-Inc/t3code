@@ -769,6 +769,37 @@ it.effect.each([
   }).pipe(Effect.scoped),
 );
 
+it.effect.each([
+  ["Yes, send it.", "Lee", ["[Approved by the user] send (Lee): the invoice"]],
+  ["Yes, send it to Sam.", "Sam", []],
+] as const)("a question that moved on to Lee is only for Lee: %s", ([words, to, approved]) =>
+  Effect.gen(function* () {
+    const { session, decide, sent, approvals } = yield* makeSession();
+    const bubbleId = yield* started(session, decide);
+    const step = (to: string) => ({ kind: "approve", bubbleId, ...INVOICE, to }) as const;
+    const yes = { kind: "approved", bubbleId, via: "spoken-yes", words: "Yes" } as const;
+    const shows = Effect.gen(function* () {
+      const { id, version } = (yield* session.board).bubbles[0]!.approval!;
+      yield* approvals.shown(id, version);
+      yield* TestClock.adjust("1 milli");
+    });
+    yield* decide({ actions: [step("Sam and Kim")] });
+    yield* shows;
+    yield* session.hear({ ...said("Yes, to Sam", false), id: "u2" });
+    yield* decide({ actions: [step("Sam"), yes] });
+    yield* session.hear({ ...said("Yes, to Sam, hmm wait.", true), id: "u2" });
+    yield* decide({ actions: [{ kind: "keep" }] });
+    yield* session.hear({ ...said("Send it to Lee instead.", true), id: "u3" });
+    yield* decide({ actions: [step("Lee")] });
+    yield* shows;
+    yield* session.hear({ ...said(words, true), id: "u4" });
+    yield* decide({ actions: [step(to), yes] });
+    yield* TestClock.adjust("1 milli");
+    const told = (yield* Queue.clear(sent)).map(({ text }) => text).join("\n\n");
+    assert.deepEqual(heads(told), [...approved]);
+  }).pipe(Effect.scoped),
+);
+
 it.effect("a step that could be about either open question changes neither", () =>
   Effect.gen(function* () {
     const open = [

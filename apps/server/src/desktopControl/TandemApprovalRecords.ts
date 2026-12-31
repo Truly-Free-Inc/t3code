@@ -298,11 +298,17 @@ export const ask = (
 const changedTo = (records: Records, known: ApprovalRecord, step: Step): Records => {
   if (sameStep(known.approval, step)) return records;
   // While their yes is being asked about, the model has read on, and it changed the step instead.
-  const { held, tried, ...asked } =
-    known.held?.asked === undefined ? known : { ...known, held: undefined };
+  const {
+    held,
+    tried,
+    asked: people,
+    ...asked
+  } = known.held?.asked === undefined ? known : { ...known, held: undefined };
   const changed: ApprovalRecord = {
     ...asked,
     ...(tried && { tried: { call: tried.call, texts: [] } }),
+    // Once it is for somebody else, whom it was for before says nothing more.
+    ...(people !== undefined && isAmong(step.to, people) && { asked: people }),
     // A yes is for the version they saw; an instruction being said is for what it ends up as.
     ...(held !== undefined && isAnswer(held) ? { held } : {}),
     approval: { ...known.approval, ...stepOf(step), version: known.approval.version + 1 },
