@@ -5,6 +5,7 @@ import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { PingHuddle } from "@t3tools/contracts/pingHuddle";
 import type { PingSummary } from "@t3tools/contracts/pingContent";
 import type { PingFeature } from "@t3tools/contracts/pingFeatures";
+import type { PingStateEntries } from "@t3tools/contracts/pingState";
 import { TeamRelayError } from "@t3tools/contracts/teamRelay";
 import {
   type TeamRelayChatHistory,
@@ -36,6 +37,7 @@ const environmentId = EnvironmentId.make("laptop");
 const pingSummary = Atom.family((_key: string) =>
   Atom.make<PingSummary | null>(null).pipe(Atom.keepAlive),
 );
+const pingDraftsDocument = Atom.make<PingStateEntries<"drafts"> | null>(null).pipe(Atom.keepAlive);
 const ME = "a".repeat(64);
 const BOB = "b".repeat(64);
 
@@ -83,7 +85,9 @@ vi.mock("~/state/teamRelay", () => ({
     pingPinsSet: {},
     pingFileShare: {},
     updateMyProfile: {},
-    updatePingState: {},
+    updatePingState: { permissionAtom: () => Atom.make(true) },
+    pingDocument: () => pingDraftsDocument,
+    pingSyncStatus: () => Atom.make("synced"),
     chatAction: {},
     chatHistoryPage: {},
     threadShareAction: { permissionAtom: () => Atom.make(true) },
@@ -223,6 +227,7 @@ const renderAt = async (conversation: string, width = 1280) => {
     { router: conversation ? `/ping/chat?c=${conversation}` : "/ping/chat" },
   );
   return {
+    registry,
     [Symbol.asyncDispose]: async () => {
       await screen[Symbol.asyncDispose]();
       registry.dispose();
@@ -1129,6 +1134,20 @@ describe("Messaging collaboration", () => {
     await expect.element(page.getByRole("textbox", { name: "Message Bob" })).toHaveValue("");
     await userEvent.keyboard("{Alt>}{ArrowUp}{/Alt}");
     await expect.element(box).toHaveValue("unsent");
+  });
+
+  it("marks a conversation with a draft from another computer until it is sent", async () => {
+    setup({ configs: pingFeaturesOn("drafts") });
+    await using view = await renderAt("g:general");
+    const value = { text: "from my laptop", attachments: [], updatedAt: 1 };
+    view.registry.set(pingDraftsDocument, { "g:dm-1": { id: "g:dm-1", value, updatedAt: 1 } });
+    const mark = page.getByLabelText("Draft", { exact: true });
+    await expect.element(mark).toBeVisible();
+    await userEvent.keyboard("{Alt>}{ArrowDown}{/Alt}");
+    const box = page.getByRole("textbox", { name: "Message Bob" });
+    await expect.element(box).toHaveValue("from my laptop");
+    await userEvent.fill(box, "");
+    await expect.element(mark).not.toBeInTheDocument();
   });
 
   it("autocompletes a channel bot and shows who will be notified", async () => {

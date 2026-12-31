@@ -1,4 +1,5 @@
-import type { SaveDrafts } from "@t3tools/client-runtime/state/ping-drafts";
+import { draftDestination, type SaveDrafts } from "@t3tools/client-runtime/state/ping-drafts";
+import type { PingActivity } from "@t3tools/client-runtime/state/ping-sidebar";
 import { TeamRelayError } from "@t3tools/contracts/teamRelay";
 import * as Schema from "effect/Schema";
 import { useEnvironmentScopeDenied } from "~/state/session";
@@ -12,7 +13,7 @@ import type { PingStateUpdate } from "@t3tools/contracts/pingState";
 import * as Atom from "effect/reactivity/Atom";
 import { useGT } from "gt-react";
 import { ChevronDownIcon } from "lucide-react";
-import { useState, type ReactNode } from "react";
+import { useState, useSyncExternalStore, type ReactNode } from "react";
 import { useServerConfigs } from "~/state/entities";
 import { teamRelayEnvironment } from "~/state/teamRelay";
 import { useAtomCommand } from "~/state/use-atom-command";
@@ -24,6 +25,7 @@ import { toastManager } from "../../ui/toast";
 const isRelayError = Schema.is(TeamRelayError);
 
 const disabled = Atom.make(false);
+const noDocument = Atom.make(null);
 
 /** `me` (`overview.me`) goes with whatever is retried or imported, as the account can change first. */
 export function usePingActions(environmentId: EnvironmentId, me?: string) {
@@ -78,6 +80,36 @@ export function usePingActions(environmentId: EnvironmentId, me?: string) {
     drafts: !draftsDenied && drafts,
     scheduled: allowed && scheduled,
   };
+}
+
+/** The conversations with a draft. One string per hook, so typing doesn't render the caller again. */
+export function useDraftConversations(
+  environmentId: EnvironmentId,
+  activity: PingActivity,
+): ReadonlySet<string> {
+  const { drafts: synced } = usePingActions(environmentId);
+  const { queue } = activity.drafts;
+  const saved = useAtomValue(
+    synced ? teamRelayEnvironment.pingDocument(environmentId, "drafts") : noDocument,
+    (entries) =>
+      Object.values(entries ?? {})
+        .flatMap(({ id, value }) => (value ? [id] : []))
+        .sort()
+        .join("\n"),
+  );
+  const current = useSyncExternalStore(queue.subscribe, () => {
+    const ids = new Set(synced && saved ? saved.split("\n") : []);
+    for (const { id, value } of synced ? queue.changes() : []) {
+      if (value) ids.add(id);
+      else ids.delete(id);
+    }
+    return Array.from(ids).sort().join("\n");
+  });
+  const { drafts: local } = useSyncExternalStore(activity.subscribe, activity.read);
+  return new Set([
+    ...local.flatMap(({ key }) => (synced && !key.startsWith("c:") ? [] : [key])),
+    ...(current ? current.split("\n").map((id) => draftDestination(id).key) : []),
+  ]);
 }
 
 export function PingTimePicker({ choose, label }: { choose: (at: number) => void; label: string }) {

@@ -56,6 +56,7 @@ import { PingConversationMenu, type PingMenuTarget } from "./PingConversationMen
 import { PingSectionDialog, type SectionEditor } from "./PingSectionDialog";
 import { PingShortcuts, type PingView } from "./PingShortcuts";
 import { PingHuddleIndicator } from "./ping/PingHuddleIndicator";
+import { useDraftConversations } from "./ping/PingSchedule";
 import { TeamRelayAvatar, TeamRelayGroupAvatar, TeamRelayPhotosContext } from "./TeamRelayAvatar";
 import { TeamRelayChannelInfoDialog } from "./TeamRelayChannelDialogs";
 import { usePresenceClock } from "./TeamRelayPresence";
@@ -212,7 +213,7 @@ export function TeamRelayConversationList({
       kind === "t3_thread" ? [`g:${groupId}`] : [],
     ),
   ]);
-  const drafts = new Set(recent.drafts.map((item) => item.key));
+  const drafts = useDraftConversations(environmentId, activity);
   const unread = rows.filter(isPingRowUnread);
   const mentions = unread.filter((row) => row.mentionCount);
   const showGroups = !activeView || activeView === "unread" || activeView === "mentions";
