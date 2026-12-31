@@ -40,6 +40,35 @@ describe("rememberIn", () => {
     expect(written(rememberIn(fixed, { key: "browser" }))).not.toContain("- browser:");
   });
 
+  it("files standing user preferences under ## Preferences and distinguishes them in the prompt", () => {
+    const saved = written(
+      rememberIn(TANDEM_MEMORY_DEFAULT, {
+        key: "browser",
+        about: "preference",
+        fact: "Always use Brave Browser Beta for web browsing.",
+      }),
+    );
+    expect(saved).toContain(
+      "## Preferences\n- browser: Always use Brave Browser Beta for web browsing.",
+    );
+    // Legacy memory without a Preferences section gets ## Preferences inserted at the top.
+    const legacy = "## This Mac\n- display: 2 displays\n\n## Techniques\n- a: b\n";
+    const migrated = written(
+      rememberIn(legacy, {
+        key: "browser",
+        about: "preference",
+        fact: "Always use Brave Browser Beta.",
+      }),
+    );
+    expect(migrated.startsWith("## Preferences\n- browser: Always use Brave Browser Beta.")).toBe(
+      true,
+    );
+    const prompt = memoryForPrompt(saved)!;
+    expect(prompt).toContain("## Preferences");
+    expect(prompt).toMatch(/standing user preferences/i);
+    expect(prompt).toMatch(/## This Mac[\s\S]*## Techniques/i);
+  });
+
   it("keeps coordinates and sizes", () => {
     const fact = "The Hub's window usually sits at 120 80 1400 900 on display 1.";
     expect(written(rememberIn("", { key: "hub-window", about: "this-mac", fact }))).toContain(fact);

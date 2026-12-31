@@ -40,7 +40,12 @@ interface BubbleWork {
   readonly approvals: ReadonlyArray<Records.ApprovalRecord>;
   /** Promoted before its thread existed. */
   readonly promote?: boolean;
+  /** Epoch ms when this bubble last transitioned to `landed`; undefined while active. */
+  readonly landedAt?: number | undefined;
 }
+
+/** How long a finished bubble stays on the board for immediate follow-ups before auto-retiring. */
+export const LANDED_IDLE_MS = 60_000;
 
 export interface SessionState {
   readonly board: TandemBoard;
@@ -344,7 +349,10 @@ const deliver = (
         !(steer && (earlier.kind === "steer" || earlier.approved === true)),
     );
     return {
-      state: withBubble(state, bubble.id, active, { pending: [...kept, message] }),
+      state: withBubble(state, bubble.id, active, {
+        pending: [...kept, message],
+        ...(isOwned(bubble) ? { landedAt: undefined } : {}),
+      }),
       effects: [],
     };
   }
@@ -352,6 +360,7 @@ const deliver = (
   return {
     state: withBubble(state, bubble.id, active, {
       delivered: [...work.delivered.filter((id) => !replaces.has(id)), message.decisionId],
+      ...(isOwned(bubble) ? { landedAt: undefined } : {}),
     }),
     effects: [
       {
@@ -441,7 +450,12 @@ export const declined = (state: SessionState, approvalId: string, at: number): S
     );
     if (left.length !== approvals.length) {
       const gone = approvals.filter((one) => !left.includes(one));
-      return withNoes(withApprovals(state, bubbleId, left), Records.noTo(gone, at));
+      const updated = withApprovals(state, bubbleId, left);
+      const refreshed =
+        bubbleOf(updated, bubbleId)?.state === "landed"
+          ? withBubble(updated, bubbleId, {}, { landedAt: at })
+          : updated;
+      return withNoes(refreshed, Records.noTo(gone, at));
     }
   }
   return state;
@@ -1184,10 +1198,10 @@ export const launched = (state: SessionState, bubbleId: string, threadId: Thread
   return applied;
 };
 
-export const launchFailed = (state: SessionState, bubbleId: string): SessionState =>
+export const launchFailed = (state: SessionState, bubbleId: string, at?: number): SessionState =>
   bubbleOf(state, bubbleId) === undefined
     ? state
-    : withBubble(state, bubbleId, { state: "landed", status: "Failed" });
+    : withBubble(state, bubbleId, { state: "landed", status: "Failed" }, { landedAt: at });
 
 export const stepped = (state: SessionState, bubbleId: string): SessionState =>
   state.work.get(bubbleId)?.stepped === true
@@ -1214,16 +1228,22 @@ export const landed = (
   state: SessionState,
   bubbleId: string,
   status: "Done" | "Stopped" | "Failed",
+  at?: number,
 ): SessionState => {
   const bubble = bubbleOf(state, bubbleId);
-  return bubble === undefined || !isOwned(bubble)
-    ? state
-    : withBubble(state, bubbleId, { state: "landed", status });
+  if (bubble === undefined || !isOwned(bubble)) return state;
+  const landedAt = at ?? state.work.get(bubbleId)?.landedAt;
+  return withBubble(state, bubbleId, { state: "landed", status }, { landedAt });
 };
 
 /** The bubble's thread became a normal one, by whichever way; the board keeps a link to it. */
 export const promoted = (state: SessionState, bubble: TandemBubble, now: string): Applied => ({
-  state: withBubble(state, bubble.id, { state: "promoted", status: "Now a thread" }),
+  state: withBubble(
+    state,
+    bubble.id,
+    { state: "promoted", status: "Now a thread" },
+    { landedAt: undefined },
+  ),
   effects: [
     {
       kind: "log",
@@ -1244,11 +1264,59 @@ export const promoted = (state: SessionState, bubble: TandemBubble, now: string)
  */
 export const resumed = (state: SessionState, bubble: TandemBubble, own: boolean): SessionState =>
   bubble.state === "landed"
-    ? withBubble(own ? state : withoutUsed(state, bubble.id), bubble.id, {
-        state: "preparing",
-        status: "Working",
-      })
+    ? withBubble(
+        own ? state : withoutUsed(state, bubble.id),
+        bubble.id,
+        { state: "preparing", status: "Working" },
+        { landedAt: undefined },
+      )
     : state;
+
+const hasPendingApproval = (state: SessionState, bubble: TandemBubble) =>
+  asksUser(bubble) ||
+  (state.work.get(bubble.id)?.approvals ?? NO_APPROVALS).some(
+    (one) => Records.isPending(one) || one.held !== undefined,
+  );
+
+/** Earliest epoch ms when an idle landed bubble with no pending approval should auto-retire. */
+export const nextLandedRetireAt = (
+  state: SessionState,
+  idleMs = LANDED_IDLE_MS,
+): number | undefined => {
+  let earliest: number | undefined;
+  for (const bubble of state.board.bubbles) {
+    if (bubble.state !== "landed" || !isOwned(bubble) || hasPendingApproval(state, bubble)) {
+      continue;
+    }
+    const landedAt = state.work.get(bubble.id)?.landedAt;
+    if (landedAt === undefined) continue;
+    const due = landedAt + idleMs;
+    if (earliest === undefined || due < earliest) earliest = due;
+  }
+  return earliest;
+};
+
+/** Pops finished bubbles that have been idle for `idleMs` with no pending approval. */
+export const retireIdleLanded = (
+  state: SessionState,
+  at: number,
+  now: string,
+  idleMs = LANDED_IDLE_MS,
+): Applied => {
+  let next = state;
+  const effects: Array<SessionEffect> = [];
+  for (const bubble of state.board.bubbles) {
+    if (bubble.state !== "landed" || !isOwned(bubble) || hasPendingApproval(next, bubble)) {
+      continue;
+    }
+    const landedAt = next.work.get(bubble.id)?.landedAt;
+    if (landedAt === undefined || at - landedAt < idleMs) continue;
+    const ended = end(next, bubble, { kind: "popped", why: "finished" }, now);
+    next = ended.state;
+    effects.push(...ended.effects);
+  }
+  return { state: next, effects };
+};
 
 /** The kinds of steps that wait for the user's answer. */
 export const waitingKinds = (state: SessionState): ReadonlyArray<TandemIrreversibleAction> =>
@@ -1452,12 +1520,13 @@ export const unreadable = (state: SessionState): SessionState =>
 export const stopped = (
   state: SessionState,
   unsure: ReadonlySet<ThreadId | null>,
+  at?: number,
 ): SessionState => ({
   ...state.board.bubbles.reduce((next, { id, state: now, threadId }) => {
     const bare = withApprovals(next, id, NO_APPROVALS);
     return now === "landed" || now === "promoted" || unsure.has(threadId)
       ? bare
-      : withBubble(landed(bare, id, "Stopped"), id, {}, { pending: [] });
+      : withBubble(landed(bare, id, "Stopped", at), id, {}, { pending: [] });
   }, state),
   slip: null,
 });

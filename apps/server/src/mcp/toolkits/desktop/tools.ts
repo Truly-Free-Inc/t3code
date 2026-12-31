@@ -81,7 +81,7 @@ const DesktopActTool = Tool.make("desktop_act", {
 
 const DesktopRememberTool = Tool.make("desktop_remember", {
   description:
-    "Write, replace or remove one entry of Tandem memory, the note on this Mac that later threads get with their first desktop call. Write when something works after a failure (an app's real name for open, where its window lives, a faster shortcut); fix or remove wrong entries; reuse keys, no near-duplicates. Apps, displays, shortcuts and techniques only: no people, message contents or credentials.",
+    'Write, replace or remove one entry of Tandem memory, the note on this Mac that later threads get with their first desktop call. Use about: "preference" for standing user preferences (such as which browser, app or tool to use). Write when the user states a preference or something works after a failure (an app\'s real name for open, where its window lives, a faster shortcut); fix or remove wrong entries; reuse keys, no near-duplicates. Preferences, apps, displays, shortcuts and techniques only: no people, message contents or credentials.',
   parameters: DesktopRememberInput,
   success: DesktopRememberResult,
   failure,

@@ -13,6 +13,7 @@ import type {
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
@@ -383,7 +384,11 @@ export const make = Effect.gen(function* () {
                   cause: error,
                 }).pipe(
                   Effect.andThen(
-                    edit((now) => TandemBoardLogic.launchFailed(now, effect.bubbleId)),
+                    Clock.currentTimeMillis.pipe(
+                      Effect.flatMap((at) =>
+                        edit((now) => TandemBoardLogic.launchFailed(now, effect.bubbleId, at)),
+                      ),
+                    ),
                   ),
                   Effect.andThen(
                     PubSub.publish(outputs, {
@@ -820,6 +825,36 @@ export const make = Effect.gen(function* () {
     ),
     Stream.changes,
     Stream.runForEach((asking) => (asking ? yesQuestion.warm : Effect.void)),
+    Effect.forkScoped,
+  );
+  const retireLanded = Effect.gen(function* () {
+    const at = yield* Clock.currentTimeMillis;
+    const now = yield* nowIso;
+    const applied = yield* SubscriptionRef.modify(state, (current) => {
+      const next = TandemBoardLogic.retireIdleLanded(current, at, now);
+      return [next, next.state];
+    });
+    if (applied.effects.length > 0) {
+      yield* noteQuestions;
+      yield* carryOut(applied.effects, false);
+    }
+  }).pipe(lock.withPermits(1));
+  yield* SubscriptionRef.changes(state).pipe(
+    Stream.map((current) => TandemBoardLogic.nextLandedRetireAt(current)),
+    Stream.changes,
+    Stream.switchMap((due) =>
+      due === undefined
+        ? Stream.empty
+        : Stream.fromEffect(
+            Clock.currentTimeMillis.pipe(
+              Effect.flatMap((now) => Effect.sleep(Duration.millis(Math.max(0, due - now)))),
+              // Modifying `state` inside `retireLanded` shifts `nextLandedRetireAt`; don't let
+              // `switchMap` interrupt `carryOut` mid-retirement.
+              Effect.andThen(Effect.uninterruptible(retireLanded)),
+            ),
+          ),
+    ),
+    Stream.runDrain,
     Effect.forkScoped,
   );
   const source: DecisionSource = yield* fallback.open(situation, decide);
@@ -1354,7 +1389,7 @@ export const make = Effect.gen(function* () {
         yield* handover.stopped((yield* SubscriptionRef.get(state)).board);
         // Again for what the decision before this one still sent.
         const unsure = new Set(yield* cancelAll);
-        yield* edit((now) => TandemBoardLogic.stopped(now, unsure));
+        yield* edit((now) => TandemBoardLogic.stopped(now, unsure, at));
         yield* call.tellStopped;
         yield* Ref.update(shownStop, (before) => Math.max(before, at));
       }).pipe(lock.withPermits(1));
