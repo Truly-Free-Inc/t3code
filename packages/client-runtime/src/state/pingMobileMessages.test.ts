@@ -1,6 +1,7 @@
 import { describe, it, expect } from "vite-plus/test";
 import {
   phoneDraftValue,
+  pendingPhoneDrafts,
   phoneLaterImport,
   phoneDraftImport,
   phoneReminderAlerts,
@@ -133,4 +134,52 @@ it("counts unrelated pending notifications and leaves the nearest alarm in place
   expect(plan(null)).toEqual({ cancel: [], schedule: [] });
   pending.delete("other");
   expect(plan(entries).schedule).toMatchObject([{ id: "later" }]);
+});
+const pendingAlarm = "ping-later:me:m:20";
+const due = { m: { ...existing.m, value: { ...existing.m.value, remindAt: 20 } } };
+it("keeps a pending OS alarm through a host claim and a late delivery", () => {
+  for (const [now, entries] of [
+    [19, { m: { ...due.m, value: { ...due.m.value, notifiedBy: "computer" } } }],
+    [20, due],
+    [21, due],
+  ] as const) {
+    expect(
+      phoneAlarmPlan("me", entries, device, new Map(), new Set([pendingAlarm]), now, 64),
+    ).toEqual({ schedule: [], cancel: [] });
+  }
+  expect(phoneAlarmPlan("me", due, device, new Map(), new Set(), 21, 64).schedule).toEqual([]);
+});
+it("keeps alarms when changing computers until the other computer knows that reminder", () => {
+  const old = 'ping-later:["old","key"]:m:20';
+  const next = '["new","second"]';
+  for (const entries of [null, "off", {}, due] as const) {
+    expect(phoneAlarmPlan(next, entries, device, new Map(), new Set([old]), 10, 64)).toEqual({
+      schedule: [],
+      cancel: [],
+    });
+  }
+  const moved = { m: { ...due.m, value: { ...due.m.value, remindAt: 30 } } };
+  expect(phoneAlarmPlan(next, moved, device, new Map(), new Set([old]), 10, 64)).toMatchObject({
+    cancel: [old],
+    schedule: [{ at: 30 }],
+  });
+  expect(
+    phoneAlarmPlan('["old","other"]', null, device, new Map(), new Set([old]), 10, 64).cancel,
+  ).toEqual([old]);
+});
+it("retains the first acknowledged import across a retry of the second batch", () => {
+  const result = phoneLaterImport(device, workKeys, due, 10, new Map([["m", 20]]));
+  expect(result.imported).toEqual([["m", 20]]);
+  const changed = phoneLaterImport(device, workKeys, existing, 10, new Map(result.imported));
+  expect(changed.reminders.changes).toEqual([]);
+});
+it("brings new local drafts over after sync is enabled a second time", () => {
+  const local = { text: "second", attachments: [], picked: [] };
+  const source = new Map([
+    ["g:work", local],
+    ["c:mine", local],
+  ]);
+  expect(pendingPhoneDrafts(source.entries(), true)).toEqual([["g:work", local]]);
+  source.delete("g:work");
+  expect(pendingPhoneDrafts(source.entries(), true)).toEqual([]);
 });

@@ -11,9 +11,12 @@ import { readMessagingPrefs } from "./messagingPrefsStore";
 const decodeAlarms = Schema.decodeUnknownOption(
   Schema.fromJsonString(Schema.Array(Schema.Tuple([Schema.String, Schema.Number]))),
 );
-function importedAlarms(scope: string) {
+export const pendingAlarms = (scope: string) =>
+  new File(Paths.document, "ping-import-pending-later-" + encodeURIComponent(scope));
+export function importedAlarms(scope: string) {
   const marker = new File(Paths.document, "ping-import-later-" + encodeURIComponent(scope));
-  const data = marker.exists ? decodeAlarms(marker.textSync()) : null;
+  const checkpoint = marker.exists ? marker : pendingAlarms(scope);
+  const data = checkpoint.exists ? decodeAlarms(checkpoint.textSync()) : null;
   return new Map(data?._tag === "Some" ? data.value : []);
 }
 

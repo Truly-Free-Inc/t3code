@@ -17,10 +17,12 @@ import { useEffect, useEffectEvent } from "react";
 import {
   phoneLaterImport,
   phoneDraftImport,
+  pendingPhoneDrafts,
 } from "../../../../../packages/client-runtime/src/state/pingMobileMessages";
 import * as Dialog from "../../components/ui/Dialog";
 import { requestAgentNotificationPermission } from "../agent-awareness/notificationPermissions";
 import { runtime } from "../../lib/runtime";
+import { importedAlarms, pendingAlarms } from "./pingPhoneAlarms";
 import { flipSavedMessage, remindAboutMessage, useMessagingPrefs } from "./messagingPrefsStore";
 import {
   teamRelayEnvironment as relay,
@@ -59,15 +61,21 @@ export function usePingMessages(
     if (!overview) return;
     const copy = (doc: "later" | "drafts", make: () => Promise<string | false>) => {
       const key = doc + "-" + encodeURIComponent(scope);
-      if (importing.has(key) || imported.has(key)) return;
+      if (importing.has(key) || (doc === "later" && imported.has(key))) return;
       importing.add(key);
       const run = async () => {
+        if (doc === "drafts") {
+          await make();
+          return;
+        }
         const marker = new File(Paths.document, "ping-import-" + key);
         if (!marker.exists) {
           const data = await make();
           if (data === false) return;
-          marker.create({ overwrite: true });
-          if (data) marker.write(data);
+          const checkpoint = pendingAlarms(scope);
+          if (!checkpoint.exists) checkpoint.create();
+          checkpoint.write(data);
+          checkpoint.move(marker);
         }
         imported.add(key);
       };
@@ -79,6 +87,7 @@ export function usePingMessages(
     };
     if (items)
       copy("later", async () => {
+        const accepted = importedAlarms(scope);
         const {
           input,
           reminders,
@@ -88,22 +97,25 @@ export function usePingMessages(
           new Set(messagingSections(overview).flatMap((s) => s.rows.map((r) => r.key))),
           items,
           Date.now(),
+          accepted,
         );
-        const accepted = new Map<string, number>();
+        const planned = new Map(alarms);
+        const checkpoint = pendingAlarms(scope);
         for (const changes of [input, reminders]) {
           if (!changes.changes.length) continue;
           const result = await write(changes, false, true);
           if (typeof result === "string" || result.doc !== "later") return false;
           for (const { id, value } of result.entries)
-            if (value?.remindAt) accepted.set(id, value.remindAt);
+            if (value?.remindAt && planned.get(id) === value.remindAt)
+              accepted.set(id, value.remindAt);
+          if (!checkpoint.exists) checkpoint.create();
+          checkpoint.write(JSON.stringify(Array.from(accepted)));
         }
-        return JSON.stringify(alarms.filter(([id, at]) => accepted.get(id) === at));
+        return JSON.stringify(Array.from(accepted));
       });
-    if (writing)
+    const source = pendingPhoneDrafts(activity.drafts.entries(), !!writing);
+    if (writing && source.length)
       copy("drafts", async () => {
-        const source = Array.from(activity.drafts.entries()).filter(([key]) =>
-          key.startsWith("g:"),
-        );
         const { input, conflicts: held } = phoneDraftImport(source, writing, Date.now());
         if (input.changes.length) {
           const result = await write(input);
