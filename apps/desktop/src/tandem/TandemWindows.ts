@@ -93,7 +93,7 @@ export class TandemWindows {
   private keysAreAgents = false;
   /** What gets the keyboard back when the agent is done with it. */
   private typing: TandemWindow | undefined;
-  private readonly ink: TandemInkWindow;
+  readonly ink: TandemInkWindow;
   private readonly voice: TandemVoiceWindow;
   private readonly microphone: TandemMicrophone;
   private readonly setTrayAction: SetTrayAction | undefined;

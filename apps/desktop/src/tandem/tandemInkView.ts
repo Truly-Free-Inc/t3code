@@ -115,6 +115,10 @@ function draw(mark: TandemInkMark) {
 export function inkView(send: (message: TandemWindowMessage) => void) {
   const button = document.querySelector("button")!;
   const agent = document.querySelector<HTMLElement>("#agent")!;
+  const parked = document.querySelector<HTMLElement>("#parked")!;
+  const review = document.querySelector<HTMLElement>("#review")!;
+  const ring = review.querySelector<SVGCircleElement>("#progress")!;
+  let showing: number | undefined;
   const faces = new Map<number, ReturnType<typeof draw>>();
   let offered: number | undefined;
   let active = false;
@@ -135,6 +139,7 @@ export function inkView(send: (message: TandemWindowMessage) => void) {
   };
   document.addEventListener("mousemove", (event) => {
     const p = { x: event.clientX, y: event.clientY };
+    if (showing !== undefined) return;
     if (active) {
       move(agent, p);
       agent.hidden = false;
@@ -163,6 +168,29 @@ export function inkView(send: (message: TandemWindowMessage) => void) {
     hide();
     if (update.view === "agent") {
       active = update.following;
+      parked.hidden = !update.parked;
+      if (update.parked) move(parked, update.parked);
+      const pill = update.review;
+      review.hidden = !pill;
+      if (pill) {
+        move(review, pill);
+        review.style.width = pill.width + "px";
+        if (showing !== pill.id) {
+          review.querySelector("span")!.textContent = "Tab to " + pill.label;
+          ring.getAnimations().forEach((animation) => animation.cancel());
+          ring.animate([{ strokeDashoffset: "1" }, { strokeDashoffset: "0" }], {
+            duration: pill.seconds * 1000,
+            fill: "forwards",
+          });
+          requestAnimationFrame(() =>
+            requestAnimationFrame(() => {
+              if (showing === pill.id) send({ type: "review-shown", id: pill.id });
+            }),
+          );
+        }
+      }
+      showing = pill?.id;
+      agent.querySelector("svg")!.style.transform = "rotate(" + (update.degrees ?? 0) + "deg)";
       agent.hidden = update.at === null;
       if (update.at) {
         move(agent, update.at);

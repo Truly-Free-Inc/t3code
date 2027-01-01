@@ -5,6 +5,7 @@ import {
   TandemSurfaceRequest,
 } from "@t3tools/contracts/tandemSurface";
 import * as Context from "effect/Context";
+import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -19,6 +20,7 @@ import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
 import * as DesktopState from "../app/DesktopState.ts";
 import * as ElectronWindow from "../electron/ElectronWindow.ts";
 import * as TandemScreenLock from "./TandemScreenLock.ts";
+import { listenForOverlay } from "./TandemOverlay.ts";
 import { TandemWindows } from "./TandemWindows.ts";
 
 const decodeRequest = Schema.decodeUnknownOption(Schema.fromJsonString(TandemSurfaceRequest));
@@ -59,6 +61,15 @@ const make = Effect.gen(function* () {
     (event: TandemSurfaceEvent) => void runSync(publish(event)),
     (show) => runSync(SubscriptionRef.set(state.showTandem, show)),
   );
+  if (environment.platform === "win32") {
+    const id = yield* (yield* SecureRandom.SecureRandom).uuidV4();
+    yield* Effect.acquireRelease(
+      Effect.sync(() =>
+        listenForOverlay(id, (update, socket) => windows.ink.overlay(update, socket)),
+      ),
+      (close) => Effect.sync(close),
+    );
+  }
   yield* Effect.forkScoped(TandemScreenLock.watch((isLocked) => windows.screen(isLocked)));
   // The app quits when its last window closes, and Tandem's are never the user's last.
   const leaveWithLast = (_event: Electron.Event, window: Electron.BrowserWindow) => {

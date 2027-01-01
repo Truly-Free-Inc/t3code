@@ -3,7 +3,7 @@
 
 use serde_json::Value;
 use std::io::Write;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 use windows_sys::Win32::Foundation::POINT;
@@ -49,9 +49,14 @@ pub fn idle_ms() -> Option<u64> {
     }
 }
 
+// Set synchronously by the hook so a queued event cannot restore over a takeover or stop a later batch.
+static TAKEN: AtomicBool = AtomicBool::new(false);
 static STOP: Mutex<Option<&'static str>> = Mutex::new(None);
 
 pub fn stop_reason() -> Option<&'static str> {
+    if TAKEN.load(Ordering::SeqCst) {
+        return Some("user-input");
+    }
     *STOP.lock().unwrap_or_else(|e| e.into_inner())
 }
 
@@ -75,8 +80,9 @@ pub fn cancel(through: u64) {
     }
 }
 
-/// There is no pill to send requests on Windows, so only a cancel can be ahead of a batch.
+/// Only a cancellation can precede a queued batch.
 pub fn begin_batch(line: u64) {
+    TAKEN.store(false, Ordering::SeqCst);
     {
         let mut stop = STOP.lock().unwrap_or_else(|e| e.into_inner());
         *stop = (line <= CANCELLED.load(Ordering::SeqCst)).then_some("cancelled");
@@ -131,9 +137,7 @@ pub fn track(working: bool) {
 /// Escape stops only while the agent is at work, so it stays Escape otherwise.
 pub fn at_work() -> bool {
     let session = SESSION.lock().unwrap_or_else(|e| e.into_inner());
-    session.running > 0
-        || session.tracked
-        || session.last_end.is_some_and(|t| t.elapsed() < QUIET)
+    session.running > 0 || session.tracked || session.last_end.is_some_and(|t| t.elapsed() < QUIET)
 }
 
 /// The agent's turn is over: the pointer goes back where the person left it.
@@ -159,6 +163,7 @@ pub fn request_stop(why: &'static str) {
 struct Pointer {
     /// Where the person's cursor was when the agent took it; None while not borrowed.
     parked: Option<(i32, i32)>,
+    indicator: Option<std::fs::File>,
     /// Where the agent last put it.
     agent: Option<(i32, i32)>,
     /// Where this helper last put it, which may be back where the person left it.
@@ -167,17 +172,24 @@ struct Pointer {
 
 static POINTER: Mutex<Pointer> = Mutex::new(Pointer {
     parked: None,
+    indicator: None,
     agent: None,
     put: None,
 });
 
-/// Borrows the pointer for the turn; a no-op while already borrowed.
+/// Borrows the pointer for the batch; a no-op while already borrowed.
 pub fn take() {
     let now = cursor();
     let mut pointer = POINTER.lock().unwrap_or_else(|e| e.into_inner());
     if pointer.parked.is_none() {
         pointer.parked = Some(now);
         pointer.agent = Some(now);
+        drop(pointer);
+        let indicator = crate::overlay::parked(now);
+        let mut pointer = POINTER.lock().unwrap_or_else(|e| e.into_inner());
+        if pointer.parked.is_some() {
+            pointer.indicator = indicator;
+        }
     }
 }
 
@@ -208,29 +220,13 @@ pub fn put_there(x: i32, y: i32) -> bool {
         .is_ok_and(|pointer| pointer.put == Some((x, y)))
 }
 
-/// From the mouse hook: the person moved more than a pixel away from where the agent put the
-/// cursor. Never blocks, since a slow hook gets removed by Windows.
-pub fn moved_away(x: i32, y: i32) -> bool {
-    let Ok(pointer) = POINTER.try_lock() else {
-        return false;
-    };
-    match (pointer.parked, pointer.agent) {
-        (Some(_), Some((ax, ay))) => (x - ax).abs() > 1 || (y - ay).abs() > 1,
-        _ => false,
-    }
-}
-
-/// The person took the mouse back: they keep it, and only the running batch ends.
+/// The hook cannot wait on a lock or perform I/O. The batch releases held inputs and the indicator.
 pub fn user_took_over() {
-    let was_held = {
-        let mut pointer = POINTER.lock().unwrap_or_else(|e| e.into_inner());
-        let held = pointer.parked.is_some();
-        pointer.parked = None;
-        pointer.agent = None;
-        held
-    };
-    if was_held {
-        set_stop("user-input");
+    if POINTER
+        .try_lock()
+        .is_ok_and(|pointer| pointer.parked.is_some())
+    {
+        TAKEN.store(true, Ordering::SeqCst);
     }
 }
 
@@ -238,6 +234,11 @@ pub fn release_pointer() {
     let parked = {
         let mut pointer = POINTER.lock().unwrap_or_else(|e| e.into_inner());
         pointer.agent = None;
+        pointer.indicator = None;
+        if TAKEN.load(Ordering::SeqCst) {
+            pointer.parked = None;
+            pointer.put = None;
+        }
         if pointer.parked.is_some() {
             pointer.put = pointer.parked;
         }

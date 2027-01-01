@@ -11,22 +11,24 @@ use std::time::{Duration, Instant};
 use windows_sys::Win32::Foundation::{LPARAM, LRESULT, WPARAM};
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
-    GetAsyncKeyState, VK_CONTROL, VK_ESCAPE, VK_LCONTROL, VK_LWIN, VK_MENU, VK_RCONTROL, VK_RWIN, VK_SHIFT,
+    GetAsyncKeyState, VK_CONTROL, VK_ESCAPE, VK_LCONTROL, VK_LWIN, VK_MENU, VK_RCONTROL, VK_RWIN,
+    VK_SHIFT, VK_TAB,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    CallNextHookEx, GetMessageW, SetWindowsHookExW, KBDLLHOOKSTRUCT, MSG, MSLLHOOKSTRUCT,
-    WH_KEYBOARD_LL, WH_MOUSE_LL, WM_KEYDOWN, WM_KEYUP, WM_LBUTTONDOWN, WM_MBUTTONDOWN,
-    WM_MOUSEHWHEEL, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_RBUTTONDOWN, WM_SYSKEYDOWN, WM_SYSKEYUP,
-    WM_XBUTTONDOWN,
+    CallNextHookEx, GetMessageW, SetWindowsHookExW, KBDLLHOOKSTRUCT, LLKHF_INJECTED,
+    LLMHF_INJECTED, MSG, MSLLHOOKSTRUCT, WH_KEYBOARD_LL, WH_MOUSE_LL, WM_KEYDOWN, WM_KEYUP,
+    WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MOUSEHWHEEL, WM_MOUSEMOVE, WM_MOUSEWHEEL,
+    WM_RBUTTONDOWN, WM_SYSKEYDOWN, WM_SYSKEYUP, WM_XBUTTONDOWN,
 };
 
 enum Event {
     Escape,
-    TookOver,
     Control(Input, Instant),
 }
 
 static EVENTS: OnceLock<Mutex<Sender<Event>>> = OnceLock::new();
+static TAB_DOWN: AtomicBool = AtomicBool::new(false);
+static CLICK_DOWN: AtomicBool = AtomicBool::new(false);
 static ESCAPE_DOWN: AtomicBool = AtomicBool::new(false);
 /// The live session is on, which has gestures of the Control key.
 static WATCHES_CONTROL: AtomicBool = AtomicBool::new(false);
@@ -73,6 +75,22 @@ unsafe extern "system" fn keyboard(code: i32, wparam: WPARAM, lparam: LPARAM) ->
         let key = &*(lparam as *const KBDLLHOOKSTRUCT);
         if key.dwExtraInfo != TAG {
             state::note_input();
+            if key.vkCode == VK_TAB as u32 && key.flags & LLKHF_INJECTED == 0 {
+                let down = matches!(wparam as u32, WM_KEYDOWN | WM_SYSKEYDOWN);
+                if down
+                    && (TAB_DOWN.load(Ordering::SeqCst)
+                        || ([VK_MENU, VK_SHIFT, VK_CONTROL, VK_LWIN, VK_RWIN]
+                            .iter()
+                            .all(|vk| GetAsyncKeyState(*vk as i32) >= 0)
+                            && crate::overlay::accept(None)))
+                {
+                    TAB_DOWN.store(true, Ordering::SeqCst);
+                    return 1;
+                }
+                if !down && TAB_DOWN.swap(false, Ordering::SeqCst) {
+                    return 1;
+                }
+            }
         }
         if key.dwExtraInfo != TAG && key.vkCode == VK_ESCAPE as u32 {
             match wparam as u32 {
@@ -97,17 +115,23 @@ unsafe extern "system" fn mouse(code: i32, wparam: WPARAM, lparam: LPARAM) -> LR
     if code >= 0 {
         let event = &*(lparam as *const MSLLHOOKSTRUCT);
         if event.dwExtraInfo != TAG {
-            if wparam as u32 != WM_MOUSEMOVE || !state::put_there(event.pt.x, event.pt.y) {
+            let point = (event.pt.x, event.pt.y);
+            if wparam as u32 != WM_MOUSEMOVE || !state::put_there(point.0, point.1) {
                 state::note_input();
+                if wparam as u32 == WM_MOUSEMOVE {
+                    state::user_took_over();
+                }
             }
             match wparam as u32 {
-                WM_MOUSEMOVE => {
-                    if state::moved_away(event.pt.x, event.pt.y) {
-                        send(Event::TookOver);
-                    }
+                WM_LBUTTONDOWN
+                    if event.flags & LLMHF_INJECTED == 0 && crate::overlay::accept(Some(point)) =>
+                {
+                    CLICK_DOWN.store(true, Ordering::SeqCst);
+                    return 1;
                 }
+                WM_LBUTTONUP if CLICK_DOWN.swap(false, Ordering::SeqCst) => return 1,
                 WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MBUTTONDOWN | WM_XBUTTONDOWN => {
-                    send(Event::TookOver);
+                    state::user_took_over();
                     control(Input::Other);
                 }
                 WM_MOUSEWHEEL | WM_MOUSEHWHEEL => control(Input::Other),
@@ -152,7 +176,6 @@ pub fn install() {
             };
             match next {
                 Ok(Event::Escape) => escape_pressed(),
-                Ok(Event::TookOver) => state::user_took_over(),
                 Ok(Event::Control(input, at)) => report(gesture.saw(input, at)),
                 Err(RecvTimeoutError::Timeout) => {
                     let down = unsafe { GetAsyncKeyState(VK_CONTROL as i32) } < 0;

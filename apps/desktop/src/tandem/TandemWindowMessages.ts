@@ -21,6 +21,16 @@ export type TandemWindowUpdate =
   | {
       readonly view: "agent";
       readonly following: boolean;
+      readonly degrees?: number;
+      readonly parked?: { readonly x: number; readonly y: number } | null;
+      readonly review?: {
+        readonly id: number;
+        readonly x: number;
+        readonly y: number;
+        readonly width: number;
+        readonly label: string;
+        readonly seconds: number;
+      } | null;
       readonly style: TandemCursorStyle;
       readonly color: string;
       readonly at: { readonly x: number; readonly y: number } | null;
@@ -60,6 +70,7 @@ export type TandemWindowUpdate =
 
 /** From a Tandem window to the main process. */
 export type TandemWindowMessage =
+  | { readonly type: "review-shown"; readonly id: number }
   | { readonly type: "ink-hover"; readonly on: boolean }
   | { readonly type: "ink-close"; readonly id: number }
   /** The keyboard left the empty composer. */

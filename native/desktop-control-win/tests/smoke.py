@@ -170,13 +170,20 @@ def main(exe):
     )
     check("capture of a rect is the requested size", Image.open(io.BytesIO(base64.b64decode(crop["data"]))).size == (400, 300))
 
+    user32.SetCursorPos(700, 500)
     for x, y in [(100, 100), (main_display["width"] - 5, main_display["height"] - 5), (321, 207)]:
-        act = helper.call("act", steps=[{"kind": "move", "at": {"x": x + 0.5, "y": y + 0.5}, "preset": "fast"}], generation=0)
+        request_id = helper.send("act", steps=[{"kind": "move", "at": {"x": x + 0.5, "y": y + 0.5}, "preset": "fast"}, {"kind":"wait", "seconds": 0.5}], generation=0)
         point = wintypes.POINT()
-        user32.GetCursorPos(ctypes.byref(point))
+        deadline = time.monotonic() + 0.45
+        while time.monotonic() < deadline:
+            user32.GetCursorPos(ctypes.byref(point))
+            if (point.x, point.y) == (x, y):
+                break
+            time.sleep(0.01)
+        act = helper.reply(request_id)
         check(f"move to {x},{y} lands exactly", (point.x, point.y) == (x, y) and act["results"][0]["status"] == "done", f"{(point.x, point.y)} {act}")
         pointer = helper.call("info")["pointer"]
-        check(f"info reads the pointer back at {x},{y}", (round(pointer["x"]), round(pointer["y"])) == (x, y), str(pointer))
+        check("batch restores the parked pointer", (round(pointer["x"]), round(pointer["y"])) == (700, 500), str(pointer))
 
     act = helper.call("act", steps=[{"kind": "move", "at": {"x": 600, "y": 400}}, {"kind": "move", "at": {"x": 200, "y": 300}, "preset": "deliberate"}], generation=0)
     check("glides finish", [r["status"] for r in act["results"]] == ["done", "done"] and "postedAt" in act, str(act))
@@ -227,8 +234,11 @@ def main(exe):
     missing = helper.call("act", steps=[{"kind": "open", "app": "no-such-app-anywhere"}, {"kind": "wait", "seconds": 0}], generation=0)
     check("a missing app fails its line and ends the batch", len(missing["results"]) == 1 and missing["results"][0]["status"] == "failed", str(missing))
 
-    ink = helper.call("act", steps=[{"kind": "angle", "degrees": 10}, {"kind": "ink", "shape": "circle", "points": [{"x": 50, "y": 50}], "radius": 10}], generation=0)
-    check("ink fails with a plain reason", ink["results"][0]["status"] == "done" and ink["results"][1]["status"] == "failed" and "Mac" in ink["results"][1]["detail"], str(ink))
+    for step in [{"kind":"angle","degrees":10}, {"kind":"ink"}, {"kind":"confirm","at":{"x":50,"y":50},"seconds":1,"label":"Send"}]:
+        result = helper.call("act", steps=[step, {"kind":"wait","seconds":0}], generation=0)
+        check("standalone helper stops when the overlay is missing", len(result["results"]) == 1 and result["results"][0]["status"] == "failed", str(result))
+    cancelled_review = helper.call("act", steps=[{"kind":"confirm","cancel":True}], generation=0)
+    check("confirm cancel is idempotent", cancelled_review["results"][0]["detail"] == "review cancelled", str(cancelled_review))
 
     # Escape twice from another process while a batch waits: an event, and the batch stops.
     request_id = helper.send("act", steps=[{"kind": "wait", "seconds": 8}], generation=0)
