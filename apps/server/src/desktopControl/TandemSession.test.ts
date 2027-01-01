@@ -1,3 +1,4 @@
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import { RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as Effect from "effect/Effect";
@@ -729,5 +730,67 @@ it.effect("reports interruption intent for new speech while filtering echo and t
     yield* session.hear({ ...said("yeah but wait", true), id: "u2" });
     yield* session.hear({ ...said("stop", true), id: "u3" });
     assert.deepStrictEqual(yield* Queue.takeN(received, 3), ["backchannel", "user", "stop"]);
+  }).pipe(Effect.scoped),
+);
+
+it.effect("keeps one idle bubble, hands it off once and drops only the replacement on close", () =>
+  Effect.gen(function* () {
+    const opened = yield* Queue.unbounded<number>();
+    const released: number[] = [];
+    const dropped: number[] = [];
+    let starts = 0;
+    const standby = yield* TandemBubbles.makeStandby(
+      Effect.gen(function* () {
+        const id = ++starts;
+        yield* Effect.addFinalizer(() => Effect.sync(() => void released.push(id)));
+        yield* Queue.offer(opened, id);
+        return id;
+      }),
+      (id) => Effect.sync(() => void dropped.push(id)),
+    );
+    yield* standby.listen(true);
+    yield* standby.listen(true);
+    assert.strictEqual(yield* Queue.take(opened), 1);
+    assert.strictEqual(starts, 1);
+    assert.deepStrictEqual(released, []);
+    assert.strictEqual(yield* standby.claim, 1);
+    assert.strictEqual(yield* Queue.take(opened), 2);
+    yield* standby.listen(false);
+    assert.deepStrictEqual(released, [1, 2]);
+    assert.deepStrictEqual(dropped, [2]);
+    assert.strictEqual(yield* standby.claim, undefined);
+    assert.strictEqual(starts, 2);
+  }).pipe(Effect.scoped),
+);
+
+it.effect("never reads a screen for a text-only provider and tolerates a missing frame", () =>
+  Effect.gen(function* () {
+    const unsupported = yield* TandemBubbles.firstFrame(
+      THREAD,
+      false,
+      () => Effect.die("unexpected capture"),
+      "",
+    );
+    assert.isUndefined(unsupported);
+    assert.isUndefined(yield* TandemBubbles.firstFrame(THREAD, true, () => Effect.undefined, ""));
+  }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.effect("takes the cold path during a handshake and interrupts the handshake on stop", () =>
+  Effect.gen(function* () {
+    const started = yield* Queue.unbounded<void>();
+    const closed = yield* Queue.unbounded<void>();
+    const standby = yield* TandemBubbles.makeStandby(
+      Queue.offer(started, undefined).pipe(
+        Effect.andThen(Effect.never),
+        Effect.ensuring(Queue.offer(closed, undefined)),
+      ),
+      () => Effect.die("an opening standby cannot be claimed"),
+    );
+    yield* Effect.forkScoped(standby.listen(true));
+    yield* Queue.take(started);
+    assert.isUndefined(yield* standby.claim);
+    yield* standby.listen(false);
+    yield* Queue.take(closed);
   }).pipe(Effect.scoped),
 );
