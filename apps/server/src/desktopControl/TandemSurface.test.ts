@@ -21,6 +21,7 @@ const setup = Effect.gen(function* () {
   const busy = { now: false };
   // Only what the surface touches.
   const helper = {
+    info: Effect.succeed({ ink: [] }),
     exits: Stream.never,
     gone: Stream.fromQueue(gone),
     stops: Stream.never,
@@ -86,7 +87,10 @@ it.effect("the desktop app gets the pill only while the live session is on", () 
     const pointer = [{ kind: "click", at: { x: 1, y: 1 } }] as never;
     yield* tandem.voice(false, false, "apple", false);
     yield* tandem.status(true, "Reading");
-    yield* tandem.act(pointer, 1);
+    const outside = yield* Effect.forkChild(tandem.act(pointer, 1));
+    expect(yield* app.next).toEqual({ op: "pointer-passthrough", on: true });
+    expect(yield* app.next).toEqual({ op: "pointer-passthrough", on: false });
+    yield* Fiber.join(outside);
     yield* tandem.openLauncher;
     expect(helperCalls).toEqual(["voice", "status", "act", "launcher"]);
     expect(yield* app.asked).toBe(0);
@@ -121,8 +125,7 @@ it.effect("the desktop app gets the pill only while the live session is on", () 
     expect(yield* app.next).toEqual({ op: "voice", session: false });
     yield* Fiber.join(stopping);
     yield* Queue.offer(gone, undefined);
-    yield* Effect.yieldNow;
-    expect(yield* app.asked).toBe(0);
+    expect(yield* app.next).toEqual({ op: "helper-gone" });
   }).pipe(Effect.scoped),
 );
 
@@ -269,3 +272,56 @@ it("projects only allowed device and timing fields into audio traces", () => {
   }
   expect(TandemSurface.audioEvent({ ...device, inputKind: "private" })._tag).toBe("None");
 });
+
+it.effect("draws and clears on the Windows surface even outside a voice session", () =>
+  Effect.gen(function* () {
+    const { tandem, app, helperCalls, toApp } = yield* setup;
+    expect(tandem.cards.clearInk).toBeDefined();
+    const draw = yield* Effect.forkChild(
+      tandem.act(
+        [
+          { kind: "ink", shape: "circle", points: [{ x: 5, y: 8 }], radius: 4 },
+          { kind: "clear", name: "old", id: undefined },
+        ],
+        1,
+      ),
+    );
+    expect(yield* app.next).toMatchObject({ op: "ink", mark: { id: 1, shape: "circle" } });
+    expect(yield* app.next).toEqual({ op: "ink-clear", name: "old" });
+    expect((yield* Fiber.join(draw)).results).toEqual([
+      { status: "done", detail: 1 },
+      { status: "done" },
+    ]);
+    const read = yield* Effect.forkChild(tandem.info);
+    const { id, request } = yield* Queue.take(toApp);
+    expect(request).toEqual({ op: "ink-info" });
+    const ink = [{ id: 1, shape: "circle", points: [{ x: 5, y: 8 }], radius: 4 }];
+    yield* app.say({ id, ok: true, ink });
+    expect((yield* Fiber.join(read)).ink).toEqual(ink);
+    const clear = yield* Effect.forkChild(tandem.cards.clearInk);
+    expect(yield* app.next).toEqual({ op: "ink-clear" });
+    yield* Fiber.join(clear);
+    expect(helperCalls).toEqual([]);
+  }),
+);
+
+it.effect(
+  "routes cursor settings, reports ink visibility and honors cancellation before drawing",
+  () =>
+    Effect.gen(function* () {
+      const { tandem, app, helperCalls } = yield* setup;
+      const configured = yield* Effect.forkChild(tandem.cursor("reticle", "#112233"));
+      expect(yield* app.next).toEqual({ op: "cursor", style: "reticle", color: "#112233" });
+      yield* Fiber.join(configured);
+      const visible = yield* Effect.forkChild(tandem.cards.events.pipe(Stream.runHead), {
+        startImmediately: true,
+      });
+      const event = { event: "ink-visibility", visible: true };
+      yield* app.say(event);
+      expect(yield* Fiber.join(visible)).toMatchObject({ value: event });
+      const stopped = yield* tandem.act([{ kind: "clear", id: 4 }], 2, Effect.succeed(false));
+      expect(stopped.stopped).toBe("cancelled");
+      expect(yield* app.asked).toBe(0);
+      expect(helperCalls).toEqual([]);
+    }),
+);

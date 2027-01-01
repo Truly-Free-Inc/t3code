@@ -2,6 +2,7 @@
 // Windows, whose helper has no windows of its own and no sound. Newline-delimited JSON over its own pair of file descriptors.
 import * as Schema from "effect/Schema";
 
+import { TandemCursorStyle } from "./desktopControl.ts";
 import { TandemCallClientFrame, TandemCallRefusal } from "./tandemCall.ts";
 import {
   TandemCard,
@@ -46,8 +47,45 @@ export const TandemCallLine = Schema.Union([
 ]);
 export type TandemCallLine = typeof TandemCallLine.Type;
 
+export const TandemInkMark = Schema.Struct({
+  id: Schema.Int,
+  shape: Schema.String,
+  points: Schema.Array(Schema.Struct({ x: Schema.Number, y: Schema.Number })),
+  radius: Schema.optional(Schema.Number),
+  width: Schema.optional(Schema.Number),
+  height: Schema.optional(Schema.Number),
+  text: Schema.optional(Schema.String),
+  color: Schema.optional(Schema.String),
+  fill: Schema.optional(Schema.String),
+  background: Schema.optional(Schema.String),
+  name: Schema.optional(Schema.String),
+  start: Schema.optional(Schema.Number),
+  end: Schema.optional(Schema.Number),
+  stroke: Schema.optional(Schema.Number),
+  size: Schema.optional(Schema.Number),
+  textStyle: Schema.optional(Schema.String),
+  font: Schema.optional(Schema.String),
+  bold: Schema.optional(Schema.Boolean),
+  outline: Schema.optional(Schema.Boolean),
+  wrap: Schema.optional(Schema.Number),
+  corner: Schema.optional(Schema.Number),
+});
+export type TandemInkMark = typeof TandemInkMark.Type;
+export const TandemInkChange = Schema.Union([
+  Schema.Struct({ op: Schema.Literal("ink"), mark: TandemInkMark }),
+  Schema.Struct({
+    op: Schema.Literal("ink-clear"),
+    id: Schema.optional(Schema.Int),
+    name: Schema.optional(Schema.String),
+  }),
+]);
+export type TandemInkChange = typeof TandemInkChange.Type;
+
 /** The helper's ops of the same names (docs/internals/19_desktop-control.md#helper-contract). */
 export const TandemSurfaceOp = Schema.Union([
+  TandemInkChange,
+  Schema.Struct({ op: Schema.Literal("ink-info") }),
+  Schema.Struct({ op: Schema.Literal("cursor"), style: TandemCursorStyle, color: Schema.String }),
   /** The live session begins or ends, and the pill with it. */
   Schema.Struct({ op: Schema.Literal("voice"), session: Schema.Boolean }),
   /** The desktop helper ended, and with it what the server knew of the call and the cards. */
@@ -113,6 +151,7 @@ export type TandemSurfaceRequest = typeof TandemSurfaceRequest.Type;
 export const TandemSurfaceReply = Schema.Struct({
   id: Schema.Int,
   ok: Schema.Boolean,
+  ink: Schema.optionalKey(Schema.Array(TandemInkMark)),
   /** Why not, in words for the agent and the user. */
   error: Schema.optionalKey(Schema.String),
   /** For `listening`: what the microphone does now. */

@@ -40,7 +40,7 @@ import {
   TandemReplyOver,
   TandemSessionHelperEvent,
 } from "@t3tools/contracts/tandemSession";
-import { HeardByCall, TandemControlKey } from "@t3tools/contracts/tandemSurface";
+import { HeardByCall, TandemControlKey, TandemInkMark } from "@t3tools/contracts/tandemSurface";
 import type { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import * as FeatureFlags from "@t3tools/shared/FeatureFlags";
@@ -120,29 +120,6 @@ import * as VoiceTiming from "./VoiceTiming.ts";
 const MAX_IMAGE_EDGE = 1568;
 
 const GlobalPoint = Schema.Struct({ x: Schema.Number, y: Schema.Number });
-const HelperMark = Schema.Struct({
-  id: Schema.Int,
-  shape: Schema.String,
-  points: Schema.Array(GlobalPoint),
-  radius: Schema.optional(Schema.Number),
-  width: Schema.optional(Schema.Number),
-  height: Schema.optional(Schema.Number),
-  text: Schema.optional(Schema.String),
-  color: Schema.optional(Schema.String),
-  fill: Schema.optional(Schema.String),
-  background: Schema.optional(Schema.String),
-  name: Schema.optional(Schema.String),
-  start: Schema.optional(Schema.Number),
-  end: Schema.optional(Schema.Number),
-  stroke: Schema.optional(Schema.Number),
-  size: Schema.optional(Schema.Number),
-  textStyle: Schema.optional(Schema.String),
-  font: Schema.optional(Schema.String),
-  bold: Schema.optional(Schema.Boolean),
-  outline: Schema.optional(Schema.Boolean),
-  wrap: Schema.optional(Schema.Number),
-  corner: Schema.optional(Schema.Number),
-});
 const StopReason = Schema.Literals(["escape", "button", "shortcut"]);
 export type StopReason = typeof StopReason.Type;
 const HelperStop = Schema.Struct({ event: Schema.Literal("stop"), reason: StopReason });
@@ -282,7 +259,7 @@ const HelperInfo = Schema.Struct({
   pointer: GlobalPoint,
   accessibility: Schema.Boolean,
   screenRecording: Schema.Boolean,
-  ink: Schema.Array(HelperMark),
+  ink: Schema.Array(TandemInkMark),
   heldModifiers: Schema.optional(Schema.Array(Schema.String)),
   monotonicSeconds: Schema.optional(Schema.Number),
   /** How long ago the user last touched the mouse or keyboard. */

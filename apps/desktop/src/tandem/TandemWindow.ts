@@ -5,6 +5,7 @@ import { getLocale } from "gt-i18n";
 import { escapeHtml, renderHtml } from "../DesktopHtml.ts";
 import { TANDEM_WINDOW_CHANNEL } from "../ipc/channels.ts";
 import { showWindowsCaptureOverlay } from "../snapShot/WindowsCaptureFeedback.ts";
+import inkTemplate from "./tandemInkWindow.html?raw";
 import template from "./tandemWindow.html?raw";
 import type {
   TandemView,
@@ -82,7 +83,10 @@ export class TandemWindow {
       this.waiting = undefined;
       for (const update of waiting) this.send(update);
     });
-    const html = renderHtml(template, { locale: escapeHtml(getLocale()), view });
+    const html = renderHtml(view === "ink" ? inkTemplate : template, {
+      locale: escapeHtml(getLocale()),
+      view,
+    });
     // Rejects only when the window is destroyed first.
     void window.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(html)}`).catch(() => {});
   }

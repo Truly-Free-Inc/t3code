@@ -106,7 +106,7 @@ fn dispatch(op: &str, request: &Value, number: u64) -> Result<Map<String, Value>
             hooks::watch_control(request.get("session").and_then(Value::as_bool) == Some(true));
             Ok(Map::new())
         }
-        // Windows draws no cursor for the agent yet.
+        // The desktop app owns the indicator. Accept older servers configuring it here.
         "cursor" => Ok(Map::new()),
         "stream" => match request.get("fps").and_then(Value::as_i64) {
             Some(0) | None => Ok(Map::new()),
