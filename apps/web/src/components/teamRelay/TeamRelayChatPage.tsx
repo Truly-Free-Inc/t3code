@@ -28,6 +28,7 @@ import {
 } from "../ui/empty";
 import { useSidebarMobile } from "../ui/sidebar";
 import { MessagingHeader } from "./MessagingHeader";
+import { TeamRelayPhotosProvider } from "./TeamRelayPhotosProvider";
 import {
   TeamRelayBrowseChannelsDialog,
   TeamRelayCreateChannelDialog,
@@ -249,7 +250,7 @@ export function TeamRelayChat({
   const activeJump =
     jump?.conversationKey === search.c && jump?.messageId === search.m ? jump : null;
 
-  return (
+  const content = (
     <div ref={root} className="@container/messaging flex min-h-0 flex-1 flex-col">
       {conversationAccessLost ? (
         <Empty className="flex-1">
@@ -369,6 +370,11 @@ export function TeamRelayChat({
         />
       ) : null}
     </div>
+  );
+  return (
+    <TeamRelayPhotosProvider environmentId={environmentId} overview={data}>
+      {content}
+    </TeamRelayPhotosProvider>
   );
 }
 

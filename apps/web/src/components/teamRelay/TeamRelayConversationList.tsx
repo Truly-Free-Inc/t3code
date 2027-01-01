@@ -10,10 +10,7 @@ import {
   toggleSection,
 } from "@t3tools/client-runtime/state/ping-sidebar";
 import { placeConversation } from "@t3tools/client-runtime/state/ping-sidebar-document";
-import {
-  messageAvatars,
-  pingSidebarRows,
-} from "@t3tools/client-runtime/state/team-relay-messaging";
+import { pingSidebarRows } from "@t3tools/client-runtime/state/team-relay-messaging";
 import { presenceByPerson } from "@t3tools/client-runtime/state/team-relay-presence";
 import { type EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
@@ -53,11 +50,12 @@ import { Button } from "../ui/button";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { SidebarMenu, SidebarMenuButton, SidebarMenuItem } from "../ui/sidebar";
 import { PingConversationMenu, type PingMenuTarget } from "./PingConversationMenu";
+import { TeamRelayPhotosProvider } from "./TeamRelayPhotosProvider";
 import { PingSectionDialog, type SectionEditor } from "./PingSectionDialog";
 import { PingShortcuts, type PingView } from "./PingShortcuts";
 import { PingHuddleIndicator } from "./ping/PingHuddleIndicator";
 import { useDraftConversations } from "./ping/PingSchedule";
-import { TeamRelayAvatar, TeamRelayGroupAvatar, TeamRelayPhotosContext } from "./TeamRelayAvatar";
+import { TeamRelayAvatar, TeamRelayGroupAvatar } from "./TeamRelayAvatar";
 import { TeamRelayChannelInfoDialog } from "./TeamRelayChannelDialogs";
 import { usePresenceClock } from "./TeamRelayPresence";
 import type { MessagingDialog } from "./messagingDialog";
@@ -74,7 +72,7 @@ import {
 import { usePingMarkAllRead } from "./ping/usePingMarkAllRead";
 import { usePingNotifications } from "./ping/usePingNotifications";
 import { usePingSidebarDrag } from "./ping/usePingSidebarDrag";
-import { usePingCards, usePingSidebar, usePingSidebarImport } from "./usePingSidebar";
+import { usePingSidebar, usePingSidebarImport } from "./usePingSidebar";
 import { useClientSettings } from "~/hooks/useSettings";
 import { cn } from "~/lib/utils";
 import { flattenSplitPanes, paneCurrentTarget, useSplitViewStore } from "~/splitViewStore";
@@ -189,11 +187,6 @@ export function TeamRelayConversationList({
   const recent = useSyncExternalStore(activity.subscribe, activity.read);
   const overrides = useClientSettings((settings) => settings.messagingConversationNotify);
   const navigate = useNavigate();
-  const cards = usePingCards(environmentId, overview);
-  const avatars = messageAvatars(
-    overview.people,
-    cards.data?.source === "trusphere" ? cards.data.cards : undefined,
-  );
   const status = useEnvironmentQuery(teamRelayEnvironment.status({ environmentId, input: {} }));
   const channels = new Map(overview.channels.map((channel) => [channel.groupId, channel]));
   const detailChannel = info ? channels.get(info.id) : undefined;
@@ -309,7 +302,7 @@ export function TeamRelayConversationList({
     };
   };
   return (
-    <TeamRelayPhotosContext value={(key) => avatars(key).picture}>
+    <TeamRelayPhotosProvider environmentId={environmentId} overview={overview}>
       <nav
         className="flex w-full min-w-0 flex-col gap-2"
         aria-label={gt`Conversations`}
@@ -697,7 +690,7 @@ export function TeamRelayConversationList({
           }}
         />
       ) : null}
-    </TeamRelayPhotosContext>
+    </TeamRelayPhotosProvider>
   );
 }
 

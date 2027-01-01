@@ -217,6 +217,7 @@ const meansUnavailable = (error: SignedHttpError) =>
 interface Cached {
   readonly card: TeamRelayPersonCard;
   readonly freshUntil: number;
+  readonly avatarExpiresAt: number;
 }
 
 const make = Effect.gen(function* () {
@@ -230,11 +231,14 @@ const make = Effect.gen(function* () {
   let unavailableUntil = 0;
 
   const store = (cards: ReadonlyArray<TeamRelayPersonCard>, now: number) => {
-    for (const card of cards)
+    for (const card of cards) {
+      const avatarExpiresAt = avatarExpiry(card.avatarUrl);
       cache.set(card.pubkey, {
         card,
-        freshUntil: Math.min(now + CARD_TTL_MS, avatarExpiry(card.avatarUrl) - AVATAR_MARGIN_MS),
+        freshUntil: Math.min(now + CARD_TTL_MS, avatarExpiresAt - AVATAR_MARGIN_MS),
+        avatarExpiresAt,
       });
+    }
   };
 
   /** Fetches `pubkeys` in batches; false when TruSphere had nothing to say. */
@@ -280,11 +284,13 @@ const make = Effect.gen(function* () {
       const pubkeys = [...new Set(requested)].filter((key) => HEX64.test(key));
       const now = yield* Clock.currentTimeMillis;
       if (now < unavailableUntil) return { source: "relay-only", cards: [] };
-      const missing = pubkeys.filter((key) => !cache.has(key));
-      const stale = pubkeys.filter((key) => {
+      const missing: string[] = [];
+      const stale: string[] = [];
+      for (const key of pubkeys) {
         const held = cache.get(key);
-        return held !== undefined && held.freshUntil <= now && !refreshing.has(key);
-      });
+        if (!held || held.avatarExpiresAt <= now) missing.push(key);
+        else if (held.freshUntil <= now && !refreshing.has(key)) stale.push(key);
+      }
       if (stale.length > 0) {
         for (const key of stale) refreshing.add(key);
         yield* fetchCards(stale).pipe(
@@ -298,15 +304,26 @@ const make = Effect.gen(function* () {
           ? true
           : yield* lock.withPermits(1)(
               Effect.suspend(() => {
-                const still = missing.filter((key) => !cache.has(key));
+                const still = missing.filter(
+                  (key) => (cache.get(key)?.avatarExpiresAt ?? 0) <= now,
+                );
                 return still.length === 0 ? Effect.succeed(true) : fetchCards(still);
               }),
             );
-      const cardsNow = pubkeys.flatMap((key) => cache.get(key)?.card ?? []);
       const at = yield* Clock.currentTimeMillis;
+      // A failed or partial refresh can leave useful profile fields alongside an expired photo.
+      const cardsNow = pubkeys.flatMap((key) => {
+        const held = cache.get(key);
+        if (!held) return [];
+        return {
+          ...held.card,
+          avatarUrl: held.avatarExpiresAt <= at ? null : held.card.avatarUrl,
+          status: liveTeamRelayStatus(held.card.status, at),
+        };
+      });
       return {
         source: fetched || cardsNow.length > 0 ? "trusphere" : "relay-only",
-        cards: cardsNow.map((card) => ({ ...card, status: liveTeamRelayStatus(card.status, at) })),
+        cards: cardsNow,
       };
     },
   );
@@ -320,8 +337,11 @@ const make = Effect.gen(function* () {
         .json({ method: "GET", path: `${BASE_PATH}/${pubkey}/profile`, label: LABEL }, ProfileReply)
         .pipe(Effect.result);
       if (reply._tag === "Failure") return { source: "relay-only", profile: null };
-      const full = toProfile(reply.success.data.profile, now);
-      store([full], now);
+      const at = yield* Clock.currentTimeMillis;
+      const full = toProfile(reply.success.data.profile, at);
+      store([full], at);
+      if (avatarExpiry(full.avatarUrl) <= at)
+        return { source: "trusphere", profile: { ...full, avatarUrl: null } };
       return { source: "trusphere", profile: full };
     },
   );

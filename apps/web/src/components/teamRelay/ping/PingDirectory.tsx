@@ -1,3 +1,4 @@
+import { TeamRelayPhotosProvider } from "../TeamRelayPhotosProvider";
 import { useAtomValue } from "@effect/atom-react";
 import { isPingFeatureOn } from "@t3tools/client-runtime/ping-features";
 import { matchingPeople, pingDirectory } from "@t3tools/client-runtime/state/ping-directory";
@@ -51,13 +52,15 @@ export function PingDirectory({ environmentId }: { environmentId: EnvironmentId 
           placeholder={gt`Search by name, department or title`}
         />
         {overview.data ? (
-          <PingDirectoryPeople
-            key={overview.data.me}
-            environmentId={environmentId}
-            overview={overview.data}
-            query={query}
-            filters
-          />
+          <TeamRelayPhotosProvider environmentId={environmentId} overview={overview.data}>
+            <PingDirectoryPeople
+              key={overview.data.me}
+              environmentId={environmentId}
+              overview={overview.data}
+              query={query}
+              filters
+            />
+          </TeamRelayPhotosProvider>
         ) : overview.error ? (
           <div role="alert">
             {overview.error}{" "}
