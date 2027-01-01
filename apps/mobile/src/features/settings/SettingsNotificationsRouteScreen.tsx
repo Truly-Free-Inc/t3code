@@ -1,3 +1,4 @@
+import { NotificationInbox } from "./NotificationInbox";
 import { PingNotificationLink } from "../messaging/PingNotificationSettings";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { getMessages, msg, useGT, useMessages } from "gt-react-native";
@@ -204,6 +205,7 @@ export function SettingsNotificationsRouteScreen() {
           contentInsetAdjustmentBehavior="automatic"
           contentContainerClassName="px-5 pt-4"
         >
+          <NotificationInbox />
           <PingNotificationLink />
           <Text className="text-base text-foreground-muted">
             {gt`Notifications require ${{ product: "T3 Connect" }} in this app build.`}
@@ -259,6 +261,7 @@ function TeamRelayNotificationsRouteScreen() {
           paddingBottom: Math.max(insets.bottom, 20) + 20,
         }}
       >
+        <NotificationInbox />
         <SettingsSection
           title={gt`Ping`}
           footer={gt`Alerts for incoming direct messages and mentions while a computer is connected.`}
@@ -278,6 +281,7 @@ function TeamRelayNotificationsRouteScreen() {
             />
           ) : null}
         </SettingsSection>
+        <NotificationInbox />
         <PingNotificationLink />
       </ScrollView>
     </SettingsScreen>
@@ -652,6 +656,7 @@ function ConfiguredSettingsNotificationsRouteScreen() {
           paddingBottom: Math.max(insets.bottom, 18) + 18,
         }}
       >
+        <NotificationInbox />
         <PingNotificationLink />
         <SettingsSection title={gt`Agent activity`}>
           <SettingsSwitchRow

@@ -105,6 +105,7 @@
     "./pingFeatures": "./src/pingFeatures.ts",
     "./pingAdmin": "./src/pingAdmin.ts",
     "./pingFiles": "./src/pingFiles.ts",
+    "./notifications": "./src/notifications.ts",
     "./pingInbox": "./src/pingInbox.ts",
     "./pingState": "./src/pingState.ts",
     "./pingHuddle": "./src/pingHuddle.ts",

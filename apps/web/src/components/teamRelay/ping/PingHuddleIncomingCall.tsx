@@ -1,3 +1,5 @@
+import { appAtomRegistry } from "~/rpc/atomRegistry";
+import { recordNotification } from "~/state/notifications";
 import { useAtomValue } from "@effect/atom-react";
 import { pingMayAlert } from "@t3tools/client-runtime/state/ping-notify";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
@@ -75,8 +77,15 @@ export function PingHuddleIncomingCall({
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- shows persistent OS notification when app is unfocused, closed when ringing ends
   useEffect(() => {
     if (isQuiet) return;
+    recordNotification(appAtomRegistry, environmentId, {
+      id: huddle.huddleId,
+      kind: "Huddle",
+      title: notificationHeading,
+      target: key,
+      at: Date.now(),
+    });
     return showIncomingCallNotification(huddle.huddleId, notificationHeading, notificationBody);
-  }, [isQuiet, huddle.huddleId, notificationHeading, notificationBody]);
+  }, [isQuiet, huddle.huddleId, notificationHeading, notificationBody, environmentId, key]);
 
   if (isQuiet) return null;
 

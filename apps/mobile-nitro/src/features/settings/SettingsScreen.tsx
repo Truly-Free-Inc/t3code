@@ -1,3 +1,4 @@
+import { inbox } from "./NotificationInbox.tsx";
 import { useAtomValue } from "@effect/atom-react";
 import {
   hiddenSettingsVisible,
@@ -103,6 +104,7 @@ const OVERFLOW_ROUTE: Readonly<
 
 /** apps/mobile's settings list, in its groups. Terms mirror its settings search keywords. */
 function settingsSections(input: {
+  readonly notificationCount: number;
   readonly overflowTabs: ReadonlyArray<NavigationTab>;
   readonly environmentCount: number;
   readonly accountLabel: string;
@@ -186,7 +188,9 @@ function settingsSections(input: {
         {
           id: "notifications",
           icon: "bell.badge",
-          title: m(msg("Notifications")),
+          title:
+            m(msg("Notifications")) +
+            (input.notificationCount ? " · " + input.notificationCount : ""),
           terms: [
             msg({ context: "settings search keyword" })`push`,
             msg({ context: "settings search keyword" })`alerts`,
@@ -662,6 +666,7 @@ export function SettingsScreen() {
   const showsBrandHeader = inSidebar || posture === "duo-folded";
   const selectedSplitDetail = useSelectedSplitDetail("SettingsTab");
   const selectedRowId = inSidebar ? selectedSettingsRowId(selectedSplitDetail) : null;
+  const notificationCount = useAtomValue(inbox.count);
   const catalog = useAtomValue(environmentCatalog.catalogValueAtom);
   const account = useAtomValue(cloudAccountAtom);
   const accountLoaded = useAtomValue(cloudAccountLoadedAtom);
@@ -701,6 +706,7 @@ export function SettingsScreen() {
   const allSections = useMemo(
     () =>
       settingsSections({
+        notificationCount,
         overflowTabs,
         environmentCount,
         accountLabel,
@@ -713,6 +719,7 @@ export function SettingsScreen() {
         m,
       }),
     [
+      notificationCount,
       overflowTabs,
       environmentCount,
       accountLabel,

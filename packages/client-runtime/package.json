@@ -411,6 +411,7 @@
     "./state/ping-drafts": "./src/state/pingDrafts.ts",
     "./state/ping-later": "./src/state/pingLater.ts",
     "./state/ping-emoji": "./src/state/pingEmoji.ts",
+    "./state/notifications": "./src/state/notifications.ts",
     "./state/ping-inbox": "./src/state/pingInbox.ts",
     "./state/ping-notify": {
       "types": "./src/state/pingNotify.ts",
