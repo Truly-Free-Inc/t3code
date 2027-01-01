@@ -13,6 +13,10 @@ mod hooks;
 #[cfg(windows)]
 mod input;
 #[cfg(windows)]
+mod overlay;
+#[cfg(any(windows, test))]
+mod skydive;
+#[cfg(windows)]
 mod state;
 
 #[cfg(windows)]
