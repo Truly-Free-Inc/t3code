@@ -1059,6 +1059,10 @@ export interface ProviderAdapterSessionRuntime {
   }) => Effect.Effect<boolean, ProviderAdapterError>;
   /** Excludes turn-scoped options from native thread load matching. */
   readonly normalizeThreadLoadModelSelection?: (selection: ModelSelection) => ModelSelection;
+  /** Load an empty native thread and its tools without a turn. Discard is a no-op after adoption. */
+  readonly prepareStandby?: (
+    input: ProviderAdapterEnsureThreadInput,
+  ) => Effect.Effect<Effect.Effect<void>, ProviderAdapterError>;
   readonly ensureThread: (
     input: ProviderAdapterEnsureThreadInput,
   ) => Effect.Effect<OrchestrationV2ProviderThread, ProviderAdapterError>;
@@ -1268,6 +1272,8 @@ export class ProviderAdapter extends Context.Service<
      * skips its own check, which only knows the version from the last status probe.
      */
     readonly checksVersionAtHandshake?: boolean;
+    /** Sends image attachments as visual input on a new turn. */
+    readonly supportsImageInput?: boolean;
     /**
      * Completes once the provider instance behind this adapter is torn down (settings change,
      * disable, removal). Sessions it opened are dead from then on and must not be reused.

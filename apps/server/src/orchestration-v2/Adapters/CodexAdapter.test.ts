@@ -801,6 +801,34 @@ const openCodexHarness = Effect.fn("CodexAdapter.test.openCodexHarness")(functio
 });
 
 describe("CodexAdapter session lifecycle & initialize", () => {
+  it.effect("starts MCP once for a standby, sends no turn and unloads an unused standby", () =>
+    Effect.gen(function* () {
+      const { harness, controller } = yield* openCodexHarness({
+        scenario: "standby",
+        ensureThread: false,
+      });
+      const input = {
+        threadId: harness.defaultThreadId,
+        modelSelection: CODEX_TEST_MODEL_SELECTION,
+        runtimePolicy: CODEX_TEST_RUNTIME_POLICY,
+      };
+      const discard = yield* harness.session.prepareStandby!(input);
+      const calls = (method: string) => controller.requests().filter((r) => r.method === method);
+      assert.lengthOf(calls("thread/start"), 1);
+      assert.lengthOf(calls("turn/start"), 0);
+      yield* harness.session.ensureThread(input);
+      yield* discard;
+      assert.lengthOf(calls("thread/start"), 1);
+      assert.lengthOf(calls("thread/unsubscribe"), 0);
+      const cancel = yield* harness.session.prepareStandby!({
+        ...input,
+        threadId: ThreadId.make("other"),
+      });
+      yield* cancel;
+      assert.lengthOf(calls("thread/unsubscribe"), 1);
+      assert.lengthOf(calls("turn/start"), 0);
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
   it.effect("keeps the shared Windows job alive only while a thread's shell worker remains", () =>
     Effect.gen(function* () {
       const workers = yield* Ref.make<ReadonlyArray<string>>([]);

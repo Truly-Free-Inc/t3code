@@ -2292,7 +2292,10 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
   });
 
   /** The newest frame of the display when nothing has acted since; otherwise a new one. */
-  const frameOf = Effect.fn("DesktopControl.frameOf")(function* (display: HelperDisplay) {
+  const frameOf = Effect.fn("DesktopControl.frameOf")(function* (
+    display: HelperDisplay,
+    maxAge = FRESH_FRAME_MS,
+  ) {
     const shot = yield* Ref.get(latest);
     const acted = yield* Ref.get(lastAction);
     const now = yield* Clock.currentTimeMillis;
@@ -2300,7 +2303,9 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
       shot !== undefined &&
       shot.displayId === display.id &&
       shot.takenAt > acted &&
-      now - shot.takenAt < FRESH_FRAME_MS
+      now - shot.takenAt < maxAge &&
+      shot.width === imageSize(display).width &&
+      shot.height === imageSize(display).height
     ) {
       return shot;
     }
@@ -2660,7 +2665,7 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
   const look = Effect.fn("DesktopControl.look")(function* (
     input: { readonly display?: number | undefined },
     caller: Caller,
-    includeOthers = false,
+    mode: "snapshot" | "observe" | "bubble" = "snapshot",
   ) {
     yield* admit(caller);
     const { info, displayIndex, display, size, shot, otherDisplayThumbnails } =
@@ -2673,7 +2678,7 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
           const picked = yield* pickDisplay(seen, input.display);
           yield* touch(picked.display);
           const others =
-            includeOthers && seen.displays.length > 1
+            mode === "observe" && seen.displays.length > 1
               ? yield* Effect.forkChild(thumbnails(seen, picked.index))
               : undefined;
           return {
@@ -2681,7 +2686,7 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
             displayIndex: picked.index,
             display: picked.display,
             size: imageSize(picked.display),
-            shot: yield* frameOf(picked.display),
+            shot: yield* frameOf(picked.display, mode === "bubble" ? 1500 : FRESH_FRAME_MS),
             otherDisplayThumbnails: others === undefined ? undefined : yield* Fiber.join(others),
           };
         }),
@@ -2703,12 +2708,15 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
   const observe = Effect.fn("DesktopControl.observe")(function* (
     input: { readonly display?: number | undefined },
     caller: Caller,
+    mode: "observe" | "bubble" = "observe",
   ) {
     const { info, displayIndex, display, size, shot, otherDisplayThumbnails } = yield* look(
       input,
       caller,
-      true,
+      mode,
     );
+    const monotonicSeconds =
+      mode === "bubble" ? (shot.capturedAt ?? info.monotonicSeconds) : info.monotonicSeconds;
     const px = (info.pointer.x - display.x) * size.scale;
     const py = (info.pointer.y - display.y) * size.scale;
     const onDisplay = px >= 0 && py >= 0 && px < size.width && py < size.height;
@@ -2726,7 +2734,7 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
       pointer: onDisplay ? { x: Math.floor(px), y: Math.floor(py) } : null,
       ink: inkInPixels(info),
       ...(info.heldModifiers === undefined ? {} : { heldModifiers: info.heldModifiers }),
-      ...(info.monotonicSeconds === undefined ? {} : { monotonicSeconds: info.monotonicSeconds }),
+      ...(monotonicSeconds === undefined ? {} : { monotonicSeconds }),
       screenshot: {
         mimeType: "image/jpeg" as const,
         data: shot.data,
@@ -2735,6 +2743,13 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
       },
     };
   });
+
+  const bubbleSession = Option.getOrUndefined(liveSession);
+  if (bubbleSession?.attachBubbleLook) {
+    yield* bubbleSession.attachBubbleLook((threadId) =>
+      observe({}, { threadId }, "bubble").pipe(Effect.orElseSucceed(() => undefined)),
+    );
+  }
 
   const runCommands = Effect.fn("DesktopControl.runCommands")(function* (
     input: DesktopActInput,
@@ -2929,6 +2944,9 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
         ),
       );
       if (caller.threadId !== undefined) {
+        if (bubbleSession?.bubbleActed && output.results.some((line) => line.status === "done")) {
+          yield* bubbleSession.bubbleActed(caller.threadId);
+        }
         yield* (
           (yield* cardsNow)?.acted(
             caller.threadId,

@@ -3,7 +3,10 @@
  * memory only, and the bubble board, and carries out what a decision source makes of them.
  */
 import type { ThreadId } from "@t3tools/contracts/baseSchemas";
-import { DesktopControlUnavailableError } from "@t3tools/contracts/desktopControl";
+import {
+  DesktopControlUnavailableError,
+  type DesktopObserveResult,
+} from "@t3tools/contracts/desktopControl";
 import type {
   TandemAction,
   TandemBoard,
@@ -89,6 +92,8 @@ export interface TaskNews {
   readonly finding: string;
 }
 
+export type BubbleLook = (threadId: ThreadId) => Effect.Effect<DesktopObserveResult | undefined>;
+
 export class TandemSession extends Context.Service<
   TandemSession,
   {
@@ -106,6 +111,8 @@ export class TandemSession extends Context.Service<
       look: Effect.Effect<string | undefined>,
       utterance?: string,
     ) => Effect.Effect<void>;
+    readonly attachBubbleLook?: (look: BubbleLook) => Effect.Effect<void, never, Scope.Scope>;
+    readonly bubbleActed?: (threadId: ThreadId) => Effect.Effect<void>;
     /** Desktop control attaches the helper's cards after the session starts. */
     readonly attachCards?: (cards: SessionCards) => Effect.Effect<void, never, Scope.Scope>;
     readonly joined?: (thread: TandemThreadPath.PillThread) => Effect.Effect<void>;
@@ -167,6 +174,7 @@ export const make = Effect.gen(function* () {
   const intents = yield* PubSub.unbounded<SpeechIntent>();
   const outputs = yield* PubSub.unbounded<SessionOutput>();
   const transcript = yield* Ref.make(TandemTranscript.EMPTY_TRANSCRIPT);
+  const bubbleLook = yield* Ref.make<BubbleLook | undefined>(undefined);
   const screenLine = yield* TandemScreenLine.make;
   const surface = yield* Ref.make<SessionCards | undefined>(undefined);
   const visible = Effect.flatMap(Ref.get(surface), (cards) => cards?.visible ?? Effect.succeed([]));
@@ -220,6 +228,7 @@ export const make = Effect.gen(function* () {
     Effect.map((current) => current.enableDesktopControl && current.tandemLiveSession),
     Effect.orElseSucceed(() => false),
   );
+  const warmBubbles = Effect.forkIn(bubbles.listen(true), scope, { startImmediately: true });
   const nowIso = Effect.map(DateTime.now, DateTime.formatIso);
   /** News for whoever decides next: the call takes it at once, as a report on its bubble. */
   const tell = Effect.fnUntraced(function* (line: string, bubbleId?: string) {
@@ -372,6 +381,7 @@ export const make = Effect.gen(function* () {
         yield* bubbles
           .launch({
             goal: effect.goal,
+            look: yield* Ref.get(bubbleLook),
             screen: yield* screenLine.readFor((yield* Ref.get(speech)).id),
             finished: finished || effect.approved !== undefined,
             ...(effect.approved === undefined ? {} : { approved: effect.approved }),
@@ -834,6 +844,7 @@ export const make = Effect.gen(function* () {
       bubbles: applied.state.board.bubbles.length,
     });
     if (applied.state.board.listening === "sleeping") {
+      yield* bubbles.listen(false);
       yield* Ref.update(callWords, TandemReading.dozeOff);
     }
     yield* Ref.update(told, (now) => TandemRelevance.answered(now, readWords, kinds));
@@ -1169,6 +1180,7 @@ export const make = Effect.gen(function* () {
     if (event.kind === "wake") {
       if ((yield* SubscriptionRef.get(state)).board.listening !== "sleeping") return;
       yield* edit((now) => TandemBoardLogic.withListening(now, "listening"));
+      yield* warmBubbles;
       yield* tell(CALLED_BACK);
       yield* PubSub.publish(outputs, { kind: "listen", state: "listening" });
       return;
@@ -1311,17 +1323,27 @@ export const make = Effect.gen(function* () {
     ),
   );
 
+  yield* settings.streamChanges.pipe(
+    Stream.filter((now) => !(now.enableDesktopControl && now.tandemLiveSession)),
+    Stream.runForEach(() => bubbles.listen(false)),
+    Effect.forkScoped,
+  );
+
   return TandemSession.of({
     on,
     hear,
     opened: Effect.gen(function* () {
       if (!(yield* on)) return;
-      yield* Effect.forkIn(bubbles.warm, scope);
+      if ((yield* SubscriptionRef.get(state)).board.listening === "listening") yield* warmBubbles;
       if ((yield* call.live) !== undefined) return;
       const { path } = (yield* SubscriptionRef.get(state)).board;
       if (path === "thread") yield* Effect.andThen(thread.tryAgain, leaveThread);
       yield* source.warm;
     }),
+    attachBubbleLook: Effect.fn("TandemSession.attachBubbleLook")((look) =>
+      Effect.acquireRelease(Ref.set(bubbleLook, look), () => Ref.set(bubbleLook, undefined)),
+    ),
+    bubbleActed: bubbles.acted,
     attachCards: Effect.fn("TandemSession.attachCards")(function* (cards) {
       yield* Ref.set(surface, cards);
       yield* Effect.addFinalizer(() => Ref.set(surface, undefined));
@@ -1382,6 +1404,8 @@ export const make = Effect.gen(function* () {
       yield* call.listening(listening !== "off");
       const before = (yield* SubscriptionRef.get(state)).board.listening;
       yield* edit((now) => TandemBoardLogic.withListening(now, listening));
+      if (listening === "listening" && (yield* on)) yield* warmBubbles;
+      else yield* bubbles.listen(false);
       if (listening === before) return;
       if (listening === "sleeping") {
         yield* Ref.update(callWords, TandemReading.dozeOff);
@@ -1471,7 +1495,7 @@ export const make = Effect.gen(function* () {
       "",
     ),
     outputs: Stream.fromPubSub(outputs),
-    call,
+    call: { ...call, gone: Effect.andThen(bubbles.listen(false), call.gone) },
   });
 });
 
