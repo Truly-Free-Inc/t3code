@@ -1,4 +1,7 @@
+import type { BotRoutineHistoryInput } from "@t3tools/contracts/bots";
+import { routineHistoryLines } from "@t3tools/client-runtime/state/bots";
 import {
+  routineModelLabel,
   botActivityLabel,
   botFailure,
   botKillSwitchRows,
@@ -30,6 +33,8 @@ import { ScreenScrollView } from "../../components/ui/ScreenScrollView";
 import { cn } from "../../lib/cn";
 import { useEnvironmentQuery } from "../../state/query";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { useAtomValue } from "@effect/atom-react";
+import { serverEnvironment } from "../../state/server";
 import { botsEnvironment } from "./botsState";
 
 export type BotDetailParams = {
@@ -160,7 +165,6 @@ function Section(props: { readonly title: string; readonly children: ReactNode }
   );
 }
 
-/** Read-only here: limits and edits stay on the computer, where the routine was written. */
 function Routines(props: { readonly environmentId: EnvironmentId; readonly bot: Bot }) {
   const gt = useGT();
   const overview = useEnvironmentQuery(
@@ -184,7 +188,13 @@ function Routines(props: { readonly environmentId: EnvironmentId; readonly bot: 
       ) : (
         <>
           {routines.map((routine) => (
-            <RoutineRow key={routine.taskId} routine={routine} />
+            <RoutineRow
+              key={routine.taskId}
+              routine={routine}
+              environmentId={props.environmentId}
+              bot={props.bot}
+              refresh={overview.refresh}
+            />
           ))}
         </>
       )}
@@ -192,8 +202,22 @@ function Routines(props: { readonly environmentId: EnvironmentId; readonly bot: 
   );
 }
 
-function RoutineRow(props: { readonly routine: BotRoutineSummary }) {
-  const { routine } = props;
+function RoutineRow(props: {
+  readonly routine: BotRoutineSummary;
+  environmentId: EnvironmentId;
+  bot: Bot;
+  refresh: () => void;
+}) {
+  const { routine, environmentId, bot } = props;
+  const [history, setHistory] = useState(false);
+  const run = useAtomCommand(serverEnvironment.runScheduledTaskNow, { label: "run routine" });
+  const toggle = useAtomCommand(serverEnvironment.setScheduledTaskEnabled, {
+    label: "toggle routine",
+  });
+  const canRun = useAtomValue(serverEnvironment.runScheduledTaskNow.permissionAtom(environmentId));
+  const canToggle = useAtomValue(
+    serverEnvironment.setScheduledTaskEnabled.permissionAtom(environmentId),
+  );
   const gt = useGT();
   const state =
     routine.pause !== null
@@ -221,6 +245,33 @@ function RoutineRow(props: { readonly routine: BotRoutineSummary }) {
           </>
         )}
       </Text>
+      <Text className="text-xs text-foreground-muted">{routineModelLabel(bot, routine)}</Text>
+      <View className="flex-row flex-wrap gap-2">
+        <Button
+          label={gt`Run now`}
+          disabled={!canRun}
+          onPress={() =>
+            void run({ environmentId, input: { id: routine.taskId } }).then(props.refresh)
+          }
+        />
+        <Button
+          label={routine.enabled ? gt`Pause` : gt`Resume`}
+          disabled={!canToggle}
+          onPress={() =>
+            void toggle({
+              environmentId,
+              input: { id: routine.taskId, enabled: !routine.enabled },
+            }).then(props.refresh)
+          }
+        />
+        <Button
+          label={history ? gt`Hide history` : gt`History`}
+          onPress={() => setHistory(!history)}
+        />
+      </View>
+      {history ? (
+        <RoutineHistory environmentId={environmentId} botId={bot.id} taskId={routine.taskId} />
+      ) : null}
     </View>
   );
 }
@@ -254,7 +305,7 @@ function KillSwitch(props: { readonly environmentId: EnvironmentId; readonly bot
   const confirm = () =>
     Dialog.alert(
       gt`Stop ${{ name: props.bot.name }} everywhere?`,
-      gt`This turns the bot off, pauses its routines, and revokes its Slack and TruSphere access. Turning it back on later doesn't restore Slack; that needs a fresh install.`,
+      gt`This turns the bot off, pauses its routines, and revokes its Slack access. Turning it back on later doesn't restore Slack; that needs a fresh install.`,
       [
         { text: gt`Cancel`, style: "cancel" },
         { text: gt`Stop everywhere`, style: "destructive", onPress: () => void run() },
@@ -380,6 +431,68 @@ function AuditLog(props: {
           </View>
         ) : null}
       </Section>
+    </View>
+  );
+}
+
+function RoutineHistory({
+  environmentId,
+  botId,
+  taskId,
+}: {
+  environmentId: EnvironmentId;
+  botId: Bot["id"];
+  taskId: BotRoutineHistoryInput["taskId"];
+}) {
+  const [cursors, setCursors] = useState<NonNullable<BotRoutineHistoryInput["cursor"]>[]>([]);
+  const cursor = cursors.at(-1);
+  const atom = botsEnvironment.history({
+    environmentId,
+    input: { botId, taskId, ...(cursor ? { cursor } : {}) },
+  });
+
+  const gt = useGT();
+  const navigation = useNavigation();
+  const { data, error, refresh } = useEnvironmentQuery(atom);
+  const next = data?.next;
+  return (
+    <View className="gap-2 pt-2">
+      {error ? (
+        <Text>{error}</Text>
+      ) : !data ? (
+        <Text>{gt`Loading…`}</Text>
+      ) : data.entries.length === 0 ? (
+        <Text>{gt`No runs yet.`}</Text>
+      ) : (
+        data.entries.map((entry) => {
+          const { title, details } = routineHistoryLines(entry);
+          return (
+            <View key={entry.key} className="gap-1 border-t border-border-subtle py-2">
+              <Text className="text-sm text-foreground">{title}</Text>
+              {details.length ? (
+                <Text className="text-xs text-foreground-muted">{details.join("\n")}</Text>
+              ) : null}
+              {entry.threadId ? (
+                <Button
+                  label={gt`Open thread`}
+                  onPress={() =>
+                    navigation.dispatch(
+                      StackActions.push("Thread", { environmentId, threadId: entry.threadId }),
+                    )
+                  }
+                />
+              ) : null}
+            </View>
+          );
+        })
+      )}
+      <View className="flex-row flex-wrap gap-2">
+        {cursor ? (
+          <Button label={gt`Newer`} onPress={() => setCursors(cursors.slice(0, -1))} />
+        ) : null}
+        <Button label={gt`Refresh`} onPress={refresh} />
+        {next ? <Button label={gt`Older`} onPress={() => setCursors([...cursors, next])} /> : null}
+      </View>
     </View>
   );
 }

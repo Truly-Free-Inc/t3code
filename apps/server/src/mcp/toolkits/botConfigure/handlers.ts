@@ -343,6 +343,9 @@ const botRecordAfter = (bot: Bot) => ({
   name: bot.name,
   instructions: bot.instructions,
   modelSelection: bot.modelSelection,
+  ...(bot.fallbackModelSelections === undefined
+    ? {}
+    : { fallbackModelSelections: bot.fallbackModelSelections }),
   runtimeMode: bot.runtimeMode,
   wake: bot.wake,
   toolPolicy: bot.toolPolicy,
@@ -357,6 +360,9 @@ const botUpsertOf = (bot: Bot): BotUpsertInput => ({
   ...(bot.avatar === undefined ? {} : { avatar: bot.avatar }),
   instructions: bot.instructions,
   modelSelection: bot.modelSelection,
+  ...(bot.fallbackModelSelections === undefined
+    ? {}
+    : { fallbackModelSelections: bot.fallbackModelSelections }),
   runtimeMode: bot.runtimeMode,
   projectId: bot.projectId,
   workspaceStrategy: bot.workspaceStrategy,
@@ -672,6 +678,9 @@ export const layer = McpToolAccess.toLayer(BotConfigureToolkit, {
           ...input,
           ...(params.name === undefined ? {} : { name: params.name }),
           ...(params.instructions === undefined ? {} : { instructions: params.instructions }),
+          ...(params.fallbackModelSelections === undefined
+            ? {}
+            : { fallbackModelSelections: params.fallbackModelSelections }),
           ...(params.modelSelection === undefined ? {} : { modelSelection: params.modelSelection }),
           ...(params.runtimeMode === undefined ? {} : { runtimeMode: params.runtimeMode }),
           ...(params.wake === undefined ? {} : { wake: params.wake }),

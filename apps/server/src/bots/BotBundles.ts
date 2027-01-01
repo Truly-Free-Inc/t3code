@@ -158,6 +158,16 @@ const make = Effect.gen(function* () {
           prompt: routine.prompt,
           schedule: { ...routine.schedule },
           enabled: routine.enabled,
+          ...(routine.fallbackModelSelections === undefined
+            ? {}
+            : { fallbackModelSelections: routine.fallbackModelSelections }),
+          ...(routine.modelOverride === undefined ? {} : { modelOverride: routine.modelOverride }),
+          ...(routine.timeZone === undefined ? {} : { timeZone: routine.timeZone }),
+          ...(routine.runsRemaining === undefined ? {} : { runsRemaining: routine.runsRemaining }),
+          ...(routine.expiresAt === undefined ? {} : { expiresAt: routine.expiresAt }),
+          ...(routine.threadMode === undefined ? {} : { threadMode: routine.threadMode }),
+          ...(routine.outputs === undefined ? {} : { outputs: routine.outputs }),
+          ...(routine.skills === undefined ? {} : { skills: routine.skills }),
           ...(routine.costCapUsd === undefined ? {} : { costCapUsd: routine.costCapUsd }),
           sourceTaskId: routine.id,
         });
@@ -184,6 +194,9 @@ const make = Effect.gen(function* () {
             ? {}
             : { options: bot.modelSelection.options }),
         },
+        ...(bot.fallbackModelSelections === undefined
+          ? {}
+          : { fallbackModelSelections: bot.fallbackModelSelections }),
         runtimeMode: bot.runtimeMode,
         toolPolicy: bot.toolPolicy,
         wake: bot.wake,
@@ -246,6 +259,9 @@ const make = Effect.gen(function* () {
         : { avatarCharacter: bundle.bot.avatarCharacter }),
       instructions: bundle.bot.instructions,
       modelSelection,
+      ...(bundle.bot.fallbackModelSelections === undefined
+        ? {}
+        : { fallbackModelSelections: bundle.bot.fallbackModelSelections }),
       runtimeMode: bundle.bot.runtimeMode,
       toolPolicy: bundle.bot.toolPolicy,
       wake: bundle.bot.wake,
@@ -278,6 +294,28 @@ const make = Effect.gen(function* () {
             prompt: routine.prompt,
             schedule: schedule.value,
             enabled: routine.enabled,
+            ...(routine.fallbackModelSelections === undefined
+              ? {}
+              : { fallbackModelSelections: routine.fallbackModelSelections }),
+            ...(routine.modelOverride === undefined
+              ? {}
+              : { modelOverride: routine.modelOverride }),
+            ...(routine.timeZone === undefined ? {} : { timeZone: routine.timeZone }),
+            ...(routine.runsRemaining === undefined
+              ? {}
+              : { runsRemaining: routine.runsRemaining }),
+            ...(routine.expiresAt === undefined ? {} : { expiresAt: routine.expiresAt }),
+            ...(routine.threadMode === undefined ? {} : { threadMode: routine.threadMode }),
+            ...(routine.outputs === undefined
+              ? {}
+              : {
+                  outputs: routine.outputs.map((output) =>
+                    "botId" in output && output.botId === bundle.source?.botId
+                      ? { ...output, botId: bot.id }
+                      : output,
+                  ),
+                }),
+            ...(routine.skills === undefined ? {} : { skills: routine.skills }),
             ...(routine.costCapUsd === undefined ? {} : { costCapUsd: routine.costCapUsd }),
           });
         }

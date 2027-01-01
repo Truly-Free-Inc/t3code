@@ -177,6 +177,7 @@ export const RPC_REQUIRED_SCOPES = {
   [WS_METHODS.botsWriteGrants]: AuthOrchestrationReadScope,
   [WS_METHODS.botsSecretRequestList]: AuthOrchestrationReadScope,
   [WS_METHODS.botsBundleExport]: AuthOrchestrationReadScope,
+  [WS_METHODS.botsRoutineHistory]: AuthOrchestrationReadScope,
   [WS_METHODS.botsRoutinesOverview]: AuthOrchestrationReadScope,
   [WS_METHODS.botsRoutineProposals]: AuthOrchestrationReadScope,
   [WS_METHODS.botsBrainFiles]: AuthOrchestrationReadScope,

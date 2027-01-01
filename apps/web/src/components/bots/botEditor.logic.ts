@@ -304,12 +304,17 @@ export function botUpsertInput(
   };
 }
 
-/** Adds a fallback at the end, replacing an earlier entry for the same provider instance. */
+/** Adds a fallback at the end, moving an exact account and model match to the end. */
 export function addFallback(
   fallbacks: ReadonlyArray<ModelSelection>,
   selection: ModelSelection,
 ): ReadonlyArray<ModelSelection> {
-  return [...fallbacks.filter((entry) => entry.instanceId !== selection.instanceId), selection];
+  return [
+    ...fallbacks.filter(
+      (entry) => entry.instanceId !== selection.instanceId || entry.model !== selection.model,
+    ),
+    selection,
+  ];
 }
 
 export function moveFallback(

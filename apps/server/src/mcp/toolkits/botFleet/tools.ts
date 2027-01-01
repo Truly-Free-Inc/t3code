@@ -7,6 +7,7 @@ import {
 } from "@t3tools/contracts/bots";
 import { BotId, ThreadId, TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
 import { BrowserProfileId } from "@t3tools/contracts/browserProfile";
+import { BotFallbackModelSelections } from "@t3tools/contracts/bots";
 import { ModelSelection } from "@t3tools/contracts/modelSelection";
 import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
 import * as Schema from "effect/Schema";
@@ -45,6 +46,7 @@ const BotListItem = Schema.Struct({
   brainPath: Schema.optionalKey(TrimmedNonEmptyString),
   latestThreadId: Schema.optionalKey(ThreadId),
   modelSelection: ModelSelection,
+  fallbackModelSelections: Schema.optionalKey(BotFallbackModelSelections),
 });
 
 const CreatedBotSummary = Schema.Struct({
@@ -93,6 +95,7 @@ const BotCreateTool = Tool.make(BOT_CREATE_TOOL, {
     avatarColor: Schema.optionalKey(BotAvatarColor),
     avatarCharacter: Schema.optionalKey(BotAvatarCharacter),
     modelSelection: Schema.optionalKey(ModelSelection),
+    fallbackModelSelections: Schema.optionalKey(BotFallbackModelSelections),
     runtimeMode: Schema.optionalKey(BotFleetRuntimeMode),
     wake: Schema.optionalKey(
       Schema.Struct({

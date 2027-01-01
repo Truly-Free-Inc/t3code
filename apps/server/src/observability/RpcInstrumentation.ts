@@ -169,6 +169,7 @@ const RPC_AGGREGATES = {
   [WS_METHODS.botsBrainFileWrite]: "bots",
   [WS_METHODS.botsPlanRoutineImport]: "bots",
   [WS_METHODS.botsApplyRoutineImport]: "bots",
+  [WS_METHODS.botsRoutineHistory]: "bots",
   [WS_METHODS.botsRoutinesOverview]: "bots",
   [WS_METHODS.botsSetRoutineLimits]: "bots",
   [WS_METHODS.botsSetRoutineCap]: "bots",

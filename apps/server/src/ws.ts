@@ -4484,6 +4484,7 @@ const layerWsRpc = (
           [WS_METHODS.botsBrainFileWrite]: (input) => bots.brainFileWrite(input),
           [WS_METHODS.botsPlanRoutineImport]: (input) => routineImport.plan(input),
           [WS_METHODS.botsApplyRoutineImport]: (input) => routineImport.apply(input),
+          [WS_METHODS.botsRoutineHistory]: (input) => botRoutines.history(input),
           [WS_METHODS.botsRoutinesOverview]: (input) => botRoutines.overview(input.botId),
           [WS_METHODS.botsSetRoutineLimits]: (input) => botRoutines.setLimits(input),
           [WS_METHODS.botsSetRoutineCap]: (input) => botRoutines.setRoutineCap(input),

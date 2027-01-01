@@ -19,6 +19,7 @@ export function BotFallbackModels(props: {
   environmentId: EnvironmentId;
   disabled: boolean;
   fallbacks: ReadonlyArray<ModelSelection>;
+  primaryModel?: string | undefined;
   primaryInstanceId: ProviderInstanceId | null;
   instanceEntries: ReadonlyArray<ProviderInstanceEntry>;
   modelOptionsByInstance: ReadonlyMap<ProviderInstanceId, ReadonlyArray<ModelEsque>>;
@@ -39,11 +40,7 @@ export function BotFallbackModels(props: {
     return `${entry?.displayName ?? selection.instanceId} · ${modelName}`;
   };
   const excluded = (instanceId: ProviderInstanceId) =>
-    instanceId === props.primaryInstanceId
-      ? gt`This is the bot's main model.`
-      : props.isUsable(instanceId)
-        ? null
-        : props.unusableReason;
+    props.isUsable(instanceId) ? null : props.unusableReason;
   return (
     <div className="space-y-2 pt-2">
       <p className="text-sm font-medium text-foreground">
@@ -72,7 +69,7 @@ export function BotFallbackModels(props: {
         <ol className="space-y-1">
           {fallbacks.map((selection, index) => (
             <li
-              key={selection.instanceId}
+              key={JSON.stringify([selection.instanceId, selection.model])}
               className="flex items-center gap-1 rounded-md border border-border/70 py-1 ps-3 pe-1 text-sm"
             >
               <span className="min-w-0 flex-1 truncate">{label(selection)}</span>
@@ -107,6 +104,18 @@ export function BotFallbackModels(props: {
           ))}
         </ol>
       ) : null}
+      {fallbacks.some(
+        (model) =>
+          props.instanceEntries.find((entry) => entry.instanceId === model.instanceId)
+            ?.driverKind !== "claudeAgent",
+      ) && props.primaryInstanceId !== null ? (
+        <p className="text-xs text-muted-foreground">
+          <T>
+            Only Claude can use this bot’s saved secrets. Other fallback models will run without
+            them.
+          </T>
+        </p>
+      ) : null}
       {fallbacks.length < BOT_FALLBACK_MODEL_SELECTIONS_MAX ? (
         <ProviderModelPicker
           environmentId={props.environmentId}
@@ -119,7 +128,11 @@ export function BotFallbackModels(props: {
           isComposerOwned={false}
           triggerLabel={gt`Add fallback model`}
           triggerSuffix={<PlusIcon aria-hidden />}
-          getModelDisabledReason={excluded}
+          getModelDisabledReason={(instanceId, model) =>
+            instanceId === props.primaryInstanceId && model === props.primaryModel
+              ? gt`This is the main model.`
+              : excluded(instanceId)
+          }
           getInstanceDisabledReason={excluded}
           onInstanceModelChange={(instanceId, model) =>
             onChange(addFallback(fallbacks, createModelSelection(instanceId, model)))

@@ -156,6 +156,9 @@ export const layer = McpToolAccess.toLayer(BotRoutinesToolkit, {
               ...(params.runsRemaining === undefined
                 ? {}
                 : { runsRemaining: params.runsRemaining }),
+              ...(params.fallbackModelSelections === undefined
+                ? {}
+                : { fallbackModelSelections: params.fallbackModelSelections }),
               ...(params.modelOverride === undefined
                 ? {}
                 : { modelOverride: params.modelOverride }),

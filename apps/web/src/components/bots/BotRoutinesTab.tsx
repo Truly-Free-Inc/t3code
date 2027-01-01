@@ -1,3 +1,5 @@
+import type { BotRoutineHistoryInput } from "@t3tools/contracts/bots";
+import { routineHistoryLines } from "@t3tools/client-runtime/state/bots";
 import { useAtomValue } from "@effect/atom-react";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
@@ -102,6 +104,7 @@ export function BotRoutinesTab({
   const gt = useGT();
   const locale = useLocale();
   const messages = useMessages();
+  const [history, setHistory] = useState<ScheduledTask["id"] | null>(null);
   const timestampFormat = useClientSettings((settings) => settings.timestampFormat);
   const httpBaseUrl = useEnvironmentHttpBaseUrl(environmentId);
   const overview = useEnvironmentQuery(
@@ -287,87 +290,99 @@ export function BotRoutinesTab({
             ].filter((part) => part !== null);
 
             return (
-              <SettingsRow
-                key={task.id}
-                title={
-                  <span className="flex flex-wrap items-center gap-2">
-                    <span>{task.title}</span>
-                    {summary ? <RoutineHealthBadge health={summary.health} /> : null}
-                    {!task.enabled ? (
-                      <Badge variant="outline">{gt({ context: "routine state" })`Paused`}</Badge>
-                    ) : null}
-                  </span>
-                }
-                description={metaParts.join(" · ")}
-                control={
-                  <div className="flex items-center gap-1">
-                    <Switch
-                      checked={task.enabled}
-                      disabled={!canOperate}
-                      onCheckedChange={(checked) => void toggleTask(task, Boolean(checked))}
-                      aria-label={gt`Enable ${{ title: task.title }}`}
-                    />
-                    <Button
-                      size="icon-xs"
-                      variant="ghost"
-                      disabled={!canOperate}
-                      aria-label={gt`Run ${{ title: task.title }} now`}
-                      onClick={() => void runNow(task)}
-                    >
-                      <PlayIcon className="size-3.5" />
-                    </Button>
-                    {webhookUrl ? (
+              <div key={task.id}>
+                <SettingsRow
+                  title={
+                    <span className="flex flex-wrap items-center gap-2">
+                      <span>{task.title}</span>
+                      {summary ? <RoutineHealthBadge health={summary.health} /> : null}
+                      {!task.enabled ? (
+                        <Badge variant="outline">{gt({ context: "routine state" })`Paused`}</Badge>
+                      ) : null}
+                    </span>
+                  }
+                  description={metaParts.join(" · ")}
+                  control={
+                    <div className="flex items-center gap-1">
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        aria-expanded={history === task.id}
+                        onClick={() => setHistory(history === task.id ? null : task.id)}
+                      >
+                        <T>History</T>
+                      </Button>
+                      <Switch
+                        checked={task.enabled}
+                        disabled={!canOperate}
+                        onCheckedChange={(checked) => void toggleTask(task, Boolean(checked))}
+                        aria-label={gt`Enable ${{ title: task.title }}`}
+                      />
                       <Button
                         size="icon-xs"
                         variant="ghost"
-                        aria-label={
-                          copiedTaskId === task.id
-                            ? gt`Webhook URL copied`
-                            : gt`Copy webhook URL for ${{ title: task.title }}`
-                        }
-                        onClick={() => copyWebhook(task)}
+                        disabled={!canOperate}
+                        aria-label={gt`Run ${{ title: task.title }} now`}
+                        onClick={() => void runNow(task)}
                       >
-                        <CopyIcon className="size-3.5" />
+                        <PlayIcon className="size-3.5" />
                       </Button>
-                    ) : null}
-                    {task.threadId ? (
+                      {webhookUrl ? (
+                        <Button
+                          size="icon-xs"
+                          variant="ghost"
+                          aria-label={
+                            copiedTaskId === task.id
+                              ? gt`Webhook URL copied`
+                              : gt`Copy webhook URL for ${{ title: task.title }}`
+                          }
+                          onClick={() => copyWebhook(task)}
+                        >
+                          <CopyIcon className="size-3.5" />
+                        </Button>
+                      ) : null}
+                      {task.threadId ? (
+                        <Button
+                          size="icon-xs"
+                          variant="ghost"
+                          aria-label={gt`Open thread for ${{ title: task.title }}`}
+                          render={
+                            <Link
+                              to="/$environmentId/$threadId"
+                              params={buildThreadRouteParams(
+                                scopeThreadRef(environmentId, task.threadId),
+                              )}
+                            />
+                          }
+                        >
+                          <ExternalLinkIcon className="size-3.5" />
+                        </Button>
+                      ) : null}
                       <Button
                         size="icon-xs"
                         variant="ghost"
-                        aria-label={gt`Open thread for ${{ title: task.title }}`}
-                        render={
-                          <Link
-                            to="/$environmentId/$threadId"
-                            params={buildThreadRouteParams(
-                              scopeThreadRef(environmentId, task.threadId),
-                            )}
-                          />
-                        }
+                        disabled={!canOperate}
+                        aria-label={gt`Edit ${{ title: task.title }}`}
+                        onClick={() => setEditing(task)}
                       >
-                        <ExternalLinkIcon className="size-3.5" />
+                        <PencilIcon className="size-3.5" />
                       </Button>
-                    ) : null}
-                    <Button
-                      size="icon-xs"
-                      variant="ghost"
-                      disabled={!canOperate}
-                      aria-label={gt`Edit ${{ title: task.title }}`}
-                      onClick={() => setEditing(task)}
-                    >
-                      <PencilIcon className="size-3.5" />
-                    </Button>
-                    <Button
-                      size="icon-xs"
-                      variant="ghost"
-                      disabled={!canOperate}
-                      aria-label={gt`Delete ${{ title: task.title }}`}
-                      onClick={() => setPendingDelete(task)}
-                    >
-                      <Trash2Icon className="size-3.5" />
-                    </Button>
-                  </div>
-                }
-              />
+                      <Button
+                        size="icon-xs"
+                        variant="ghost"
+                        disabled={!canOperate}
+                        aria-label={gt`Delete ${{ title: task.title }}`}
+                        onClick={() => setPendingDelete(task)}
+                      >
+                        <Trash2Icon className="size-3.5" />
+                      </Button>
+                    </div>
+                  }
+                />
+                {history === task.id ? (
+                  <RoutineHistory environmentId={environmentId} botId={bot.id} taskId={task.id} />
+                ) : null}
+              </div>
             );
           })
         )}
@@ -542,5 +557,81 @@ function BotRoutineLimitsSection({
         </div>
       </div>
     </SettingsSection>
+  );
+}
+
+function RoutineHistory({
+  environmentId,
+  botId,
+  taskId,
+}: {
+  environmentId: EnvironmentId;
+  botId: Bot["id"];
+  taskId: BotRoutineHistoryInput["taskId"];
+}) {
+  const [cursors, setCursors] = useState<NonNullable<BotRoutineHistoryInput["cursor"]>[]>([]);
+  const cursor = cursors.at(-1);
+  const atom = botsEnvironment.history({
+    environmentId,
+    input: { botId, taskId, ...(cursor ? { cursor } : {}) },
+  });
+
+  const { data, error, refresh } = useEnvironmentQuery(atom);
+  const next = data?.next;
+  return (
+    <div className="space-y-2 bg-muted/30 px-4 py-3 text-sm">
+      <div className="flex items-center justify-between">
+        <h4 className="font-medium">
+          <T>Run history</T>
+        </h4>
+        <Button variant="ghost" size="sm" onClick={refresh}>
+          <T>Refresh</T>
+        </Button>
+      </div>
+      {error ? (
+        <p role="alert">{error}</p>
+      ) : !data ? (
+        <T>Loading…</T>
+      ) : data.entries.length === 0 ? (
+        <T>No runs yet.</T>
+      ) : (
+        data.entries.map((entry) => {
+          const { title, details } = routineHistoryLines(entry);
+          return (
+            <div key={entry.key} className="border-t border-border/60 py-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span>{title}</span>
+                {entry.threadId ? (
+                  <Link
+                    className="text-xs underline"
+                    to="/$environmentId/$threadId"
+                    params={buildThreadRouteParams(scopeThreadRef(environmentId, entry.threadId))}
+                  >
+                    <T>Open thread</T>
+                  </Link>
+                ) : null}
+              </div>
+              {details.length ? (
+                <p className="mt-1 whitespace-pre-wrap break-words text-xs text-muted-foreground">
+                  {details.join("\n")}
+                </p>
+              ) : null}
+            </div>
+          );
+        })
+      )}
+      <div className="flex gap-2">
+        {cursor ? (
+          <Button variant="ghost" size="sm" onClick={() => setCursors(cursors.slice(0, -1))}>
+            <T>Newer</T>
+          </Button>
+        ) : null}
+        {next ? (
+          <Button variant="ghost" size="sm" onClick={() => setCursors([...cursors, next])}>
+            <T>Older</T>
+          </Button>
+        ) : null}
+      </div>
+    </div>
   );
 }

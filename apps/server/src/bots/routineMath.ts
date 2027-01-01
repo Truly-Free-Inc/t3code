@@ -112,7 +112,10 @@ export function routineHealth(recent: ReadonlyArray<RecentRun>): RoutineHealth {
 /** The newest runs are a run of failures long enough to pause the routine. */
 export function startsFailureStreak(recent: ReadonlyArray<RecentRun>): boolean {
   return (
-    recent.length >= FAILURES_BEFORE_PAUSE && recent.slice(0, FAILURES_BEFORE_PAUSE).every(failed)
+    recent.length >= FAILURES_BEFORE_PAUSE &&
+    recent
+      .slice(0, FAILURES_BEFORE_PAUSE)
+      .every((run) => failed(run) && run.failureKind !== "provider")
   );
 }
 

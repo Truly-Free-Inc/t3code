@@ -69,7 +69,7 @@ export interface ProviderBlock extends ProviderLimit {
   readonly untilMs: number;
 }
 
-export type ProviderBlocks = ReadonlyMap<ProviderInstanceId, ProviderBlock>;
+export type ProviderBlocks = ReadonlyMap<string, ProviderBlock>;
 
 /**
  * Each provider instance's latest limit on this thread. A later completed turn on the same
@@ -79,7 +79,7 @@ export function providerBlocksFromRuns(input: {
   readonly runs: ReadonlyArray<OrchestrationV2Run>;
   readonly turnItems: Parameters<typeof latestRootProviderFailure>[1];
 }): ProviderBlocks {
-  const blocks = new Map<ProviderInstanceId, ProviderBlock>();
+  const blocks = new Map<string, ProviderBlock>();
   const finished = input.runs
     .filter(
       (run) => run.completedAt !== null && (run.status === "failed" || run.status === "completed"),
@@ -91,17 +91,24 @@ export function providerBlocksFromRuns(input: {
   for (const run of finished) {
     if (run.status === "completed") {
       blocks.delete(run.providerInstanceId);
+      blocks.delete(modelKey(run.modelSelection));
       continue;
     }
-    const limit = providerLimitFromFailure(latestRootProviderFailure(run, input.turnItems));
+    const failure = latestRootProviderFailure(run, input.turnItems);
+    const limit = providerLimitFromFailure(failure);
     if (limit === null) continue;
-    const resetMs = limit.resetAt === null ? Number.NaN : Date.parse(limit.resetAt);
-    blocks.set(run.providerInstanceId, {
-      ...limit,
-      untilMs: Number.isFinite(resetMs)
-        ? resetMs
-        : DateTime.toEpochMillis(run.completedAt!) + COOLDOWN_MS[limit.reason],
-    });
+    const add = (key: string, resetAt: string | null) => {
+      const untilMs =
+        Date.parse(resetAt ?? "") ||
+        DateTime.toEpochMillis(run.completedAt!) + COOLDOWN_MS[limit.reason];
+      blocks.set(key, { ...limit, resetAt, untilMs });
+    };
+    const scope = failure?.modelCooldown;
+    if (scope === undefined) add(run.providerInstanceId, limit.resetAt);
+    else {
+      if (scope.resetAt !== null) add(modelKey(run.modelSelection), scope.resetAt);
+      if (scope.accountResetAt !== undefined) add(run.providerInstanceId, scope.accountResetAt);
+    }
   }
   return blocks;
 }
@@ -116,11 +123,16 @@ export interface FailoverInstance {
   readonly defaultModel: string | undefined;
 }
 
-/**
- * The bot's primary first, then its fallbacks: the bot's own list when it has one, otherwise
- * every other usable instance in settings order. One entry per instance.
- */
+const modelKey = (selection: ModelSelection) =>
+  JSON.stringify([selection.instanceId, selection.model]);
+
+export interface RoutineModels {
+  readonly modelOverride?: ModelSelection;
+  readonly fallbackModelSelections?: ReadonlyArray<ModelSelection>;
+}
+
 export function botFailoverChain(input: {
+  readonly routine?: RoutineModels | undefined;
   readonly primary: ModelSelection;
   readonly fallbacks: ReadonlyArray<ModelSelection> | undefined;
   readonly instances: ReadonlyArray<FailoverInstance>;
@@ -143,69 +155,42 @@ export function botFailoverChain(input: {
         ? []
         : [{ instanceId: instance.instanceId, model: instance.defaultModel }],
     );
-  const chain: Array<ModelSelection> = [input.primary];
-  const seen = new Set<string>([input.primary.instanceId]);
-  for (const selection of candidates) {
-    if (seen.has(selection.instanceId) || !usable(selection.instanceId)) continue;
-    seen.add(selection.instanceId);
+  const chain: Array<ModelSelection> = [];
+  const seen = new Set<string>();
+  for (const selection of [
+    input.routine?.modelOverride,
+    ...(input.routine?.fallbackModelSelections ?? []),
+    input.primary,
+    ...candidates,
+  ]) {
+    if (!selection || !usable(selection.instanceId)) continue;
+    const key = modelKey(selection);
+    if (seen.has(key)) continue;
+    seen.add(key);
     chain.push(selection);
   }
   return chain;
 }
 
-const blockedAt = (blocks: ProviderBlocks, instanceId: ProviderInstanceId, nowMs: number) => {
-  const block = blocks.get(instanceId);
+const blockedAt = (blocks: ProviderBlocks, selection: ModelSelection, nowMs: number) => {
+  const account = blocks.get(selection.instanceId);
+  const model = blocks.get(modelKey(selection));
+  const block = account && account.untilMs > (model?.untilMs ?? 0) ? account : model;
   return block !== undefined && block.untilMs > nowMs ? block : undefined;
 };
 
-export type FailoverDecision =
-  | { readonly type: "switch"; readonly to: ModelSelection }
-  | { readonly type: "all_blocked"; readonly earliestResetMs: number }
-  | { readonly type: "none" };
-
-/**
- * Where a bot goes after its current provider hit a limit: the first unblocked entry of its
- * chain other than the current one. Never the current instance, so a limit cannot loop.
- */
-export function chooseFailover(input: {
-  readonly chain: ReadonlyArray<ModelSelection>;
-  readonly currentInstanceId: ProviderInstanceId;
-  readonly blocks: ProviderBlocks;
-  readonly nowMs: number;
-}): FailoverDecision {
-  if (blockedAt(input.blocks, input.currentInstanceId, input.nowMs) === undefined) {
-    return { type: "none" };
+export function firstAvailable(
+  chain: ReadonlyArray<ModelSelection>,
+  blocks: ProviderBlocks,
+  nowMs: number,
+) {
+  let earliestResetMs = Infinity;
+  for (const selection of chain) {
+    const block = blockedAt(blocks, selection, nowMs);
+    if (!block) return { type: "switch", to: selection } as const;
+    earliestResetMs = Math.min(earliestResetMs, block.untilMs);
   }
-  const to = input.chain.find(
-    (selection) =>
-      selection.instanceId !== input.currentInstanceId &&
-      blockedAt(input.blocks, selection.instanceId, input.nowMs) === undefined,
-  );
-  if (to !== undefined) return { type: "switch", to };
-  const earliestResetMs = Math.min(
-    ...input.chain.map(
-      (selection) =>
-        blockedAt(input.blocks, selection.instanceId, input.nowMs)?.untilMs ?? Infinity,
-    ),
-  );
-  return { type: "all_blocked", earliestResetMs };
-}
-
-/**
- * At a turn boundary, the highest-priority entry ahead of the current one whose limit has
- * lifted, or undefined to stay put.
- */
-export function chooseSwitchBack(input: {
-  readonly chain: ReadonlyArray<ModelSelection>;
-  readonly currentInstanceId: ProviderInstanceId;
-  readonly blocks: ProviderBlocks;
-  readonly nowMs: number;
-}): ModelSelection | undefined {
-  for (const selection of input.chain) {
-    if (selection.instanceId === input.currentInstanceId) return undefined;
-    if (blockedAt(input.blocks, selection.instanceId, input.nowMs) === undefined) return selection;
-  }
-  return undefined;
+  return { type: "all_blocked", earliestResetMs } as const;
 }
 
 const REASON_TEXT: Record<ProviderLimitReason, string> = {
@@ -252,7 +237,7 @@ export function allBlockedNotice(
 ): string {
   const who = subject === "bot" ? "this bot" : "this thread";
   return Number.isFinite(earliestResetMs)
-    ? `Every provider ${who} can use has hit a limit. The earliest resets at ${formatResetTime(earliestResetMs, timeZone)}; send a message then to continue.`
+    ? `Every provider ${who} can use has hit a limit. The earliest reset is ${new Intl.DateTimeFormat("en-US", { dateStyle: "medium", timeStyle: "short", timeZone }).format(earliestResetMs)}. Send a message then to continue.`
     : `Every provider ${who} can use has hit a limit. Send a message once one is available to continue.`;
 }
 
@@ -261,9 +246,13 @@ export function failoverContinuationText(input: {
   readonly fromName: string;
   readonly toName: string;
   readonly limit: ProviderLimit;
+  readonly completed?: ReadonlyArray<string>;
   readonly originalText: string;
 }): string {
-  const header = `${input.fromName} stopped this turn (${REASON_TEXT[input.limit.reason]}), so it continues on ${input.toName}. Pick up where the previous provider left off.`;
+  const done = input.completed?.length
+    ? ` Already completed (do not repeat): ${input.completed.slice(-12).join(", ")}.`
+    : "";
+  const header = `${input.fromName} stopped this turn (${REASON_TEXT[input.limit.reason]}), so it continues on ${input.toName}. Pick up where the previous provider left off.${done}`;
   return input.originalText.trim() === ""
     ? header
     : `${header}\n\nThe request that turn was working on:\n\n${input.originalText}`;
@@ -400,13 +389,8 @@ export function planThreadFailover(input: {
     requiresBotToolPolicy: false,
   });
   const blocks = providerBlocksFromRuns({ runs, turnItems });
-  const decision = chooseFailover({
-    chain,
-    currentInstanceId: run.providerInstanceId,
-    blocks,
-    nowMs: input.nowMs,
-  });
-  if (decision.type === "none") return decision;
+  if (!blockedAt(blocks, run.modelSelection, input.nowMs)) return { type: "none" };
+  const decision = firstAvailable(chain, blocks, input.nowMs);
   if (decision.type === "all_blocked") {
     return {
       type: "all_blocked",
@@ -421,7 +405,7 @@ export function planThreadFailover(input: {
   const fromName = input.nameOf(run.providerInstanceId);
   const toName = input.nameOf(to.instanceId);
   const originalText = messages.find((message) => message.id === run.userMessageId)?.text ?? "";
-  const primaryUntilMs = blockedAt(blocks, primary.instanceId, input.nowMs)?.untilMs;
+  const primaryUntilMs = blockedAt(blocks, primary, input.nowMs)?.untilMs;
   return {
     type: "switch",
     to,
@@ -455,14 +439,10 @@ export function planThreadSwitchBack(input: {
   const { runs } = input.records;
   if (runs.some((run) => run.completedAt === null)) return { type: "none" };
   const origin = threadFailoverOrigin({ runs, threadSelection: input.threadSelection });
-  if (origin === undefined || origin.primary.instanceId === origin.current.instanceId) {
+  if (origin === undefined || sameModel(origin.primary, origin.current)) {
     return { type: "none" };
   }
-  const block = blockedAt(
-    providerBlocksFromRuns(input.records),
-    origin.primary.instanceId,
-    input.nowMs,
-  );
+  const block = blockedAt(providerBlocksFromRuns(input.records), origin.primary, input.nowMs);
   if (block !== undefined) return { type: "wait", untilMs: block.untilMs };
   return {
     type: "switch",

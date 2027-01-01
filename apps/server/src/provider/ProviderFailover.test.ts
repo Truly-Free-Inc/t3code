@@ -5,6 +5,7 @@ import * as DateTime from "effect/DateTime";
 
 import {
   allBlockedNotice,
+  botFailoverChain,
   carryReasoningEffort,
   type FailoverInstance,
   formatResetTime,
@@ -81,6 +82,21 @@ const context = {
   nameOf: (instanceId: string) => (instanceId === claude ? "Claude" : "Codex"),
   descriptorsOf: () => [reasoningDescriptor],
 };
+
+it("orders routine models before bot models and deduplicates exact pairs", () => {
+  const mini = { ...codexModel, model: "mini" };
+  const sonnet = { instanceId: claude, model: "sonnet" };
+  assert.deepEqual(
+    botFailoverChain({
+      primary: claudeModel,
+      fallbacks: [codexModel, mini],
+      routine: { modelOverride: mini, fallbackModelSelections: [sonnet] },
+      instances,
+      requiresBotToolPolicy: false,
+    }),
+    [mini, sonnet, claudeModel, codexModel],
+  );
+});
 
 describe("planThreadFailover", () => {
   const resetAt = "2099-01-01T17:30:00.000Z";

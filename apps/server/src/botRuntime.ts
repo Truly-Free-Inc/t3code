@@ -50,7 +50,7 @@ const layerBotService = BotService.layer.pipe(
 
 // The same BotChannels and routine-hooks slot as BotService and the scheduler: layers memoize.
 const layerBotRoutines = BotRoutines.layer.pipe(
-  Layer.provide(Layer.mergeAll(BotChannel.layer, ProjectionStoreV2.layer)),
+  Layer.provide(Layer.mergeAll(layerBotService, BotChannel.layer, ProjectionStoreV2.layer)),
 );
 
 /** BotService and its registry, and bots' routines, with their event subscriptions running. */

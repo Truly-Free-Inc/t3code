@@ -1,11 +1,15 @@
 import {
   BOT_T3_CHANNEL,
   BotAsker,
+  BotFallbackModelSelections,
+  type BotKind,
   BotError,
   type BotErrorReason,
   type BotRoutineAlert,
   type BotRoutineLimits,
   type BotRoutinesOverview,
+  type BotRoutineHistory,
+  type BotRoutineHistoryInput,
   type BotRoutineSummary,
   type BotSetRoutineCapInput,
   type BotSetRoutineLimitsInput,
@@ -56,6 +60,7 @@ import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts
 import { forkParked } from "../serverActivation.ts";
 import type { RateTable } from "../usage/usagePricing.ts";
 import * as BotChannel from "./BotChannel.ts";
+import * as BotService from "./BotService.ts";
 import * as BotThreads from "./BotThreads.ts";
 import {
   costAlertThreshold,
@@ -91,6 +96,10 @@ export interface BotRoutineSave {
   readonly timeZone?: string | null;
   readonly expiresAt?: string | null;
   readonly runsRemaining?: number | null;
+  readonly fallbackModelSelections?: ReadonlyArray<ModelSelection> | null;
+  readonly threadMode?: ScheduledTask["threadMode"];
+  readonly outputs?: ScheduledTask["outputs"];
+  readonly skills?: ScheduledTask["skills"];
   readonly modelOverride?: ModelSelection | null;
   readonly costCapUsd?: number | null;
 }
@@ -101,6 +110,7 @@ export class BotRoutines extends Context.Service<
     /** What the scheduler calls for a bot's routines. */
     readonly hooks: RoutineHooks.RoutineHooksShape;
     readonly install: (slot: RoutineHooks.RoutineHooksSlot["Service"]) => Effect.Effect<void>;
+    readonly history: (input: BotRoutineHistoryInput) => Effect.Effect<BotRoutineHistory, BotError>;
     readonly overview: (botId: BotId) => Effect.Effect<BotRoutinesOverview, BotError>;
     readonly setLimits: (
       input: BotSetRoutineLimitsInput,
@@ -155,6 +165,8 @@ export class BotRoutines extends Context.Service<
 >()("t3/bots/BotRoutines") {}
 
 interface BotRow {
+  readonly kind: BotKind;
+  readonly fallback_model_selections_json: string | null;
   readonly bot_id: string;
   readonly owner: string;
   readonly enabled: number;
@@ -197,6 +209,7 @@ const fail = (reason: BotErrorReason, message: string, botId?: BotId, cause?: un
 const failed = (message: string, botId?: BotId) => (cause: unknown) =>
   fail("failed", message, botId, cause);
 
+const decodeFallbacks = Schema.decodeEffect(Schema.fromJsonString(BotFallbackModelSelections));
 const decodeModel = Schema.decodeUnknownEffect(Schema.fromJsonString(ModelSelection));
 const decodeRuntimeMode = Schema.decodeUnknownEffect(RuntimeMode);
 const decodeJson = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Unknown));
@@ -264,6 +277,7 @@ const usd = (amount: number) => `$${amount.toFixed(2)}`;
 
 const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
+  const bots = yield* Effect.serviceOption(BotService.BotService);
   const projections = yield* ProjectionStore.ProjectionStoreV2;
   const engine = yield* Orchestrator.OrchestratorV2;
   const channels = yield* BotChannel.BotChannels;
@@ -302,7 +316,7 @@ const make = Effect.gen(function* () {
 
   const findBot = (botId: string) =>
     sql<BotRow>`
-      SELECT bot_id, owner, enabled, model_selection_json, runtime_mode, project_id,
+      SELECT bot_id, owner, enabled,kind,fallback_model_selections_json, model_selection_json, runtime_mode, project_id,
         workspace_strategy_json
       FROM bot WHERE bot_id = ${botId}
     `.pipe(
@@ -472,14 +486,14 @@ const make = Effect.gen(function* () {
     return over;
   });
 
-  const runCost = Effect.fnUntraced(function* (threadId: ThreadId, runId: RunId) {
+  const runCost = Effect.fnUntraced(function* (threadId: ThreadId, runIds: ReadonlyArray<RunId>) {
     const { attempts, providerTurns } = yield* projections.getThreadRecords(
       threadId,
       ["attempts", "providerTurns"],
-      { runIds: [runId] },
+      { runIds },
     );
     const attemptIds = new Set(
-      attempts.filter((attempt) => attempt.runId === runId).map((attempt) => attempt.id),
+      attempts.filter((attempt) => runIds.includes(attempt.runId)).map((attempt) => attempt.id),
     );
     const turns = providerTurns.flatMap((turn) =>
       turn.runAttemptId !== null &&
@@ -534,6 +548,28 @@ const make = Effect.gen(function* () {
         }
         const over = yield* enforceBudgets(bot);
         if (over !== null) return { _tag: "skip", reason: over } as const;
+        const primary = yield* decodeModel(bot.model_selection_json);
+        const model = Option.isSome(bots)
+          ? yield* bots.value
+              .routineModel(
+                {
+                  id: BotId.make(bot.bot_id),
+                  kind: bot.kind,
+                  modelSelection: primary,
+                  ...(bot.fallback_model_selections_json
+                    ? {
+                        fallbackModelSelections: yield* decodeFallbacks(
+                          bot.fallback_model_selections_json,
+                        ),
+                      }
+                    : {}),
+                },
+                task,
+              )
+              .pipe(Effect.result)
+          : undefined;
+        if (model?._tag === "Failure")
+          return { _tag: "skip", reason: model.failure.message } as const;
         // The thread is the bot's before it exists, so its first turn already runs fenced.
         const threadId = boundThreadId ?? ThreadId.make(`thread:routine:${yield* random.uuidV4()}`);
         const at = yield* nowIso;
@@ -552,7 +588,7 @@ const make = Effect.gen(function* () {
           _tag: "run",
           launch: {
             threadId,
-            modelSelection: task.modelOverride ?? (yield* decodeModel(bot.model_selection_json)),
+            modelSelection: model?.success ?? task.modelOverride ?? primary,
             runtimeMode: yield* decodeRuntimeMode(bot.runtime_mode),
           },
         } as const;
@@ -588,21 +624,24 @@ const make = Effect.gen(function* () {
     ),
 
     runFinished: Effect.fn("BotRoutines.runFinished")(
-      function* ({ messageId, threadId, runId, status, error }) {
+      function* ({ messageId, threadId, runId, status, error, runIds, providerFailure }) {
         const run = yield* findRun(messageId);
         if (run === undefined) return {};
         const cost =
           runId === null
             ? { costUsd: run.cost_usd, priced: true }
-            : yield* runCost(threadId, runId);
+            : yield* runCost(threadId, runIds ?? [runId]);
         const finalStatus =
           run.status === "stopped_cost_cap"
             ? "stopped_cost_cap"
             : status === "completed"
               ? "completed"
               : "failed";
-        const failureKind =
-          finalStatus === "failed" && error !== null && AUTH_FAILURE.test(error) ? "auth" : null;
+        const failureKind = providerFailure
+          ? "provider"
+          : finalStatus === "failed" && error !== null && AUTH_FAILURE.test(error)
+            ? "auth"
+            : null;
         const earlier = yield* recentRuns("bot_id", run.bot_id);
         yield* sql`
           UPDATE routine_run SET status = ${finalStatus}, finished_at = ${yield* nowIso},
@@ -631,7 +670,9 @@ const make = Effect.gen(function* () {
         const pause: RoutineHooks.RoutinePauseInput | undefined =
           failureKind === "auth"
             ? { by: "system", reason: "auth_failed" }
-            : startsFailureStreak(recent.map((row) => ({ status: row.status })))
+            : startsFailureStreak(
+                  recent.map((row) => ({ status: row.status, failureKind: row.failure_kind })),
+                )
               ? { by: "system", reason: "repeated_failures" }
               : undefined;
         if (pause !== undefined) {
@@ -706,6 +747,63 @@ const make = Effect.gen(function* () {
       Effect.mapError(failed("Could not read the bot's routines.", botId)),
     );
 
+  const history: BotRoutines["Service"]["history"] = Effect.fn("BotRoutines.history")(
+    function* ({ botId, taskId, cursor, limit = 10 }) {
+      const rows = yield* sql<{
+        key: string;
+        status: string;
+        started_at: string;
+        finished_at: string | null;
+        thread_id: string | null;
+        error: string | null;
+        failover_summary: string | null;
+        message_id: string | null;
+      }>`
+      SELECT * FROM (
+        SELECT 'run:' || message_id AS key,status,started_at,finished_at,thread_id,error,failover_summary,message_id
+        FROM routine_run WHERE bot_id=${botId} AND task_id=${taskId}
+        UNION ALL
+        SELECT 'skip:' || skip_id,'skipped',at,at,NULL,
+          trigger_type || ' · ' || reason || COALESCE(' · ' || detail,''),NULL,NULL
+        FROM routine_trigger_skip WHERE task_id=${taskId} AND (bot_id=${botId} OR
+          (bot_id IS NULL AND EXISTS(SELECT 1 FROM scheduled_tasks WHERE task_id=${taskId} AND bot_id=${botId})))
+      ) ${cursor ? sql`WHERE (started_at,key)<(${cursor.at},${cursor.key})` : sql``}
+      ORDER BY started_at DESC,key DESC LIMIT ${limit + 1}
+    `.pipe(NodeSqliteClient.readOnly);
+      const page = rows.slice(0, limit);
+      const ids = page.flatMap((row) => (row.message_id ? [row.message_id] : []));
+      const deliveries =
+        ids.length === 0
+          ? []
+          : yield* sql<{
+              message_id: string;
+              output_type: string;
+              outcome: string;
+              error: string | null;
+            }>`
+      SELECT message_id,output_type,outcome,error FROM routine_output_delivery WHERE message_id IN ${sql.in(ids)}
+      ORDER BY message_id,output_index
+    `.pipe(NodeSqliteClient.readOnly);
+      const last = page.at(-1);
+      return {
+        entries: page.map((row) => ({
+          key: row.key,
+          status: row.status,
+          startedAt: row.started_at,
+          finishedAt: row.finished_at,
+          threadId: row.thread_id ? ThreadId.make(row.thread_id) : null,
+          error: row.error,
+          failover: row.failover_summary,
+          deliveries: deliveries
+            .filter((d) => d.message_id === row.message_id)
+            .map((d) => ({ type: d.output_type, outcome: d.outcome, error: d.error })),
+        })),
+        next: last && rows.length > limit ? { at: last.started_at, key: last.key } : null,
+      };
+    },
+    Effect.mapError(failed("Could not load routine history.")),
+  );
+
   const overview: BotRoutines["Service"]["overview"] = Effect.fn("BotRoutines.overview")(
     function* (botId) {
       const bot = yield* getBot(botId);
@@ -722,6 +820,10 @@ const make = Effect.gen(function* () {
           summaries.push({
             taskId: task.id,
             title: task.title,
+            ...(task.modelOverride ? { modelOverride: task.modelOverride } : {}),
+            ...(task.fallbackModelSelections
+              ? { fallbackModelSelections: task.fallbackModelSelections }
+              : {}),
             enabled: task.enabled,
             health: routineHealth(
               recent.map((row) => ({ status: row.status, failureKind: row.failure_kind })),
@@ -897,6 +999,12 @@ const make = Effect.gen(function* () {
         ...(input.timeZone === undefined ? {} : { timeZone: input.timeZone }),
         ...(input.expiresAt === undefined ? {} : { expiresAt: input.expiresAt }),
         ...(input.runsRemaining === undefined ? {} : { runsRemaining: input.runsRemaining }),
+        ...(input.fallbackModelSelections === undefined
+          ? {}
+          : { fallbackModelSelections: input.fallbackModelSelections }),
+        ...(input.threadMode === undefined ? {} : { threadMode: input.threadMode }),
+        ...(input.outputs === undefined ? {} : { outputs: input.outputs }),
+        ...(input.skills === undefined ? {} : { skills: input.skills }),
         ...(input.modelOverride === undefined ? {} : { modelOverride: input.modelOverride }),
         ...(input.costCapUsd === undefined ? {} : { costCapUsd: input.costCapUsd }),
       } as ScheduledTaskUpsertInput;
@@ -972,7 +1080,15 @@ const make = Effect.gen(function* () {
         });
         const runId = runs[0]?.id;
         if (runId === undefined) continue;
-        const cost = yield* runCost(event.threadId, runId);
+        const ids = new Set([runId]);
+        const recent = yield* projections.getThreadRecords(event.threadId, ["runs"], {
+          latestRunLimit: 25,
+        });
+        for (const child of recent.runs.toSorted((a, b) => a.ordinal - b.ordinal)) {
+          if (child.failoverOfRunId !== undefined && ids.has(child.failoverOfRunId))
+            ids.add(child.id);
+        }
+        const cost = yield* runCost(event.threadId, [...ids]);
         if (cost.costUsd < cap) continue;
         const stopped = yield* sql<{ message_id: string }>`
           UPDATE routine_run SET status = 'stopped_cost_cap', cost_usd = ${cost.costUsd}
@@ -1174,6 +1290,7 @@ const make = Effect.gen(function* () {
   return BotRoutines.of({
     hooks,
     install,
+    history,
     overview,
     setLimits,
     setRoutineCap,

@@ -3,6 +3,7 @@ import { BotId, SecretRef, TrimmedNonEmptyString } from "@t3tools/contracts/base
 import { IssueTrackerKind } from "@t3tools/contracts/issue";
 import { KeybindingCommand, KeybindingValue, KeybindingWhen } from "@t3tools/contracts/keybindings";
 import { McpServerName } from "@t3tools/contracts/agentTools";
+import { BotFallbackModelSelections } from "@t3tools/contracts/bots";
 import { ModelSelection } from "@t3tools/contracts/modelSelection";
 import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
 import { ProviderInstanceId, ProviderInstanceMutation } from "@t3tools/contracts/providerInstance";
@@ -193,6 +194,7 @@ const BotUpdateTool = Tool.make(BOT_UPDATE_TOOL, {
     name: Schema.optionalKey(TrimmedNonEmptyString),
     instructions: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(20_000))),
     modelSelection: Schema.optionalKey(ModelSelection),
+    fallbackModelSelections: Schema.optionalKey(Schema.NullOr(BotFallbackModelSelections)),
     runtimeMode: Schema.optionalKey(RuntimeMode),
     wake: Schema.optionalKey(BotWake),
     allowTools: Schema.optionalKey(Schema.Array(TrimmedNonEmptyString)),

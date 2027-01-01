@@ -12,7 +12,15 @@ import type {
 import { T, msg, useGT, useLocale, useMessages, type Msg } from "gt-react";
 import { useState } from "react";
 
-import { serverEnvironment } from "~/state/server";
+import { useAtomValue } from "@effect/atom-react";
+import { createModelSelection } from "@t3tools/shared/model";
+import { useEnvironmentSettings } from "../../hooks/useSettings";
+import { getCustomModelOptionsByInstance } from "../../modelSelection";
+import { providerInstanceEntriesFor } from "../../providerInstances";
+import { ProviderModelPicker } from "../chat/ProviderModelPicker";
+import { BotFallbackModels } from "./BotFallbackModels";
+import { botProviderAccess } from "./botGuardrails.logic";
+import { EMPTY_SERVER_PROVIDERS, serverEnvironment } from "~/state/server";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { weekdayShortLabel } from "../settings/scheduledTasksSettings.logic";
 import { Badge } from "../ui/badge";
@@ -325,6 +333,28 @@ export function BotRoutineEditor({
   const locale = useLocale();
   const messages = useMessages();
   const [draft, setDraft] = useState<RoutineDraft>(() => taskToRoutineDraft(task));
+  const settings = useEnvironmentSettings(environmentId);
+  const providers =
+    useAtomValue(serverEnvironment.providersValueAtom(environmentId)) ?? EMPTY_SERVER_PROVIDERS;
+  const instanceEntries = providerInstanceEntriesFor(providers, settings, bot.projectId);
+  const [override, setOverride] = useState<Bot["modelSelection"] | null>(
+    task?.modelOverride ?? null,
+  );
+  const [fallbacks, setFallbacks] = useState<ReadonlyArray<Bot["modelSelection"]>>(
+    task?.fallbackModelSelections ?? [],
+  );
+  const selection = override ?? bot.modelSelection;
+  const models = getCustomModelOptionsByInstance(
+    settings,
+    providers,
+    selection.instanceId,
+    selection.model,
+  );
+  const usable = (id: Bot["modelSelection"]["instanceId"]) =>
+    instanceEntries.some(
+      (entry) =>
+        entry.instanceId === id && botProviderAccess(entry.snapshot, bot.kind) !== "disabled",
+    );
   const [saving, setSaving] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
   const upsert = useAtomCommand(serverEnvironment.upsertScheduledTask, {
@@ -422,10 +452,23 @@ export function BotRoutineEditor({
       runtimeMode: bot.runtimeMode,
       interactionMode: "default",
       botId: bot.id,
-      ...(draft.timeZone.trim() === "" ? {} : { timeZone: draft.timeZone.trim() }),
-      ...(costCapUsd === undefined ? {} : { costCapUsd }),
+      timeZone: draft.timeZone.trim() || null,
+      costCapUsd: costCapUsd ?? null,
+      modelOverride: override,
+      fallbackModelSelections: fallbacks.length ? fallbacks : null,
       ...(draft.selectedSkills === null ? { skills: null } : { skills: [...draft.selectedSkills] }),
-      outputs: [...outputs],
+      outputs: [
+        ...outputs.map((output: ScheduledTaskOutput) => {
+          const previous = task?.outputs?.[0];
+          return output.type === "slack_post" &&
+            previous?.type === "slack_post" &&
+            previous.channel === output.channel &&
+            previous.thread === output.thread
+            ? previous
+            : output;
+        }),
+        ...(task?.outputs?.slice(1) ?? []),
+      ],
     };
     const result = await upsert({ environmentId, input });
     setSaving(false);
@@ -452,6 +495,50 @@ export function BotRoutineEditor({
           />
           <T>Enabled</T>
         </label>
+      </div>
+      <div className="space-y-2">
+        <p className="text-sm font-medium">
+          <T>Routine provider / model</T>
+        </p>
+        <div className="flex flex-wrap items-center gap-2">
+          <ProviderModelPicker
+            environmentId={environmentId}
+            disabled={saving}
+            activeInstanceId={selection.instanceId}
+            model={selection.model}
+            lockedProvider={null}
+            instanceEntries={instanceEntries}
+            modelOptionsByInstance={models}
+            isComposerOwned={false}
+            onInstanceModelChange={(id, model) => setOverride(createModelSelection(id, model))}
+          />
+          {override ? (
+            <Button variant="ghost" size="sm" onClick={() => setOverride(null)}>
+              <T>Use bot model</T>
+            </Button>
+          ) : (
+            <span className="text-xs text-muted-foreground">
+              <T>Using bot model</T>
+            </span>
+          )}
+        </div>
+        <BotFallbackModels
+          environmentId={environmentId}
+          disabled={saving}
+          fallbacks={fallbacks}
+          primaryInstanceId={selection.instanceId}
+          primaryModel={selection.model}
+          instanceEntries={instanceEntries}
+          modelOptionsByInstance={models}
+          isUsable={usable}
+          unusableReason={gt`This provider cannot enforce bot tool permissions.`}
+          onChange={setFallbacks}
+          copy={{
+            title: gt`Routine fallback providers / models`,
+            empty: gt`Without routine fallbacks, the bot’s model and fallbacks are used.`,
+            listed: gt`Tried in order before the bot’s model and fallbacks.`,
+          }}
+        />
       </div>
 
       <div className="grid gap-3 sm:grid-cols-2">

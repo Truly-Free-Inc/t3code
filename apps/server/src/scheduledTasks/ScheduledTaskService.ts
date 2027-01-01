@@ -99,6 +99,7 @@ import * as SecretRequests from "../secrets/SecretRequests.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as DueHint from "../scheduling/DueHint.ts";
 import * as Scheduler from "../scheduling/Scheduler.ts";
+import { providerLimitFromFailure } from "../provider/ProviderFailover.ts";
 import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import {
   latestExecutedRun,
@@ -293,6 +294,9 @@ const decodeCreatedFromJson = Schema.decodeUnknownEffect(
 const decodeModelSelectionJson = Schema.decodeUnknownEffect(
   Schema.fromJsonString(ScheduledTask.fields.modelSelection),
 );
+const decodeFallbacksJson = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(ScheduledTask.fields.fallbackModelSelections.schema),
+);
 const decodeSkillsJson = Schema.decodeUnknownEffect(
   Schema.fromJsonString(Schema.Array(BotSkillName)),
 );
@@ -354,6 +358,7 @@ interface ScheduledTaskRow {
   readonly time_zone: string | null;
   readonly expires_at: string | null;
   readonly runs_remaining: number | null;
+  readonly fallback_model_selections_json: string | null;
   readonly model_override_json: string | null;
   readonly cost_cap_usd: number | null;
   /** The bot skills this routine's runs load, as JSON; null loads all of them. */
@@ -479,7 +484,13 @@ const localNow = DateTime.withCurrentZoneLocal(DateTime.nowInCurrentZone);
 
 type RoutineFields = Pick<
   ScheduledTask,
-  "botId" | "timeZone" | "expiresAt" | "runsRemaining" | "modelOverride" | "costCapUsd"
+  | "botId"
+  | "timeZone"
+  | "expiresAt"
+  | "runsRemaining"
+  | "modelOverride"
+  | "fallbackModelSelections"
+  | "costCapUsd"
 >;
 
 const optionalField = <K extends string, V>(key: K, value: V | undefined) =>
@@ -634,6 +645,11 @@ const decodeRow = Effect.fnUntraced(
       ...(row.time_zone === null ? {} : { timeZone: row.time_zone }),
       ...(row.expires_at === null ? {} : { expiresAt: row.expires_at }),
       ...(row.runs_remaining === null ? {} : { runsRemaining: row.runs_remaining }),
+      ...(row.fallback_model_selections_json == null
+        ? {}
+        : {
+            fallbackModelSelections: yield* decodeFallbacksJson(row.fallback_model_selections_json),
+          }),
       ...(row.model_override_json === null
         ? {}
         : { modelOverride: yield* decodeModelSelectionJson(row.model_override_json) }),
@@ -807,7 +823,7 @@ export const layer = Layer.effect(
         time_zone,
         expires_at,
         runs_remaining,
-        model_override_json,
+        fallback_model_selections_json,model_override_json,
         cost_cap_usd,
         skills_json,
         (SELECT outputs_json FROM scheduled_task_outputs o
@@ -863,7 +879,7 @@ export const layer = Layer.effect(
         time_zone,
         expires_at,
         runs_remaining,
-        model_override_json,
+        fallback_model_selections_json,model_override_json,
         cost_cap_usd,
         skills_json,
         (SELECT outputs_json FROM scheduled_task_outputs o
@@ -982,7 +998,7 @@ export const layer = Layer.effect(
           time_zone,
           expires_at,
           runs_remaining,
-          model_override_json,
+          fallback_model_selections_json,model_override_json,
           cost_cap_usd,
           skills_json
         )
@@ -1017,6 +1033,7 @@ export const layer = Layer.effect(
           ${task.timeZone ?? null},
           ${task.expiresAt ?? null},
           ${task.runsRemaining ?? null},
+          ${task.fallbackModelSelections === undefined ? null : JSON.stringify(task.fallbackModelSelections)},
           ${task.modelOverride === undefined ? null : JSON.stringify(task.modelOverride)},
           ${task.costCapUsd ?? null},
           ${task.skills === undefined ? null : JSON.stringify(task.skills)}
@@ -1048,6 +1065,7 @@ export const layer = Layer.effect(
           bot_id = excluded.bot_id,
           time_zone = excluded.time_zone,
           expires_at = excluded.expires_at,
+          fallback_model_selections_json=excluded.fallback_model_selections_json,
           model_override_json = excluded.model_override_json,
           cost_cap_usd = excluded.cost_cap_usd,
           -- Runs spend this count, so a save only replaces it when it names a new one.
@@ -1437,7 +1455,8 @@ export const layer = Layer.effect(
             (candidate) =>
               !seen.has(candidate.id) &&
               !isUnsentCancelledRetry(candidate) &&
-              (candidate.restartContinuationOfRunId === active.id ||
+              (candidate.failoverOfRunId === active.id ||
+                candidate.restartContinuationOfRunId === active.id ||
                 candidate.usageLimitContinuationOfRunId === active.id ||
                 (active.status === "failed" && candidate.manualContinuationOfRunId === active.id)),
           );
@@ -1451,9 +1470,11 @@ export const layer = Layer.effect(
         runId: RunId,
         status: RoutineRunFinished["status"],
         error: string | null,
+        runIds: ReadonlyArray<RunId>,
+        providerFailure = false,
       ) =>
         routineHooks
-          .runFinished({ messageId, threadId, runId, status, error })
+          .runFinished({ messageId, threadId, runId, status, error, runIds, providerFailure })
           .pipe(
             Effect.flatMap(({ pause }) =>
               pause === undefined
@@ -1473,8 +1494,11 @@ export const layer = Layer.effect(
       // Each wait is bounded, so a message can wait in the queue or a turn for any length of
       // time. A newer run of the task replaces this watch, and a deleted task ends it.
       while (true) {
-        const [stillThisRun] = yield* sql<{ readonly retrying: number }>`
-          SELECT ${awaitsPreparationRetry} AS retrying FROM scheduled_tasks
+        const [stillThisRun] = yield* sql<{
+          readonly retrying: number;
+          readonly bot_id: string | null;
+        }>`
+          SELECT bot_id,${awaitsPreparationRetry} AS retrying FROM scheduled_tasks
           WHERE task_id = ${taskId} AND last_run_at = ${startedAtIso}
             AND pending_outcome_message_id = ${messageId}
         `;
@@ -1599,8 +1623,13 @@ export const layer = Layer.effect(
             undelivered = true;
           }
         }
+        const runIds = [run.id];
+        for (let parent = run.failoverOfRunId; parent !== undefined && !runIds.includes(parent);) {
+          runIds.push(parent);
+          parent = runs.find((r) => r.id === parent)?.failoverOfRunId;
+        }
         if (run.status === "completed" && !undelivered) {
-          yield* finishRoutine(run.id, "completed", null);
+          yield* finishRoutine(run.id, "completed", null, runIds);
           yield* postRoutineOutputs(taskId, threadId, thread, run.id, messageId).pipe(
             Effect.catchCause((cause) =>
               Effect.logWarning("Could not post a routine's outputs", { taskId, cause }),
@@ -1629,13 +1658,46 @@ export const layer = Layer.effect(
           { turnItemRunId: run.id, turnItemTypes: ["error"], turnItemStatuses: ["failed"] },
         );
         const failure = latestRootProviderFailure(run, turnItems);
+        const limit = providerLimitFromFailure(failure);
+        if (stillThisRun.bot_id && run.status === "failed" && limit !== null) {
+          // BotService observes the same terminal event. Its replacement or notice settles the decision.
+          const seq = yield* threadManagement.getThreadEventSequence(threadId);
+          const latest = yield* readRunsFrom(messageRunId);
+          if (followContinuation(run, latest).id !== run.id) continue;
+          const notices = yield* threadManagement.getProjectThreadRecords(thread, ["turnItems"], {
+            turnItemRunId: run.id,
+            turnItemTypes: ["system_notice"],
+          });
+          if (!notices.turnItems.some((item) => item.id.endsWith("bot-failover"))) {
+            yield* threadManagement.streamStoredEventsFrom({ threadId, afterSequence: seq }).pipe(
+              Stream.filter(
+                ({ event }) =>
+                  (event.type === "run.created" && event.payload.failoverOfRunId === run.id) ||
+                  (event.type === "turn-item.updated" &&
+                    event.payload.type === "system_notice" &&
+                    event.payload.runId === run.id),
+              ),
+              Stream.runHead,
+              Effect.timeoutOption("10 seconds"),
+            );
+          }
+          if (followContinuation(run, yield* readRunsFrom(messageRunId)).id !== run.id) continue;
+        }
         const error =
           failure?.message ??
           (run.status === "completed"
             ? "The turn ended without reading this prompt."
             : UNSUCCESSFUL_RUN_ERRORS[run.status]);
         // An unread prompt fails the routine even though the turn itself completed.
-        yield* finishRoutine(run.id, run.status === "completed" ? "failed" : run.status, error);
+        yield* finishRoutine(
+          run.id,
+          run.status === "completed" ? "failed" : run.status,
+          error,
+          runIds,
+          limit !== null ||
+            failure?.class === "provider_error" ||
+            failure?.class === "transport_error",
+        );
         // The prompt never reached the agent and Git called its failure temporary, so a used
         // one-time task prepares this run again: after as long as it has already waited,
         // between a minute and an hour, for a day.
@@ -2188,6 +2250,7 @@ export const layer = Layer.effect(
               text: prompt,
               attachments: [],
               mode: boundMode,
+              ...(gate.launch === undefined ? {} : { modelSelection: gate.launch.modelSelection }),
               ...(threadMode === "fresh_session" ? { freshContext: true } : {}),
               createdBy: active.createdBy,
               creationSource: active.creationSource,
@@ -2242,8 +2305,8 @@ export const layer = Layer.effect(
                 ),
               )
             : yield* Effect.exit(
-                // The stored selection only seeds fresh threads. A bound run
-                // follows the thread's current provider, so it passes none.
+                // Ordinary bound tasks follow the thread. A bot routine
+                // uses the model its launch hook chose for this run.
                 sendBound(boundThreadId, active.projectId, 2).pipe(
                   Effect.map((sent) => ({
                     threadId: boundThreadId,
@@ -2957,6 +3020,7 @@ export const layer = Layer.effect(
         ...optionalField("timeZone", kept("timeZone")),
         ...optionalField("expiresAt", kept("expiresAt")),
         ...optionalField("runsRemaining", kept("runsRemaining")),
+        ...optionalField("fallbackModelSelections", kept("fallbackModelSelections")),
         ...optionalField("modelOverride", kept("modelOverride")),
         ...optionalField("costCapUsd", kept("costCapUsd")),
       };

@@ -11,7 +11,7 @@ import {
   ThreadId,
   TrimmedNonEmptyString,
 } from "./baseSchemas.ts";
-import { BotId } from "./bots.ts";
+import { BotId, BotFallbackModelSelections } from "./bots.ts";
 import { BotSkillName } from "./botSkills.ts";
 import { ModelSelection } from "./modelSelection.ts";
 import {
@@ -480,6 +480,7 @@ const ScheduledTaskRoutineFields = {
   runsRemaining: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThanOrEqualTo(1))),
   /** A routine's model, effort and speed; omitted runs on the bot's own selection. */
   modelOverride: Schema.optionalKey(ModelSelection),
+  fallbackModelSelections: Schema.optionalKey(BotFallbackModelSelections),
   /** Estimated spend in USD at which a run is stopped. Omitted: the bot's default cap. */
   costCapUsd: Schema.optionalKey(Schema.Number.check(Schema.isGreaterThan(0))),
 };
@@ -590,6 +591,7 @@ export const ScheduledTaskUpsertInput = Schema.Struct({
   expiresAt: Schema.optionalKey(Schema.NullOr(IsoDateTime)),
   runsRemaining: Schema.optionalKey(Schema.NullOr(ScheduledTaskRoutineFields.runsRemaining.schema)),
   modelOverride: Schema.optionalKey(Schema.NullOr(ModelSelection)),
+  fallbackModelSelections: Schema.optionalKey(Schema.NullOr(BotFallbackModelSelections)),
   costCapUsd: Schema.optionalKey(Schema.NullOr(ScheduledTaskRoutineFields.costCapUsd.schema)),
   /** Omitted keeps the stored list; null clears it, so runs load every skill. */
   skills: Schema.optional(Schema.NullOr(Schema.Array(BotSkillName))),
