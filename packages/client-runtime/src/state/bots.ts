@@ -7,6 +7,8 @@ import {
   BotError,
   type Bot,
   type BotAuditEntry,
+  type BotRoutineHistory,
+  type BotRoutineSummary,
   type BotKillSwitchResult,
   type BotKillSwitchStep,
 } from "@t3tools/contracts/bots";
@@ -146,6 +148,10 @@ export function createBotsEnvironmentAtoms<R, E>(
     list,
     /** A bot's routines, spend, health and pauses. */
     routines,
+    history: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:bots:history",
+      tag: WS_METHODS.botsRoutineHistory,
+    }),
     setRoutineLimits: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:bots:set-routine-limits",
       tag: WS_METHODS.botsSetRoutineLimits,
@@ -489,6 +495,12 @@ export function botActivityLabel(
       return resolve(msg`Finished using a tool`);
     }
     case "admin":
+      if (subject === "provider-failover")
+        return outcome === "all-blocked"
+          ? resolve(msg`All providers limited`)
+          : resolve(msg`Switched to a fallback model`);
+      if (subject === "provider-switch-back")
+        return resolve(msg`Switched back to the preferred model`);
       if (subject.startsWith("secret:")) return resolve(msg`Accessed a saved credential`);
       if (subject === "enable") return resolve(msg`Turned on`);
       if (subject === "disable") return resolve(msg`Turned off`);
@@ -851,4 +863,37 @@ export function createBotDirectory(
       groups: (query: string) => botGroups(lists, pending ? null : data, query),
     };
   });
+}
+
+export function routineModelLabel(bot: Bot, routine: BotRoutineSummary) {
+  const labels = [
+    routine.modelOverride,
+    ...(routine.fallbackModelSelections ?? []),
+    bot.modelSelection,
+    ...(bot.fallbackModelSelections ?? []),
+  ].flatMap((model) => (model ? [`${model.instanceId} · ${model.model}`] : []));
+  return [...new Set(labels)].join(" → ");
+}
+
+export function routineHistoryLines(entry: BotRoutineHistory["entries"][number]) {
+  const title = entry.status.replaceAll("_", " ");
+  const time = new Intl.DateTimeFormat(undefined, {
+    dateStyle: "medium",
+    timeStyle: "short",
+  }).format(Date.parse(entry.startedAt));
+  const elapsed =
+    entry.finishedAt && entry.status !== "skipped"
+      ? ` · ${Math.max(0, Math.round((Date.parse(entry.finishedAt) - Date.parse(entry.startedAt)) / 1000))}s`
+      : "";
+  const details = [
+    entry.failover,
+    entry.error,
+    ...entry.deliveries.map((d) =>
+      [d.type.replaceAll("_", " "), d.outcome, d.error].filter(Boolean).join(" · "),
+    ),
+  ].filter((value): value is string => Boolean(value));
+  return {
+    title: `${title.charAt(0).toUpperCase()}${title.slice(1)} · ${time}${elapsed}`,
+    details,
+  };
 }

@@ -1,3 +1,4 @@
+import { VoiceCommand, VoiceResult, VoiceError } from "./voiceStudio.ts";
 import {
   DesktopControlUnavailableError,
   DesktopClickFinderStatus,
@@ -313,6 +314,7 @@ import {
   PingSummaryInput,
 } from "./pingContent.ts";
 import { PingWebhookInput, PingWebhookResult } from "./pingAdmin.ts";
+import { NotificationItem, NotificationUpdate, NotificationError } from "./notifications.ts";
 import { PingInboxPatch, PingInboxInput, PingInboxOlder } from "./pingInbox.ts";
 import { PingStateDocumentEntries, PingStateEvent, PingStateUpdate } from "./pingState.ts";
 import {
@@ -628,6 +630,8 @@ import {
   BotMutationResult,
   BotRoutinesOverview,
   BotRoutinesOverviewInput,
+  BotRoutineHistory,
+  BotRoutineHistoryInput,
   BotSetEnabledInput,
   BotAnswerOwnerGatewayOfferInput,
   BotAnswerConfigureTruHubOfferInput,
@@ -939,6 +943,7 @@ export const WS_METHODS = {
   botsMessage: "bots.message",
   botsPlanRoutineImport: "bots.planRoutineImport",
   botsApplyRoutineImport: "bots.applyRoutineImport",
+  botsRoutineHistory: "bots.routineHistory",
   botsRoutinesOverview: "bots.routinesOverview",
   botsSetRoutineLimits: "bots.setRoutineLimits",
   botsSetRoutineCap: "bots.setRoutineCap",
@@ -970,6 +975,7 @@ export const WS_METHODS = {
   homeWidgetsDelete: "homeWidgets.delete",
   studioInstallApp: "studio.installApp",
   studioCreateSaveUrl: "studio.createSaveUrl",
+  voiceStudio: "voiceStudio.command",
   studioPackCredits: "studio.packCredits",
   studioAutomationConnect: "studio.automationConnect",
   studioAutomationReport: "studio.automationReport",
@@ -1090,6 +1096,8 @@ export const WS_METHODS = {
   teamRelayPingFileDownloadUrl: "teamRelay.pingFileDownloadUrl",
   teamRelayPingFileShare: "teamRelay.pingFileShare",
   teamRelayPingWebhooks: "teamRelay.pingWebhooks",
+  notifications: "notifications.subscribe",
+  updateNotifications: "notifications.update",
   teamRelayPingInbox: "teamRelay.pingInbox",
   teamRelayPingInboxOlder: "teamRelay.pingInboxOlder",
 
@@ -3508,6 +3516,11 @@ const WsBotsApplyRoutineImportRpc = Rpc.make(WS_METHODS.botsApplyRoutineImport, 
   error: Schema.Union([RoutineImportError, EnvironmentAuthorizationError]),
 });
 
+const WsBotsRoutineHistoryRpc = Rpc.make(WS_METHODS.botsRoutineHistory, {
+  payload: BotRoutineHistoryInput,
+  success: BotRoutineHistory,
+  error: Schema.Union([BotError, EnvironmentAuthorizationError]),
+});
 const WsBotsRoutinesOverviewRpc = Rpc.make(WS_METHODS.botsRoutinesOverview, {
   payload: BotRoutinesOverviewInput,
   success: BotRoutinesOverview,
@@ -3680,6 +3693,11 @@ const WsStudioCreateSaveUrlRpc = Rpc.make(WS_METHODS.studioCreateSaveUrl, {
   error: Schema.Union([StudioError, EnvironmentAuthorizationError]),
 });
 
+const WsVoiceStudioRpc = Rpc.make(WS_METHODS.voiceStudio, {
+  payload: VoiceCommand,
+  success: VoiceResult,
+  error: Schema.Union([VoiceError, EnvironmentAuthorizationError]),
+});
 const WsStudioPackCreditsRpc = Rpc.make(WS_METHODS.studioPackCredits, {
   payload: StudioPackCreditsInput,
   success: StudioPackCreditsResult,
@@ -3846,6 +3864,17 @@ export const WsRpcGroup = RpcGroup.make(
   WsTeamRelayPingFileDownloadUrlRpc,
   WsTeamRelayPingFileShareRpc,
   WsTeamRelayPingWebhooksRpc,
+  Rpc.make(WS_METHODS.notifications, {
+    payload: Schema.Struct({ summary: Schema.Boolean }),
+    success: Schema.Struct({ count: Schema.Number, items: Schema.Array(NotificationItem) }),
+    stream: true,
+    error: Schema.Union([NotificationError, EnvironmentAuthorizationError]),
+  }),
+  Rpc.make(WS_METHODS.updateNotifications, {
+    payload: NotificationUpdate,
+    success: Schema.Void,
+    error: Schema.Union([NotificationError, EnvironmentAuthorizationError]),
+  }),
   WsTeamRelayPingInboxRpc,
   WsTeamRelayPingInboxOlderRpc,
   WsGuestShareCreateRpc,
@@ -3956,6 +3985,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsHomeWidgetsApplyEditsRpc,
   WsStudioInstallAppRpc,
   WsStudioCreateSaveUrlRpc,
+  WsVoiceStudioRpc,
   WsStudioPackCreditsRpc,
   WsStudioAutomationConnectRpc,
   WsStudioAutomationReportRpc,
@@ -3982,6 +4012,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsBotsMessageRpc,
   WsBotsPlanRoutineImportRpc,
   WsBotsApplyRoutineImportRpc,
+  WsBotsRoutineHistoryRpc,
   WsBotsRoutinesOverviewRpc,
   WsBotsSetRoutineLimitsRpc,
   WsBotsSetRoutineCapRpc,

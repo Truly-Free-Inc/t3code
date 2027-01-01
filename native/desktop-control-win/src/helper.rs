@@ -24,10 +24,17 @@ pub fn run() {
             if line.trim().is_empty() {
                 continue;
             }
-            // The one line taken while a batch runs. It covers the requests read before it.
+            // A cancellation must reach the running batch without waiting behind it.
             if is_cancel(&line) {
                 state::cancel(read);
                 continue;
+            }
+            // A standalone confirm cancel still gets its ordinary ordered reply.
+            if line.contains("confirm")
+                && line.contains("cancel")
+                && crate::skydive::cancels_review(&line)
+            {
+                crate::overlay::cancel_review();
             }
             read += 1;
             if requests.send((read, line)).is_err() {
@@ -106,7 +113,7 @@ fn dispatch(op: &str, request: &Value, number: u64) -> Result<Map<String, Value>
             hooks::watch_control(request.get("session").and_then(Value::as_bool) == Some(true));
             Ok(Map::new())
         }
-        // Windows draws no cursor for the agent yet.
+        // The desktop app owns the indicator. Accept older servers configuring it here.
         "cursor" => Ok(Map::new()),
         "stream" => match request.get("fps").and_then(Value::as_i64) {
             Some(0) | None => Ok(Map::new()),

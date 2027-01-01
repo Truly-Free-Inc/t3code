@@ -58,6 +58,7 @@ const withService = <A, E>(
   ) => Effect.Effect<A, E>,
   runStatus: OrchestrationV2Run["status"] = "completed",
   answer?: string,
+  failover = false,
 ) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
@@ -90,6 +91,13 @@ const withService = <A, E>(
       id: RunId.make("run:routine"),
       status: runStatus,
     } as OrchestrationV2Run;
+    const next = {
+      ...run,
+      id: RunId.make("run:replacement"),
+      failoverOfRunId: run.id,
+      status: "completed",
+      ordinal: 2,
+    };
     let dispatchedMessageId = "";
     const layerDependencies = Layer.mergeAll(
       NodeCrypto.layer,
@@ -133,7 +141,7 @@ const withService = <A, E>(
                     role: "assistant",
                     text: answer,
                     streaming: false,
-                    runId: run.id,
+                    runId: failover ? next.id : run.id,
                     createdAt: DateTime.makeUnsafe("2026-07-01T00:31:00.000Z"),
                   },
                 ],
@@ -145,15 +153,21 @@ const withService = <A, E>(
               return { messages: [{ id: messageId, runId: run.id }] } as never;
             }
             return {
-              runs: [{ ...run, userMessageId: dispatchedMessageId }],
+              runs: [
+                { ...run, ordinal: 1, userMessageId: dispatchedMessageId },
+                ...(failover ? [next] : []),
+              ],
               turnItems: [],
               messages: [],
             } as never;
           }),
-        waitForThread: () =>
+        waitForThread: ({ runId }) =>
           Effect.sync(
             () =>
-              ({ run: { ...run, userMessageId: dispatchedMessageId }, timedOut: false }) as never,
+              ({
+                run: runId === next.id ? next : { ...run, userMessageId: dispatchedMessageId },
+                timedOut: false,
+              }) as never,
           ),
       }),
       Layer.mock(SecretRequests.SecretRequests)({}),
@@ -310,6 +324,35 @@ it.effect("records who paused a routine", () =>
         ]),
       );
     }),
+  ),
+);
+
+it.effect("finishes a failed-over routine once with the replacement answer", () =>
+  withService(
+    {},
+    (service, { hookCalls, posts }) =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(Date.parse("2026-07-01T00:30:00.000Z"));
+        const fallbackModelSelections = [{ instanceId: "claudeAgent", model: "claude-haiku-4-5" }];
+        const { task } = yield* service.upsert(
+          yield* routineInput({
+            fallbackModelSelections,
+            outputs: [{ type: "team_relay_post", botId: "bot:digest", groupId: "g1" }],
+          }),
+        );
+        yield* service.runNow({ id: task.id });
+        yield* TestClock.adjust("1 second");
+        expect((yield* Ref.get(hookCalls)).filter((c) => c.startsWith("runFinished"))).toEqual([
+          "runFinished:completed",
+        ]);
+        expect(yield* Ref.get(posts)).toEqual(["Recovered"]);
+        expect((yield* service.list()).tasks[0]?.fallbackModelSelections).toEqual(
+          fallbackModelSelections,
+        );
+      }),
+    "failed",
+    "Recovered",
+    true,
   ),
 );
 

@@ -51,6 +51,10 @@ export function parseHopMarker(text: string): number | undefined {
 export class RecentTriggers {
   private readonly seen = new Map<string, number>();
 
+  forget(taskId: string, fingerprint: string) {
+    this.seen.delete(`${taskId}\u0000${fingerprint}`);
+  }
+
   admit(taskId: string, fingerprint: string, nowMs: number): boolean {
     for (const [key, at] of this.seen) if (nowMs - at >= REPEAT_WINDOW_MS) this.seen.delete(key);
     const key = `${taskId}\u0000${fingerprint}`;

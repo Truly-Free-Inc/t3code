@@ -14,6 +14,7 @@ import { isPreviewFocused } from "~/lib/previewFocus";
 import { selectFocusedTarget, useSplitViewStore } from "~/splitViewStore";
 import { useTeamRelayChatEnvironmentId } from "../teamRelayAvailability";
 import { useConversationItems } from "./PingSwitcherItems";
+import { TeamRelayPhotosProvider } from "../TeamRelayPhotosProvider";
 import { useServerConfigs } from "~/state/entities";
 import { useEnvironmentQuery } from "~/state/query";
 import { primaryServerKeybindingsAtom } from "~/state/server";
@@ -122,15 +123,17 @@ function PingSwitcherKeys({ environmentId }: { environmentId: EnvironmentId }) {
     );
   if (!chat && dialog === "search" && overview.data)
     return (
-      <TeamRelaySearchDialog
-        {...{ environmentId }}
-        overview={overview.data}
-        currentGroupId={null}
-        onClose={close}
-        onJump={(groupId, m) =>
-          void navigate({ to: "/ping/chat", search: { c: "g:" + groupId, m } })
-        }
-      />
+      <TeamRelayPhotosProvider environmentId={environmentId} overview={overview.data}>
+        <TeamRelaySearchDialog
+          {...{ environmentId }}
+          overview={overview.data}
+          currentGroupId={null}
+          onClose={close}
+          onJump={(groupId, m) =>
+            void navigate({ to: "/ping/chat", search: { c: "g:" + groupId, m } })
+          }
+        />
+      </TeamRelayPhotosProvider>
     );
   return null;
 }

@@ -1,3 +1,4 @@
+import { openAppLink } from "../../navigation/rootNavigation.ts";
 import { useAtomValue } from "@effect/atom-react";
 import { resolveThreadReferenceCopyTarget } from "@t3tools/client-runtime/thread-reference";
 import * as Atom from "effect/reactivity/Atom";
@@ -82,6 +83,7 @@ export function HardwareKeyboardCommandProvider() {
   const enabledCommands = useMemo((): ReadonlyArray<HardwareKeyboardCommand> => {
     if (paletteOpen) return PALETTE_HARDWARE_COMMANDS;
     const commands = new Set<HardwareKeyboardCommand>(getRegisteredHardwareKeyboardCommands());
+    commands.add("notifications");
     commands.add("commandPalette");
     commands.add("newTask");
     commands.add("arrangeThreads");
@@ -115,6 +117,10 @@ export function HardwareKeyboardCommandProvider() {
         return;
       }
       if (handleCommandPaletteKey(command)) return;
+      if (command === "notifications") {
+        openAppLink({ kind: "settings", screen: { name: "Notifications" } });
+        return;
+      }
       if (command === "commandPalette") {
         openCommandPalette();
         return;

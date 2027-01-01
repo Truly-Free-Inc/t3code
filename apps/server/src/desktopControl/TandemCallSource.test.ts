@@ -77,7 +77,8 @@ const makeSession = Effect.gen(function* () {
       Layer.mergeAll(
         layerSettings,
         Layer.succeed(TandemBubbles.TandemBubbles, {
-          warm: Effect.void,
+          listen: () => Effect.void,
+          acted: () => Effect.void,
           promote: () => Effect.void,
           isBubble: () => Effect.succeed(true),
           launch: ({ goal }) =>

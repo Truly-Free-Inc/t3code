@@ -82,7 +82,8 @@ export const makeSession = (
           Layer.succeed(TandemApprovals.TandemApprovals, approvals),
           ServerSettings.layerTest({ enableDesktopControl: true, tandemLiveSession: true }),
           Layer.succeed(TandemBubbles.TandemBubbles, {
-            warm: Effect.void,
+            listen: () => Effect.void,
+            acted: () => Effect.void,
             launch: (input) =>
               Queue.offer(launches, input).pipe(Effect.andThen(mayLaunch), Effect.as(THREAD)),
             send: ({ text, restart }) => Queue.offer(sent, { text, restart }).pipe(Effect.asVoid),

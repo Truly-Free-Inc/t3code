@@ -102,8 +102,9 @@ import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.
 import {
   allBlockedNotice,
   botFailoverChain,
-  chooseFailover,
-  chooseSwitchBack,
+  firstAvailable,
+  type ProviderBlock,
+  type RoutineModels,
   failoverContinuationText,
   failoverNotice,
   providerBlocksFromRuns,
@@ -215,6 +216,10 @@ export class BotService extends Context.Service<
       input: BotAnswerFullAccessOfferInput,
     ) => Effect.Effect<BotMutationResult, BotError>;
     readonly delete: (input: BotDeleteInput) => Effect.Effect<BotDeleteResult, BotError>;
+    readonly routineModel: (
+      bot: BotModels,
+      routine: RoutineModels,
+    ) => Effect.Effect<Bot["modelSelection"], BotError>;
     readonly wake: (input: BotWakeInput) => Effect.Effect<BotWakeResult, BotError>;
     /** A wake from T3 Code's own UI, asked by the environment's owner. */
     readonly message: (input: BotMessageInput) => Effect.Effect<BotWakeResult, BotError>;
@@ -293,7 +298,12 @@ interface BotRow {
   readonly latest_thread_id: string | null;
 }
 
+type BotModels = Pick<Bot, "id" | "kind" | "modelSelection" | "fallbackModelSelections">;
 const decodeBot = Schema.decodeUnknownEffect(Bot);
+const decodeRoutineModel = Schema.decodeEffect(Schema.fromJsonString(Bot.fields.modelSelection));
+const decodeRoutineFallbacks = Schema.decodeEffect(
+  Schema.fromJsonString(Bot.fields.fallbackModelSelections.schema),
+);
 const decodeJson = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Unknown));
 const encodeJson = Schema.encodeUnknownEffect(Schema.fromJsonString(Schema.Unknown));
 const encodeAsker = Schema.encodeSync(Schema.fromJsonString(BotAsker));
@@ -394,12 +404,13 @@ const make = Effect.gen(function* () {
     readonly ref?: string;
   }) {
     const at = yield* nowIso;
-    yield* sql`
+    const inserted = yield* sql`
       INSERT OR IGNORE INTO bot_audit (at, bot_id, asker, channel, kind, subject, outcome, ref)
       VALUES (${at}, ${row.botId}, ${row.asker === undefined ? null : askerRef(row.asker)},
         ${row.asker?.channel ?? null}, ${row.kind}, ${row.subject}, ${row.outcome},
-        ${row.ref ?? null})
+        ${row.ref ?? null}) RETURNING audit_id
     `;
+    return inserted.length > 0;
   });
 
   /** Bot threads besides the opening one that were told about a window, so its end reaches them. */
@@ -1189,7 +1200,9 @@ const make = Effect.gen(function* () {
       return yield* fail("not-allowed", BotAccessList.BOT_NOT_LISTED_REFUSAL, bot.id);
     }
     const input = { ...wanted, asker: decision.asker };
-    yield* requireBotProvider(bot, input.asker);
+    const selected = yield* selectModel(bot, undefined, input.asker);
+    if (selected.type === "all_blocked" && !Number.isFinite(selected.earliestResetMs))
+      yield* requireBotProvider(bot, input.asker);
     // Puts back a brain folder or seed file someone removed, before the bot runs in it.
     const brain = yield* ensureBrain(bot);
     const projectId = brain?.projectId ?? bot.projectId;
@@ -1252,6 +1265,23 @@ const make = Effect.gen(function* () {
       )
       .pipe(Effect.mapError(failed("Could not record the conversation.", bot.id)));
 
+    if (selected.type === "all_blocked") {
+      const notice = allBlockedNotice(selected.earliestResetMs);
+      const channel = channels.get(input.channel);
+      if (channel === undefined || input.channel === BOT_T3_CHANNEL)
+        return yield* fail("failed", notice, bot.id);
+      yield* channel
+        .reply({
+          botId: bot.id,
+          threadId,
+          conversationKey: input.conversationKey,
+          asker: input.asker,
+          wakeId,
+          text: notice,
+        })
+        .pipe(Effect.mapError(failed("Could not post the bot's reply.", bot.id)));
+      return { threadId, conversationKey: input.conversationKey };
+    }
     const sendToThreadCommand = {
       type: "message.dispatch" as const,
       commandId: CommandId.make(`bot-wake:${bot.id}:${wakeId}`),
@@ -1277,7 +1307,7 @@ const make = Effect.gen(function* () {
           projectId,
           title: bot.name,
           titleRenamed: true,
-          modelSelection: bot.modelSelection,
+          modelSelection: selected.to,
           runtimeMode: bot.runtimeMode,
           interactionMode: "default",
           workspaceStrategy: bot.workspaceStrategy,
@@ -1306,7 +1336,7 @@ const make = Effect.gen(function* () {
           messageId,
         );
       if (alreadySent) return { threadId, conversationKey: input.conversationKey };
-      const switchBack = yield* switchBackSelection(bot, threadId).pipe(
+      const switchBack = yield* switchBackSelection(threadId, selected).pipe(
         Effect.catchCause((cause) =>
           Effect.logWarning("checking a bot's primary provider failed", { threadId, cause }).pipe(
             Effect.as(undefined),
@@ -1877,15 +1907,27 @@ const make = Effect.gen(function* () {
     if (messages.some((message) => message.streaming)) return;
     const answer = extractBotRunReply({ turnItems, messages, prefer: "assistant" });
     if (answer === undefined) return;
+    let source = run;
+    while (source.failoverOfRunId) {
+      const { runs: parents } = yield* projections.getThreadRecords(threadId, ["runs"], {
+        runIds: [source.failoverOfRunId],
+      });
+      const parent = parents[0];
+      if (!parent || parent.ordinal >= source.ordinal) break;
+      source = parent;
+    }
     const botId = BotId.make(conversation.bot_id);
     if (channel === undefined) {
-      yield* replyToBotCaller({ botId, threadId, runId, userMessageId: run.userMessageId }, answer);
+      yield* replyToBotCaller(
+        { botId, threadId, runId, userMessageId: source.userMessageId },
+        answer,
+      );
       return;
     }
     // A built-in behaviour's turn that found nothing worth saying stays in the bot's thread.
     const suppressed =
       parseSilentRoutineReply(answer.text).silent &&
-      run.userMessageId.startsWith(`bot-wake:${botId}:behaviour:`);
+      source.userMessageId.startsWith(`bot-wake:${botId}:behaviour:`);
     // The audit row is the once-only marker: a replayed or repeated update posts nothing.
     const at = yield* nowIso;
     const inserted = yield* sql<{ readonly audit_id: number }>`
@@ -1897,7 +1939,7 @@ const make = Effect.gen(function* () {
     if (inserted.length === 0 || suppressed) return;
     // Unreadable, the reply still says a bot posted it, just not for whom.
     const asker = yield* botThreads
-      .askerForMessage(threadId, run.userMessageId)
+      .askerForMessage(threadId, source.userMessageId)
       .pipe(Effect.orElseSucceed(() => undefined));
     const wakePrefix = `bot-wake:${botId}:`;
     yield* channel
@@ -1906,8 +1948,8 @@ const make = Effect.gen(function* () {
         conversationKey: conversation.conversation_key,
         threadId,
         text: answer.text,
-        ...(run.userMessageId.startsWith(wakePrefix)
-          ? { wakeId: run.userMessageId.slice(wakePrefix.length) }
+        ...(source.userMessageId.startsWith(wakePrefix)
+          ? { wakeId: source.userMessageId.slice(wakePrefix.length) }
           : {}),
         ...(asker === undefined ? {} : { asker }),
       })
@@ -2020,13 +2062,20 @@ const make = Effect.gen(function* () {
     });
   });
 
-  /** The bot's primary then its usable fallbacks, and a display name for each instance. */
-  const failoverChainFor = Effect.fnUntraced(function* (bot: Bot) {
+  // Shared by conversations and routine launches for the lifetime of this server.
+  const blocks = new Map<string, ProviderBlock>();
+  const failoverChainFor = Effect.fnUntraced(function* (
+    bot: BotModels,
+    routine?: RoutineModels,
+    asker?: BotAsker,
+  ) {
     const { instances, nameOf } = yield* listFailoverInstances({
       registry: providerInstances,
       adapters,
       named: [
         bot.modelSelection.instanceId,
+        ...(routine?.modelOverride ? [routine.modelOverride.instanceId] : []),
+        ...(routine?.fallbackModelSelections ?? []).map((m) => m.instanceId),
         ...(bot.fallbackModelSelections ?? []).map((selection) => selection.instanceId),
       ],
     });
@@ -2034,10 +2083,30 @@ const make = Effect.gen(function* () {
       primary: bot.modelSelection,
       fallbacks: bot.fallbackModelSelections,
       instances,
-      requiresBotToolPolicy: bot.kind === "team",
+      routine,
+      requiresBotToolPolicy: !BotThreads.canRunUnfenced(bot.kind, asker),
     });
     return { chain, nameOf };
   });
+
+  const selectModel = Effect.fnUntraced(function* (
+    bot: BotModels,
+    routine?: RoutineModels,
+    asker?: BotAsker,
+  ) {
+    const { chain, nameOf } = yield* failoverChainFor(bot, routine, asker);
+    const now = DateTime.toEpochMillis(yield* DateTime.now);
+    for (const [key, block] of blocks) if (block.untilMs <= now) blocks.delete(key);
+    return { ...firstAvailable(chain, blocks, now), chain, nameOf };
+  });
+  const routineModel: BotService["Service"]["routineModel"] = Effect.fnUntraced(
+    function* (bot, routine) {
+      const selected = yield* selectModel(bot, routine, BotThreads.AUTOMATED_OWNER_ASKER);
+      if (selected.type === "all_blocked")
+        return yield* fail("failed", allBlockedNotice(selected.earliestResetMs), bot.id);
+      return selected.to;
+    },
+  );
 
   const readFailoverRecords = (threadId: ThreadId, messageRunIds: ReadonlyArray<RunId>) =>
     projections.getThreadRecords(threadId, ["runs", "turnItems", "messages"], {
@@ -2059,14 +2128,48 @@ const make = Effect.gen(function* () {
     if (records.runs.some((other) => other.ordinal > run.ordinal)) return;
     const limit = providerLimitFromFailure(latestRootProviderFailure(run, records.turnItems));
     if (limit === null) return;
-    const { chain, nameOf } = yield* failoverChainFor(bot);
-    const decision = chooseFailover({
-      chain,
-      currentInstanceId: run.providerInstanceId,
-      blocks: providerBlocksFromRuns(records),
-      nowMs: DateTime.toEpochMillis(yield* DateTime.now),
-    });
-    if (decision.type === "none") return;
+    const now = DateTime.toEpochMillis(yield* DateTime.now);
+    for (const [key, block] of providerBlocksFromRuns(records)) {
+      if (block.untilMs > now) blocks.set(key, block);
+    }
+    let original = run;
+    while (original.failoverOfRunId) {
+      const parent = records.runs.find(
+        (r) => r.id === original.failoverOfRunId && r.ordinal < original.ordinal,
+      );
+      if (!parent) break;
+      original = parent;
+    }
+    const [settings] = yield* sql<{
+      model_override_json: string | null;
+      fallback_model_selections_json: string | null;
+    }>`
+      SELECT t.model_override_json,t.fallback_model_selections_json FROM routine_run r
+      JOIN scheduled_tasks t ON t.task_id=r.task_id WHERE r.message_id=${original.userMessageId}
+    `;
+    const routine: RoutineModels = {
+      ...(settings?.model_override_json
+        ? {
+            modelOverride: yield* decodeRoutineModel(settings.model_override_json),
+          }
+        : {}),
+      ...(settings?.fallback_model_selections_json
+        ? {
+            fallbackModelSelections: yield* decodeRoutineFallbacks(
+              settings.fallback_model_selections_json,
+            ),
+          }
+        : {}),
+    };
+    const asker = yield* botThreads.askerForMessage(threadId, original.userMessageId);
+    const { chain, nameOf } = yield* failoverChainFor(bot, routine, asker);
+    const decision = firstAvailable(chain, blocks, now);
+    if (
+      decision.type === "switch" &&
+      decision.to.instanceId === run.providerInstanceId &&
+      decision.to.model === run.modelSelection.model
+    )
+      return;
     const ref = `failover:${run.id}`;
     if (decision.type === "all_blocked") {
       yield* writeThreadNotice({
@@ -2077,39 +2180,98 @@ const make = Effect.gen(function* () {
         message: allBlockedNotice(decision.earliestResetMs),
         level: "warning",
       });
-      yield* audit({
+      const first = yield* audit({
         botId: bot.id,
         kind: "admin",
         subject: "provider-failover",
         outcome: "all-blocked",
         ref,
       });
+      if (!first) return;
+      const [conversation] = yield* sql<{
+        channel: string;
+        conversation_key: string;
+      }>`SELECT channel,conversation_key FROM bot_conversation WHERE thread_id=${threadId}`;
+      const channel = conversation && channels.get(conversation.channel);
+      if (conversation && conversation.channel !== BOT_T3_CHANNEL && channel) {
+        yield* channel.reply({
+          botId: bot.id,
+          threadId,
+          conversationKey: conversation.conversation_key,
+          asker,
+          ...(original.userMessageId.startsWith(`bot-wake:${bot.id}:`)
+            ? { wakeId: original.userMessageId.slice(`bot-wake:${bot.id}:`.length) }
+            : {}),
+          text: allBlockedNotice(decision.earliestResetMs),
+        });
+      }
       return;
     }
     const fromName = nameOf(run.providerInstanceId);
     const toName = nameOf(decision.to.instanceId);
-    const summary = failoverNotice({ fromName, toName, limit });
-    const originalText =
-      records.messages.find((message) => message.id === run.userMessageId)?.text ?? "";
-    yield* engine.dispatch({
-      type: "message.dispatch",
-      commandId: CommandId.make(`bot-failover:${run.id}`),
-      messageId: MessageId.make(`bot-failover:${run.id}`),
-      threadId,
-      text: failoverContinuationText({ fromName, toName, limit, originalText }),
-      attachments: [],
-      modelSelection: decision.to,
-      stopBackgroundWork: true,
-      notification: {
-        source: { kind: "system" },
-        outcome: "updated",
-        summary,
-        detail: summary,
-      },
-      dispatchMode: { type: "start_immediately" },
-      createdBy: "agent",
-      creationSource: "server",
+    const summary = failoverNotice({
+      fromName: `${fromName} (${run.modelSelection.model})`,
+      toName: `${toName} (${decision.to.model})`,
+      limit,
     });
+    const message = records.messages.find((m) => m.id === run.userMessageId);
+    const { turnItems } = yield* projections.getThreadRecords(threadId, ["turnItems"], {
+      turnItemRunId: run.id,
+      turnItemStatuses: ["completed"],
+      turnItemTypes: ["dynamic_tool", "command_execution"],
+    });
+    const completed = turnItems
+      .flatMap((item) =>
+        item.type === "dynamic_tool"
+          ? [item.toolName ?? item.title]
+          : item.type === "command_execution"
+            ? [item.title]
+            : [],
+      )
+      .flatMap((name) => (name ? [scrubSecretsText(name, 100).text] : []));
+    yield* engine
+      .dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make(`bot-failover:${run.id}`),
+        messageId: MessageId.make(`bot-failover:${run.id}`),
+        threadId,
+        text: failoverContinuationText({
+          fromName,
+          toName,
+          limit,
+          originalText: message?.text ?? "",
+          completed,
+        }),
+        failoverOfRunId: runId,
+        attachments: message?.attachments ?? [],
+        modelSelection: decision.to,
+        stopBackgroundWork: true,
+        dispatchMode: { type: "start_immediately" },
+        createdBy: "agent",
+        creationSource: "server",
+      })
+      .pipe(
+        Effect.onError(() =>
+          writeThreadNotice({
+            threadId,
+            runId,
+            signal: "bot-failover",
+            title: "Provider switch failed",
+            message: `Could not continue the turn on ${toName} after ${fromName} failed.`,
+            level: "error",
+          }).pipe(Effect.ignore),
+        ),
+      );
+    yield* writeThreadNotice({
+      threadId,
+      runId,
+      signal: "bot-failover",
+      title: "Provider switched",
+      message: summary,
+      level: "info",
+    });
+    if (settings)
+      yield* sql`UPDATE routine_run SET failover_summary=${summary} WHERE message_id=${original.userMessageId}`;
     yield* audit({
       botId: bot.id,
       kind: "admin",
@@ -2123,7 +2285,10 @@ const make = Effect.gen(function* () {
    * At a turn boundary, the model the bot's thread should move to: a higher-priority provider
    * whose limit has lifted, or the model set in the bot's settings since the last turn.
    */
-  const switchBackSelection = Effect.fnUntraced(function* (bot: Bot, threadId: ThreadId) {
+  const switchBackSelection = Effect.fnUntraced(function* (
+    threadId: ThreadId,
+    { chain, nameOf }: Effect.Success<ReturnType<typeof failoverChainFor>>,
+  ) {
     const records = yield* readFailoverRecords(threadId, []);
     const latest = records.runs
       .filter((run) => run.status !== "queued")
@@ -2132,24 +2297,24 @@ const make = Effect.gen(function* () {
         undefined,
       );
     if (latest === undefined) return undefined;
-    const primary = bot.modelSelection;
-    const onPrimaryInstance = latest.providerInstanceId === primary.instanceId;
-    if (onPrimaryInstance && latest.modelSelection.model === primary.model) return undefined;
-    const blocks = providerBlocksFromRuns(records);
-    const { chain, nameOf } = yield* failoverChainFor(bot);
-    const selection = onPrimaryInstance
-      ? primary
-      : chooseSwitchBack({
-          chain,
-          currentInstanceId: latest.providerInstanceId,
-          blocks,
-          nowMs: DateTime.toEpochMillis(yield* DateTime.now),
-        });
-    if (selection === undefined) return undefined;
+    const local = providerBlocksFromRuns(records);
+
+    const decision = firstAvailable(
+      chain,
+      new Map([...local, ...blocks]),
+      DateTime.toEpochMillis(yield* DateTime.now),
+    );
+    if (decision.type !== "switch") return undefined;
+    const selection = decision.to;
+    if (
+      latest.providerInstanceId === selection.instanceId &&
+      latest.modelSelection.model === selection.model
+    )
+      return undefined;
     const fromName = nameOf(latest.providerInstanceId);
     const toName = nameOf(selection.instanceId);
     // A provider that hit a limit on this thread is coming back; otherwise the settings changed.
-    return blocks.has(selection.instanceId)
+    return local.has(selection.instanceId)
       ? {
           selection,
           fromRunId: latest.id,
@@ -2333,6 +2498,7 @@ const make = Effect.gen(function* () {
     answerConfigureTruHubOffer,
     answerFullAccessOffer,
     delete: remove,
+    routineModel,
     wake,
     message,
     wakeOwnerThread,

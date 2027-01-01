@@ -199,6 +199,58 @@ it.effect("batches cards by 100, caches them, and reads TruSphere's older card s
   }),
 );
 
+it.effect("serves a still-valid photo during refresh but waits at signed URL expiry", () =>
+  Effect.gen(function* () {
+    yield* TestClock.setTime(0);
+    let exp = 600;
+    const photo = () => `${BASE}/avatar?exp=${exp}`;
+    const world = newWorld(() =>
+      Response.json({ data: { cards: [{ ...fullCard(ADA), avatarUrl: photo() }] } }),
+    );
+    yield* run(world, (people) =>
+      Effect.gen(function* () {
+        const first = yield* people.cards([ADA]);
+        exp = 1140;
+        yield* TestClock.adjust("9 minutes");
+        const grace = yield* people.cards([ADA]);
+        assert.strictEqual(grace.cards[0]?.avatarUrl, first.cards[0]?.avatarUrl);
+        yield* TestClock.adjust("1 second");
+        assert.strictEqual(world.requests.length, 2);
+        assert.strictEqual((yield* people.cards([ADA])).cards[0]?.avatarUrl, photo());
+        exp = 1740;
+        yield* TestClock.setTime(1_140_000);
+        assert.strictEqual((yield* people.cards([ADA])).cards[0]?.avatarUrl, photo());
+        world.respond = () => Response.json({ data: { cards: [] } });
+        yield* TestClock.adjust("10 minutes");
+        assert.strictEqual((yield* people.cards([ADA])).cards[0]?.avatarUrl, null);
+      }),
+    );
+  }),
+);
+
+it.effect("never exposes an expired profile photo or reuses it for cards", () =>
+  Effect.gen(function* () {
+    yield* TestClock.setTime(600_000);
+    const world = newWorld((method) =>
+      Response.json({
+        data:
+          method === "GET"
+            ? { profile: { ...fullCard(ADA), avatarUrl: `${BASE}/avatar?exp=600` } }
+            : { cards: [{ ...fullCard(ADA), avatarUrl: `${BASE}/avatar?exp=1200` }] },
+      }),
+    );
+    yield* run(world, (people) =>
+      Effect.gen(function* () {
+        assert.strictEqual((yield* people.profile(ADA)).profile?.avatarUrl, null);
+        assert.strictEqual(
+          (yield* people.cards([ADA])).cards[0]?.avatarUrl,
+          `${BASE}/avatar?exp=1200`,
+        );
+      }),
+    );
+  }),
+);
+
 it.effect("falls back to relay-only when TruSphere has the flag off or isn't connected", () =>
   Effect.gen(function* () {
     const off = newWorld(() =>

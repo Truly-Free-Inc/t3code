@@ -1657,7 +1657,8 @@ function EnvironmentTasks({
     serverEnvironment.scheduledTasksLive({ environmentId, input: {} }),
   );
   const visibleTasks = tasks.data?.tasks.filter(
-    (task) => projectIds === null || projectIds.includes(task.projectId),
+    (task) =>
+      task.botId === undefined && (projectIds === null || projectIds.includes(task.projectId)),
   );
   const canOperate = useAtomValue(
     serverEnvironment.upsertScheduledTask.permissionAtom(environmentId),
@@ -1725,7 +1726,7 @@ function EnvironmentTasks({
           <Text className="p-4 text-base text-foreground-muted">
             {projectIds === null ? gt`No scheduled tasks yet.` : gt`No tasks in this project.`}
           </Text>
-          {tasks.data.tasks.length === 0 && canOperate ? (
+          {visibleTasks?.length === 0 && canOperate ? (
             <ScheduledTaskTemplates onUseTemplate={onUseTemplate} />
           ) : null}
         </>

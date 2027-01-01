@@ -148,21 +148,25 @@ it.effect("the Gmail source signs in by delegation and reads new inbox mail from
                     : json({
                         historyId: "105",
                         history: [
-                          { messagesAdded: [{ message: { id: "m1" } }] },
+                          {
+                            messagesAdded: [{ message: { id: "gone" } }, { message: { id: "m1" } }],
+                          },
                           { messagesAdded: [{ message: { id: "m1" } }, { message: { id: "m2" } }] },
                         ],
                       })
-                  : json({
-                      id: url.pathname.split("/").at(-1),
-                      snippet: "hi",
-                      labelIds: ["INBOX"],
-                      payload: {
-                        headers: [
-                          { name: "From", value: "ada@acme.com" },
-                          { name: "Subject", value: "Q" },
-                        ],
-                      },
-                    });
+                  : url.pathname.endsWith("/gone")
+                    ? json({}, 404)
+                    : json({
+                        id: url.pathname.split("/").at(-1),
+                        snippet: "hi",
+                        labelIds: ["INBOX"],
+                        payload: {
+                          headers: [
+                            { name: "From", value: "ada@acme.com" },
+                            { name: "Subject", value: "Q" },
+                          ],
+                        },
+                      });
           return HttpClientResponse.fromWeb(request, reply);
         },
         catch: (cause) =>

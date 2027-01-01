@@ -206,3 +206,39 @@ private func caret(in field: AXUIElement) -> CGRect? {
   guard range.location > 0, let before = bounds(CFRange(location: range.location - 1, length: 1)) else { return nil }
   return CGRect(x: before.maxX, y: before.minY, width: 1, height: before.height)
 }
+
+/// Retain the original handle. A later hit test could select a different row at the same point.
+struct InkTarget {
+  let element: AXUIElement
+  let views: [AXUIElement]
+  let web: Bool
+  private var frame: CGRect
+
+  init?(at anchor: InkAnchor) {
+    let probe = CGRect(x: anchor.point.x - 1, y: anchor.point.y - 1, width: 2, height: 2)
+    guard let found = elementAt(probe, in: anchor.window.pid),
+      let owner = axElement(found, kAXWindowAttribute), windowId(owner) == anchor.window.id,
+      let frame = axFrame(found), frame.contains(anchor.point),
+      !["Window", "WebArea", "ScrollArea", "Application"].contains(axRole(found))
+    else { return nil }
+    element = found
+    self.frame = frame
+    (views, web) = scrollViews(around: found)
+  }
+
+  mutating func moveWindow(from old: CGRect, to next: CGRect) {
+    frame = frame.offsetBy(dx: next.minX - old.minX, dy: next.minY - old.minY)
+  }
+
+  mutating func read(_ anchor: InkAnchor, in window: ListedWindow) -> InkAnchor? {
+    guard let owner = axElement(element, kAXWindowAttribute), windowId(owner) == window.id,
+      let current = axFrame(element) else { return nil }
+    var view = window.bounds
+    for container in views {
+      guard let bounds = axFrame(container) else { return nil }
+      view = view.intersection(bounds)
+    }
+    defer { frame = current }
+    return anchor.tracked(in: window, from: frame, to: current, view: view)
+  }
+}

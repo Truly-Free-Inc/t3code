@@ -1,8 +1,10 @@
+import { setNotificationCenter } from "~/state/notifications";
 import {
   ArrowLeftIcon,
   ArrowRightIcon,
   ChartNoAxesColumnIcon,
   MousePointerClickIcon,
+  BellIcon,
   SettingsIcon,
   GiftIcon,
 } from "lucide-react";
@@ -355,6 +357,13 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
         </SidebarMenuItem>
       ) : (
         <>
+          {isMobile ? (
+            <SidebarUtilityItem
+              icon={<BellIcon />}
+              label={gt`Notifications`}
+              onClick={() => setNotificationCenter(true)}
+            />
+          ) : null}
           {/* Wide screens open Settings from the HubRail. */}
           {isMobile ? (
             <SidebarUtilityItem

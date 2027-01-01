@@ -314,6 +314,7 @@ export interface ProviderSessionManagerV2Shape {
     readonly modelSelection: ModelSelection;
     readonly runtimePolicy: ProviderAdapter.ProviderAdapterRuntimePolicy;
     readonly expectedDriver?: ProviderDriverKind;
+    readonly standby?: boolean;
     readonly initialTurnAllowsPromptSuggestions?: boolean;
     readonly resumeFromSession?: OrchestrationV2ProviderSession;
     readonly initialNativeThreadId?: string;
@@ -906,6 +907,7 @@ export const layerWithOptions = (
         const loaded = entry.loadedProviderThreadKeyByThread.get(pending.threadId);
         return loaded !== undefined && isLoadKeyFor(loaded.key, pending.providerThread);
       };
+      const standbyScopes = new Set<Scope.Scope>();
       const checkWhenIdle = Effect.fnUntraced(function* (
         runtime: ProviderAdapter.ProviderAdapterSessionRuntime,
         check: Effect.Effect<void | "retry">,
@@ -927,6 +929,13 @@ export const layerWithOptions = (
           while (true) {
             const entry = (yield* Ref.get(sessions)).get(sessionKey(runtime.providerSessionId));
             if (entry?.runtime !== runtime) return false;
+            if (
+              providerThreadId === undefined &&
+              [...entry.openScopes].some((scope) => standbyScopes.has(scope))
+            ) {
+              yield* Effect.sleep(Duration.millis(timeout));
+              continue;
+            }
             const policy = entry.viewedIdlePolicy;
             if (startedAt === undefined || !policy || !isViewed(entry, providerThreadId)) break;
             // A requested update closes this process anyway, so a viewer no longer keeps it warm.
@@ -4342,6 +4351,12 @@ export const layerWithOptions = (
               if (input.runtimePolicy.bot === undefined) botTurnToolPolicies.delete(input.threadId);
               else botTurnToolPolicies.set(input.threadId, input.runtimePolicy.bot.toolPolicy);
               const openScope = yield* Effect.scope;
+              if (input.standby) {
+                standbyScopes.add(openScope);
+                yield* Effect.addFinalizer(() =>
+                  Effect.sync(() => void standbyScopes.delete(openScope)),
+                );
+              }
               const holdOpen = ({ openScopes }: LiveSessionEntry) =>
                 Effect.acquireRelease(
                   Effect.sync(() => openScopes.add(openScope)),
@@ -4377,7 +4392,7 @@ export const layerWithOptions = (
               if (existing !== undefined) {
                 yield* checkDriver(target, existing.runtime.driver);
               }
-              if (existing?.runtime.releaseOnNetworkChange) {
+              if (!input.standby && existing?.runtime.releaseOnNetworkChange) {
                 const now = yield* internetAddress;
                 const last = existing.internetAddressByThread.get(input.threadId) ?? now;
                 const dead = now && last !== now && !(yield* areOnNetworkCards(last, now));
@@ -4388,7 +4403,11 @@ export const layerWithOptions = (
                 // A session that is kept waits this once, then has a new connection.
                 existing?.internetAddressByThread.set(input.threadId, dead ? now : last);
               }
-              if (existing?.runtime.programReplaced && (yield* existing.runtime.programReplaced)) {
+              if (
+                !input.standby &&
+                existing?.runtime.programReplaced &&
+                (yield* existing.runtime.programReplaced)
+              ) {
                 // Read again: a turn or activity can have changed the entry during the file check.
                 const latest = (yield* Ref.get(sessions)).get(key);
                 const openedElsewhere = [...(latest?.openScopes ?? [])].some(
@@ -4411,6 +4430,7 @@ export const layerWithOptions = (
                 existing.openedCwd !== cwd;
               if (
                 existing &&
+                !input.standby &&
                 (workspaceChanged ||
                   (existing.superseded && (yield* Deferred.isDone(existing.superseded))))
               ) {

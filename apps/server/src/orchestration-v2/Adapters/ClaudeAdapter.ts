@@ -7978,6 +7978,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
   return ProviderAdapter.ProviderAdapter.of({
     instanceId: adapterOptions.instanceId,
     driver: CLAUDE_PROVIDER,
+    supportsImageInput: true,
     getCapabilities: Effect.fn("ClaudeAdapter.getCapabilities")(function () {
       return Effect.succeed(ClaudeProviderCapabilities);
     }),

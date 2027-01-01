@@ -3,7 +3,10 @@
  * memory only, and the bubble board, and carries out what a decision source makes of them.
  */
 import type { ThreadId } from "@t3tools/contracts/baseSchemas";
-import { DesktopControlUnavailableError } from "@t3tools/contracts/desktopControl";
+import {
+  DesktopControlUnavailableError,
+  type DesktopObserveResult,
+} from "@t3tools/contracts/desktopControl";
 import type {
   TandemAction,
   TandemBoard,
@@ -60,6 +63,7 @@ import * as TandemRefusals from "./TandemRefusals.ts";
 import * as TandemRelevance from "./TandemRelevance.ts";
 import * as TandemReplies from "./TandemReplies.ts";
 import * as TandemScreenLine from "./TandemScreenLine.ts";
+import { intentOf, type SpeechIntent } from "./TandemReplyTurns.ts";
 import { launchTracker } from "./TandemSelfHealth.ts";
 import * as TandemSessionLog from "./TandemSessionLog.ts";
 import * as TandemStop from "./TandemStop.ts";
@@ -88,6 +92,8 @@ export interface TaskNews {
   readonly finding: string;
 }
 
+export type BubbleLook = (threadId: ThreadId) => Effect.Effect<DesktopObserveResult | undefined>;
+
 export class TandemSession extends Context.Service<
   TandemSession,
   {
@@ -105,6 +111,8 @@ export class TandemSession extends Context.Service<
       look: Effect.Effect<string | undefined>,
       utterance?: string,
     ) => Effect.Effect<void>;
+    readonly attachBubbleLook?: (look: BubbleLook) => Effect.Effect<void, never, Scope.Scope>;
+    readonly bubbleActed?: (threadId: ThreadId) => Effect.Effect<void>;
     /** Desktop control attaches the helper's cards after the session starts. */
     readonly attachCards?: (cards: SessionCards) => Effect.Effect<void, never, Scope.Scope>;
     readonly joined?: (thread: TandemThreadPath.PillThread) => Effect.Effect<void>;
@@ -142,6 +150,8 @@ export class TandemSession extends Context.Service<
     readonly boards: Stream.Stream<TandemBoard>;
     /** The board with what clients don't get, for telemetry. */
     readonly states?: Stream.Stream<TandemBoardLogic.SessionState>;
+    readonly speechIntents?: Stream.Stream<SpeechIntent>;
+    readonly interrupted?: Effect.Effect<void>;
     readonly outputs: Stream.Stream<SessionOutput>;
     /** The cluster call, for a pill whose helper can hold its connection. */
     readonly call?: Pick<TandemCallSource.CallSource, "take" | "lines" | "gone">;
@@ -161,8 +171,10 @@ export const make = Effect.gen(function* () {
   const startedAt = yield* Clock.currentTimeMillis;
 
   const state = yield* SubscriptionRef.make(TandemBoardLogic.emptyState("fallback"));
+  const intents = yield* PubSub.unbounded<SpeechIntent>();
   const outputs = yield* PubSub.unbounded<SessionOutput>();
   const transcript = yield* Ref.make(TandemTranscript.EMPTY_TRANSCRIPT);
+  const bubbleLook = yield* Ref.make<BubbleLook | undefined>(undefined);
   const screenLine = yield* TandemScreenLine.make;
   const surface = yield* Ref.make<SessionCards | undefined>(undefined);
   const visible = Effect.flatMap(Ref.get(surface), (cards) => cards?.visible ?? Effect.succeed([]));
@@ -216,6 +228,7 @@ export const make = Effect.gen(function* () {
     Effect.map((current) => current.enableDesktopControl && current.tandemLiveSession),
     Effect.orElseSucceed(() => false),
   );
+  const warmBubbles = Effect.forkIn(bubbles.listen(true), scope, { startImmediately: true });
   const nowIso = Effect.map(DateTime.now, DateTime.formatIso);
   /** News for whoever decides next: the call takes it at once, as a report on its bubble. */
   const tell = Effect.fnUntraced(function* (line: string, bubbleId?: string) {
@@ -368,6 +381,7 @@ export const make = Effect.gen(function* () {
         yield* bubbles
           .launch({
             goal: effect.goal,
+            look: yield* Ref.get(bubbleLook),
             screen: yield* screenLine.readFor((yield* Ref.get(speech)).id),
             finished: finished || effect.approved !== undefined,
             ...(effect.approved === undefined ? {} : { approved: effect.approved }),
@@ -802,7 +816,13 @@ export const make = Effect.gen(function* () {
     ]);
     const readWords = words.words.slice(0, Math.max(0, read.words - words.dropped));
     const source = readWords.at(-1)?.source;
+    const kinds = [...actions.map(({ kind }) => kind), ...(slip === undefined ? [] : ["slip"])];
+    const launched = applied.effects.filter((effect) => effect.kind === "launch").length;
+    const slipLaunch = launched > 0 && slip !== undefined && !kinds.includes("start");
     yield* Effect.annotateCurrentSpan({
+      actions: kinds,
+      launched,
+      slipLaunch,
       ignoreOnly:
         actions.length > 0 && actions.every(({ kind }) => kind === "ignore") && slip === undefined,
       duplicateLaunch: applied.effects.some(
@@ -818,13 +838,15 @@ export const make = Effect.gen(function* () {
     yield* Effect.logInfo("tandem.decision", {
       id,
       rev: basis?.heard.rev,
-      actions: actions.map((action) => action.kind),
+      actions: kinds,
+      launched,
+      slipLaunch,
       bubbles: applied.state.board.bubbles.length,
     });
     if (applied.state.board.listening === "sleeping") {
+      yield* bubbles.listen(false);
       yield* Ref.update(callWords, TandemReading.dozeOff);
     }
-    const kinds = [...actions.map(({ kind }) => kind), ...(slip === undefined ? [] : ["slip"])];
     yield* Ref.update(told, (now) => TandemRelevance.answered(now, readWords, kinds));
     yield* handover.decided(board, applied.state.board, actions, read.words);
     if (from === undefined) yield* thread.talkRead;
@@ -984,6 +1006,20 @@ export const make = Effect.gen(function* () {
     };
     const lastTold = yield* Ref.get(told);
     const echo = !words.typed && TandemRelevance.isEcho(lastTold, { ...said, fresh: utterance });
+    // Short partial echoes are too short for isEcho's three-word test.
+    const repeatsReply =
+      began <= lastTold.echoUntil &&
+      utterance.every((word) => lastTold.aloud.includes(TandemTranscript.wordKey(word)));
+    if (
+      isNew &&
+      !echo &&
+      !repeatsReply &&
+      !words.typed &&
+      !words.otherAccount &&
+      utterance.length > 0
+    ) {
+      yield* PubSub.publish(intents, intentOf(words.text));
+    }
     if (board.path === "thread") {
       if (echo || !isNew) return true;
       if (toThread && (yield* thread.give(words))) yield* Effect.flatMap(spoken, thread.asked);
@@ -1144,6 +1180,7 @@ export const make = Effect.gen(function* () {
     if (event.kind === "wake") {
       if ((yield* SubscriptionRef.get(state)).board.listening !== "sleeping") return;
       yield* edit((now) => TandemBoardLogic.withListening(now, "listening"));
+      yield* warmBubbles;
       yield* tell(CALLED_BACK);
       yield* PubSub.publish(outputs, { kind: "listen", state: "listening" });
       return;
@@ -1286,17 +1323,27 @@ export const make = Effect.gen(function* () {
     ),
   );
 
+  yield* settings.streamChanges.pipe(
+    Stream.filter((now) => !(now.enableDesktopControl && now.tandemLiveSession)),
+    Stream.runForEach(() => bubbles.listen(false)),
+    Effect.forkScoped,
+  );
+
   return TandemSession.of({
     on,
     hear,
     opened: Effect.gen(function* () {
       if (!(yield* on)) return;
-      yield* Effect.forkIn(bubbles.warm, scope);
+      if ((yield* SubscriptionRef.get(state)).board.listening === "listening") yield* warmBubbles;
       if ((yield* call.live) !== undefined) return;
       const { path } = (yield* SubscriptionRef.get(state)).board;
       if (path === "thread") yield* Effect.andThen(thread.tryAgain, leaveThread);
       yield* source.warm;
     }),
+    attachBubbleLook: Effect.fn("TandemSession.attachBubbleLook")((look) =>
+      Effect.acquireRelease(Ref.set(bubbleLook, look), () => Ref.set(bubbleLook, undefined)),
+    ),
+    bubbleActed: bubbles.acted,
     attachCards: Effect.fn("TandemSession.attachCards")(function* (cards) {
       yield* Ref.set(surface, cards);
       yield* Effect.addFinalizer(() => Ref.set(surface, undefined));
@@ -1357,6 +1404,8 @@ export const make = Effect.gen(function* () {
       yield* call.listening(listening !== "off");
       const before = (yield* SubscriptionRef.get(state)).board.listening;
       yield* edit((now) => TandemBoardLogic.withListening(now, listening));
+      if (listening === "listening" && (yield* on)) yield* warmBubbles;
+      else yield* bubbles.listen(false);
       if (listening === before) return;
       if (listening === "sleeping") {
         yield* Ref.update(callWords, TandemReading.dozeOff);
@@ -1440,8 +1489,13 @@ export const make = Effect.gen(function* () {
       Stream.changesWith((a, b) => a.revision === b.revision),
     ),
     states: SubscriptionRef.changes(state),
+    speechIntents: Stream.fromPubSub(intents),
+    interrupted: tell(
+      "The user interrupted your spoken reply. They may not have heard the rest. Keep listening.",
+      "",
+    ),
     outputs: Stream.fromPubSub(outputs),
-    call,
+    call: { ...call, gone: Effect.andThen(bubbles.listen(false), call.gone) },
   });
 });
 

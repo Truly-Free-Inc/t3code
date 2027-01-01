@@ -38,6 +38,7 @@ import { Route as ThreadsEnvironmentIdThreadIdRouteImport } from './routes/threa
 import { Route as ChatXSplatRouteImport } from './routes/_chat.x.$'
 import { Route as ChatSharedGroupIdRouteImport } from './routes/_chat.shared.$groupId'
 import { Route as ChatSettingsWorktreesRouteImport } from './routes/_chat.settings.worktrees'
+import { Route as ChatSettingsVoiceStudioRouteImport } from './routes/_chat.settings.voice-studio'
 import { Route as ChatSettingsVoiceRouteImport } from './routes/_chat.settings.voice'
 import { Route as ChatSettingsToolsRouteImport } from './routes/_chat.settings.tools'
 import { Route as ChatSettingsThreadsRouteImport } from './routes/_chat.settings.threads'
@@ -232,6 +233,11 @@ const ChatSharedGroupIdRoute = ChatSharedGroupIdRouteImport.update({
 const ChatSettingsWorktreesRoute = ChatSettingsWorktreesRouteImport.update({
   id: '/worktrees',
   path: '/worktrees',
+  getParentRoute: () => ChatSettingsRoute,
+} as any)
+const ChatSettingsVoiceStudioRoute = ChatSettingsVoiceStudioRouteImport.update({
+  id: '/voice-studio',
+  path: '/voice-studio',
   getParentRoute: () => ChatSettingsRoute,
 } as any)
 const ChatSettingsVoiceRoute = ChatSettingsVoiceRouteImport.update({
@@ -565,6 +571,7 @@ export interface FileRoutesByFullPath {
   '/settings/threads': typeof ChatSettingsThreadsRoute
   '/settings/tools': typeof ChatSettingsToolsRoute
   '/settings/voice': typeof ChatSettingsVoiceRoute
+  '/settings/voice-studio': typeof ChatSettingsVoiceStudioRoute
   '/settings/worktrees': typeof ChatSettingsWorktreesRoute
   '/shared/$groupId': typeof ChatSharedGroupIdRoute
   '/x/$': typeof ChatXSplatRoute
@@ -643,6 +650,7 @@ export interface FileRoutesByTo {
   '/settings/threads': typeof ChatSettingsThreadsRoute
   '/settings/tools': typeof ChatSettingsToolsRoute
   '/settings/voice': typeof ChatSettingsVoiceRoute
+  '/settings/voice-studio': typeof ChatSettingsVoiceStudioRoute
   '/settings/worktrees': typeof ChatSettingsWorktreesRoute
   '/shared/$groupId': typeof ChatSharedGroupIdRoute
   '/x/$': typeof ChatXSplatRoute
@@ -725,6 +733,7 @@ export interface FileRoutesById {
   '/_chat/settings/threads': typeof ChatSettingsThreadsRoute
   '/_chat/settings/tools': typeof ChatSettingsToolsRoute
   '/_chat/settings/voice': typeof ChatSettingsVoiceRoute
+  '/_chat/settings/voice-studio': typeof ChatSettingsVoiceStudioRoute
   '/_chat/settings/worktrees': typeof ChatSettingsWorktreesRoute
   '/_chat/shared/$groupId': typeof ChatSharedGroupIdRoute
   '/_chat/x/$': typeof ChatXSplatRoute
@@ -807,6 +816,7 @@ export interface FileRouteTypes {
     | '/settings/threads'
     | '/settings/tools'
     | '/settings/voice'
+    | '/settings/voice-studio'
     | '/settings/worktrees'
     | '/shared/$groupId'
     | '/x/$'
@@ -885,6 +895,7 @@ export interface FileRouteTypes {
     | '/settings/threads'
     | '/settings/tools'
     | '/settings/voice'
+    | '/settings/voice-studio'
     | '/settings/worktrees'
     | '/shared/$groupId'
     | '/x/$'
@@ -966,6 +977,7 @@ export interface FileRouteTypes {
     | '/_chat/settings/threads'
     | '/_chat/settings/tools'
     | '/_chat/settings/voice'
+    | '/_chat/settings/voice-studio'
     | '/_chat/settings/worktrees'
     | '/_chat/shared/$groupId'
     | '/_chat/x/$'
@@ -1194,6 +1206,13 @@ declare module '@tanstack/react-router' {
       path: '/worktrees'
       fullPath: '/settings/worktrees'
       preLoaderRoute: typeof ChatSettingsWorktreesRouteImport
+      parentRoute: typeof ChatSettingsRoute
+    }
+    '/_chat/settings/voice-studio': {
+      id: '/_chat/settings/voice-studio'
+      path: '/voice-studio'
+      fullPath: '/settings/voice-studio'
+      preLoaderRoute: typeof ChatSettingsVoiceStudioRouteImport
       parentRoute: typeof ChatSettingsRoute
     }
     '/_chat/settings/voice': {
@@ -1657,6 +1676,7 @@ interface ChatSettingsRouteChildren {
   ChatSettingsThreadsRoute: typeof ChatSettingsThreadsRoute
   ChatSettingsToolsRoute: typeof ChatSettingsToolsRoute
   ChatSettingsVoiceRoute: typeof ChatSettingsVoiceRoute
+  ChatSettingsVoiceStudioRoute: typeof ChatSettingsVoiceStudioRoute
   ChatSettingsWorktreesRoute: typeof ChatSettingsWorktreesRoute
 }
 
@@ -1692,6 +1712,7 @@ const ChatSettingsRouteChildren: ChatSettingsRouteChildren = {
   ChatSettingsThreadsRoute: ChatSettingsThreadsRoute,
   ChatSettingsToolsRoute: ChatSettingsToolsRoute,
   ChatSettingsVoiceRoute: ChatSettingsVoiceRoute,
+  ChatSettingsVoiceStudioRoute: ChatSettingsVoiceStudioRoute,
   ChatSettingsWorktreesRoute: ChatSettingsWorktreesRoute,
 }
 

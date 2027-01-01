@@ -1,3 +1,4 @@
+import { VoiceStudio } from "../thread/VoiceStudio.tsx";
 import { foldSearchText } from "@t3tools/shared/path";
 import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
 import { connectionCatalogDisplayUrl } from "@t3tools/client-runtime/connection";
@@ -753,6 +754,13 @@ export function VoiceScreen() {
           onChange={(value) => void saveToggle("dictationEnabled", value)}
         />
       </GroupedSection>
+      {presentations.map((env) => (
+        <VoiceStudio
+          key={env.entry.target.environmentId}
+          environmentId={env.entry.target.environmentId}
+          name={env.entry.target.label}
+        />
+      ))}
       <GroupedSection title={m(msg("Transcribe on"))}>
         <ChoiceRow
           title={m(msg("This device"))}

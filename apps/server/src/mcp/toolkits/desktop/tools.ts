@@ -1,5 +1,7 @@
 import {
   DesktopActInput,
+  DesktopFrame,
+  DesktopThumbnail,
   DesktopActResult,
   DesktopControlError,
   DesktopObserveInput,
@@ -29,6 +31,7 @@ import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
 import { TandemVoiceInput, TandemVoiceState } from "@t3tools/contracts/tandemVoice";
 import * as Schema from "effect/Schema";
 import * as McpSchema from "effect/ai/McpSchema";
+import * as Prompt from "effect/ai/Prompt";
 import * as Tool from "effect/ai/Tool";
 import * as Toolkit from "effect/ai/Toolkit";
 
@@ -49,11 +52,28 @@ const dependencies = [
 
 const failure = Schema.Union([DesktopControlError, OrchestratorMcpFailure]);
 
+const { data: _data, ...frameMetadata } = DesktopFrame.fields;
+const { data: _jpeg, ...thumbnailMetadata } = DesktopThumbnail.fields;
+const frameInfo = Schema.Struct(frameMetadata);
+const hasFrame = Schema.is(DesktopFrame);
+
 export const DesktopObserveTool = Tool.make("desktop_observe", {
   description:
-    "Screenshot one display of the user's Mac (the machine The Hub's server runs on), with the front app, the pointer, every display's size and every ink mark still on screen. The screenshot shows your own cursor and ink too. Call before desktop_act and again after it to check the result. Coordinates for desktop_act are this screenshot's pixels.",
+    "See the server desktop. Other display thumbnails come first, then the full screenshot under the pointer or on display N. Use full screenshot pixels for desktop_act. Select display N directly to switch.",
   parameters: DesktopObserveInput,
-  success: DesktopObserveResult,
+  success: Schema.Struct({
+    ...DesktopObserveResult.fields,
+    otherDisplayThumbnails: Schema.optional(Schema.Array(Schema.Struct(thumbnailMetadata))),
+    media: Schema.optional(
+      Schema.Array(
+        Schema.Struct({
+          type: Schema.Literal("image"),
+          mimeType: Schema.Literal("image/jpeg"),
+          data: Schema.String,
+        }),
+      ),
+    ),
+  }),
   failure,
   dependencies,
 })
@@ -66,9 +86,18 @@ export const DesktopObserveTool = Tool.make("desktop_observe", {
 
 const DesktopActTool = Tool.make("desktop_act", {
   description:
-    "Use the user's Mac like a person at the keyboard: click, type, press keys, scroll, drag and open apps, with your own on-screen cursor while the user's pointer stays where they left it. Also draws ink on screen (points with labels, text, circles, arrows, highlights) to show the user things; ink stays until you clear it. Every line is checked before any runs; the batch stops at the first line that fails. The user can stop you at any moment; a stop ends your turn and refuses desktop tools until their next message.",
+    "Control the server desktop or draw persistent ink. Checks all lines first and stops on failure. A user stop ends your turn. Returns execution state and a fresh screenshot after actions except clear. Use it for the next step without desktop_observe. Set observeAfter=false to skip or settleMs to adjust the delay (120 ms default).",
   parameters: DesktopActInput,
-  success: DesktopActResult,
+  // The toolkit encodes metadata for structuredContent and maps the original result to image blocks.
+  success: Schema.Struct({ ...DesktopActResult.fields, screenshot: Schema.optional(frameInfo) }),
+  toModelOutput: ({ screenshot, ...state }) => {
+    if (!hasFrame(screenshot)) return [Prompt.textPart({ text: JSON.stringify(state) })];
+    const { data, ...metadata } = screenshot;
+    return [
+      Prompt.textPart({ text: JSON.stringify({ ...state, screenshot: metadata }) }),
+      Prompt.filePart({ mediaType: screenshot.mimeType, data }),
+    ];
+  },
   failure,
   dependencies,
 })
@@ -252,7 +281,7 @@ const TandemUpdateTaskTool = Tool.make("tandem_update_task", {
 
 const TandemShowAnswerTool = Tool.make("tandem_show_answer", {
   description:
-    "Show an answer longer than 100 characters in a scrollable reader card on the user's Mac, up to 16,000 characters. Do not use it for short replies such as 'Done.'; reply in words, and use desktop_act to draw marks on the screen. Returns whether the card is shown and its id; pass that id, or the same idempotencyKey, to update it in place. It puts a card on screen, and empty text dismisses it.",
+    "Show a long, structured or copyable answer in a scrollable reader card on the user's Mac, up to 16,000 characters. Do not use it for short replies such as 'Done.'; reply in words, and use desktop_act to draw marks on the screen. Returns whether the card is shown and its id; pass that id, or the same idempotencyKey, to update it in place. It puts a card on screen, and empty text dismisses it.",
   parameters: TandemShowInput,
   success: TandemShowResult,
   failure,

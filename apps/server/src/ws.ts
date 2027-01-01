@@ -1,3 +1,4 @@
+import * as VoiceStudio from "./voiceStudio.ts";
 import {
   AcpRegistryOperationError,
   type AcpRegistryDisableProviderInput,
@@ -383,6 +384,7 @@ import * as TeamRelayPeople from "./teamRelay/TeamRelayPeople.ts";
 import * as PingHuddle from "./teamRelay/ping/PingHuddle.ts";
 import * as PingLinkPreviews from "./teamRelay/ping/PingLinkPreviews.ts";
 import * as PingWebhooks from "./teamRelay/ping/PingWebhooks.ts";
+import { makeNotificationFeed } from "./NotificationFeed.ts";
 import * as PingInbox from "./teamRelay/ping/PingInbox.ts";
 import * as PingState from "./teamRelay/ping/PingState.ts";
 import * as PingSummaries from "./teamRelay/ping/PingSummaries.ts";
@@ -2404,6 +2406,7 @@ export const layerServerConfigWsRpc = (options: {
 }) =>
   ServerConfigWsRpcGroup.toLayer(
     Effect.gen(function* () {
+      const voicePilot = yield* Effect.serviceOption(VoiceStudio.VoiceStudio);
       const { currentSession, settingsClient, directFileAttachments } = options;
       const checkpointStore = yield* CheckpointStore.CheckpointStore;
       const connectionScope = yield* Effect.scope;
@@ -2541,15 +2544,26 @@ export const layerServerConfigWsRpc = (options: {
 
         return {
           environment:
-            directFileAttachments && environment.capabilities.fileAttachments !== undefined
+            Option.isSome(voicePilot) && voicePilot.value.available(currentSession)
               ? {
                   ...environment,
                   capabilities: {
                     ...environment.capabilities,
-                    fileAttachments: directFileAttachments,
+                    voiceStudio: 1 as const,
+                    ...(directFileAttachments && environment.capabilities.fileAttachments
+                      ? { fileAttachments: directFileAttachments }
+                      : {}),
                   },
                 }
-              : environment,
+              : directFileAttachments && environment.capabilities.fileAttachments !== undefined
+                ? {
+                    ...environment,
+                    capabilities: {
+                      ...environment.capabilities,
+                      fileAttachments: directFileAttachments,
+                    },
+                  }
+                : environment,
           auth,
           cwd: config.cwd,
           hostname: yield* HostProcess.Hostname,
@@ -3676,6 +3690,7 @@ const layerWsRpc = (
     layerTerminalWsRpc,
     Layer.effectContext(
       Effect.gen(function* () {
+        const voiceStudio = yield* VoiceStudio.VoiceStudio;
         const currentSessionId = currentSession.sessionId;
         const sql = yield* SqlClient.SqlClient;
         const threadManagement = yield* ThreadManagementService.ThreadManagementService;
@@ -3747,6 +3762,7 @@ const layerWsRpc = (
         const deviceService = yield* DeviceService.DeviceService;
         const orchestrationEngine = yield* Orchestrator.OrchestratorV2;
         const random = yield* SecureRandom.SecureRandom;
+        const notifications = yield* makeNotificationFeed;
         const inboxPages = yield* PingInbox.make(
           teamRelayChat,
           pingState,
@@ -4030,7 +4046,8 @@ const layerWsRpc = (
                     : Effect.succeed(event),
                 ),
               ),
-          [WS_METHODS.teamRelayChatAction]: (action) => teamRelayChat.act(action),
+          [WS_METHODS.teamRelayChatAction]: (action) =>
+            teamRelayChat.act(action).pipe(Effect.tap(() => notifications.onChatAction(action))),
           [WS_METHODS.teamRelayThreadSharing]: (input) =>
             Effect.all(
               [
@@ -4056,8 +4073,24 @@ const layerWsRpc = (
           [WS_METHODS.teamRelayPingState]: () => pingState.changes,
           [WS_METHODS.teamRelayPingStateUpdate]: (input) => pingState.update(input),
           [WS_METHODS.teamRelayHuddles]: () => pingHuddle.huddles,
-          [WS_METHODS.teamRelayHuddleJoin]: (input) => pingHuddle.join(input),
-          [WS_METHODS.teamRelayHuddleAction]: (input) => pingHuddle.act(input),
+          [WS_METHODS.teamRelayHuddleJoin]: (input) =>
+            pingHuddle
+              .join(input)
+              .pipe(
+                Stream.tap((event) =>
+                  event._tag === "joined"
+                    ? notifications.onHuddle(event.huddle.huddleId)
+                    : Effect.void,
+                ),
+              ),
+          [WS_METHODS.teamRelayHuddleAction]: (input) =>
+            pingHuddle
+              .act(input)
+              .pipe(
+                Effect.tap(() =>
+                  input._tag === "decline" ? notifications.onHuddle(input.huddleId) : Effect.void,
+                ),
+              ),
           [WS_METHODS.teamRelayPingLinkPreview]: (input) => pingLinkPreviews.preview(input),
           [WS_METHODS.teamRelayPingLinkPreviewImage]: (input) => pingLinkPreviews.image(input),
           [WS_METHODS.teamRelayPingLinkPreviewsHide]: (input) => pingLinkPreviews.hide(input),
@@ -4072,6 +4105,8 @@ const layerWsRpc = (
           [WS_METHODS.teamRelayPingFileDownloadUrl]: (input) => pingFiles.createDownloadUrl(input),
           [WS_METHODS.teamRelayPingFileShare]: (input) => pingFiles.shareFile(input),
           [WS_METHODS.teamRelayPingWebhooks]: (input) => pingWebhooks.manage(input),
+          [WS_METHODS.notifications]: notifications.changes,
+          [WS_METHODS.updateNotifications]: notifications.update,
           [WS_METHODS.teamRelayPingInbox]: (input) => inboxPages.changes(input),
           [WS_METHODS.teamRelayPingInboxOlder]: ({ subscriptionId }) =>
             inboxPages.older(subscriptionId),
@@ -4449,6 +4484,7 @@ const layerWsRpc = (
           [WS_METHODS.botsBrainFileWrite]: (input) => bots.brainFileWrite(input),
           [WS_METHODS.botsPlanRoutineImport]: (input) => routineImport.plan(input),
           [WS_METHODS.botsApplyRoutineImport]: (input) => routineImport.apply(input),
+          [WS_METHODS.botsRoutineHistory]: (input) => botRoutines.history(input),
           [WS_METHODS.botsRoutinesOverview]: (input) => botRoutines.overview(input.botId),
           [WS_METHODS.botsSetRoutineLimits]: (input) => botRoutines.setLimits(input),
           [WS_METHODS.botsSetRoutineCap]: (input) => botRoutines.setRoutineCap(input),
@@ -4479,6 +4515,15 @@ const layerWsRpc = (
             ),
           [WS_METHODS.studioCreateSaveUrl]: (input) => StudioSave.issueStudioSaveUrl(input),
           // Read from disk: credits name what is installed, with or without the catalog.
+          [WS_METHODS.voiceStudio]: (input) =>
+            voiceStudio
+              .execute(currentSession, input)
+              .pipe(
+                Effect.provideService(
+                  ThreadManagementService.ThreadManagementService,
+                  threadManagement,
+                ),
+              ),
           [WS_METHODS.studioPackCredits]: (_input) =>
             Effect.map(studioPacks.credits, (packs) => ({ packs })),
           [WS_METHODS.studioAutomationConnect]: (input) => studioAutomation.connect(input),

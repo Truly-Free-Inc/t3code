@@ -45,7 +45,8 @@ export interface TandemMicrophonePorts {
   readonly openSocket: OpenTandemCallSocket;
   readonly emit: (event: TandemSurfaceEvent) => void;
   readonly chime: (which: "start" | "end") => void;
-  /** Cuts off a reply being read aloud. */
+  /** Candidate speech during a reply. Only an explicit gesture cuts it immediately. */
+  readonly speech?: (at: number, continuing: boolean) => void;
   readonly hush: () => void;
   /** The microphone failed, or nobody could hear it, for which this PC may need the speech model. */
   readonly problem: (what: { readonly failed: string } | { readonly needsModel: boolean }) => void;
@@ -92,7 +93,6 @@ export class TandemMicrophone {
       emit: ports.emit,
       say: ({ id, text, final, heardAt, otherAccount }) => {
         const finished = final && text !== "";
-        if (finished) ports.hush();
         ports.emit({
           event: finished ? "utterance" : "transcript",
           id,
@@ -280,7 +280,12 @@ export class TandemMicrophone {
     const level = loudness(pcm);
     const ms = pcmMs(pcm.length);
     // Asleep, the talk in the room is not for Tandem.
-    if (this.talkOver.hears(level, ms) && !this.sleeping) this.ports.hush();
+    const speech = this.talkOver.hears(level, ms);
+    if (speech && !this.sleeping)
+      this.ports.speech?.(
+        Math.round(performance.timeOrigin + piece.heardAt - speech.elapsed),
+        speech.continuing,
+      );
     this.hearing = this.gate.hears(level, ms) && !this.sleeping;
     this.give(piece);
     this.show();
@@ -548,7 +553,6 @@ export class TandemMicrophone {
     if (this.sleeping) return;
     const { id, text, settled, final } = utterance;
     const finished = final && isMeaningfulUtterance(text);
-    if (finished) this.ports.hush();
     const words = call.wordsOf(utterance);
     this.ports.emit({
       event: finished ? "utterance" : "transcript",

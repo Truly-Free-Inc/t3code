@@ -1,6 +1,9 @@
+import type { BotRoutineHistoryInput } from "@t3tools/contracts/bots";
+import { routineHistoryLines } from "@t3tools/client-runtime/state/bots";
 import { formatRelativeTimeLabel } from "@t3tools/client-runtime/relative-time";
 import { useAtomValue } from "@effect/atom-react";
 import {
+  routineModelLabel,
   botActivityLabel,
   botFailure,
   botKillSwitchRows,
@@ -19,6 +22,7 @@ import { Text, TextInput, type TextInputRef, View } from "nitro-ui-renderer";
 
 import { useMessages } from "../../i18n/messages.ts";
 import type { DetailRoutes } from "../../routes.ts";
+import { serverEnvironment } from "../../state/server.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { KeyboardInset } from "../../ui/KeyboardInset.tsx";
 import { useBottomInset } from "../../ui/bottomInsets.ts";
@@ -178,19 +182,48 @@ function BotDetail(props: {
   const m = useMessages();
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const on = botRunState(bot) === "on";
-  const routines = AsyncResult.getOrElse(
-    useAtomValue(botsEnvironment.routines({ environmentId, input: { botId: bot.id } })),
-    () => null,
+  const [history, setHistory] = useState<string | null>(null);
+  const atom = botsEnvironment.routines({ environmentId, input: { botId: bot.id } });
+  const overview = useAtomValue(atom);
+  const activity = useAtomValue(
+    botsEnvironment.auditList({ environmentId, input: { botId: bot.id, limit: 20 } }),
   );
-  const audit = AsyncResult.getOrElse(
-    useAtomValue(botsEnvironment.auditList({ environmentId, input: { botId: bot.id, limit: 20 } })),
-    () => null,
+  const routines = AsyncResult.getOrElse(overview, () => null);
+  const audit = AsyncResult.getOrElse(activity, () => null);
+  const canRun = useAtomValue(serverEnvironment.runScheduledTaskNow.permissionAtom(environmentId));
+  const canToggle = useAtomValue(
+    serverEnvironment.setScheduledTaskEnabled.permissionAtom(environmentId),
   );
+  const [problem, setProblem] = useState<string | null>(null);
+  const act = async (
+    id: NonNullable<typeof routines>["routines"][number]["taskId"],
+    enabled?: boolean,
+  ) => {
+    const result =
+      enabled === undefined
+        ? await runAtomCommand(appAtomRegistry, serverEnvironment.runScheduledTaskNow, {
+            environmentId,
+            input: { id },
+          })
+        : await runAtomCommand(appAtomRegistry, serverEnvironment.setScheduledTaskEnabled, {
+            environmentId,
+            input: { id, enabled },
+          });
+    setProblem(
+      result._tag === "Failure"
+        ? (botFailure(Cause.squash(result.cause)) ?? m(msg("Could not update routine.")))
+        : null,
+    );
+    appAtomRegistry.refresh(atom);
+  };
+  const activityError =
+    activity._tag === "Failure" ? <GroupedRow title={m(msg("Could not load activity."))} /> : null;
 
   if (props.raw)
     return (
       <ScrollPage paddingHorizontal={16} paddingBottom={48}>
         <GroupedSection title={m(msg`Raw log`)}>
+          {activityError}
           {audit?.entries.map((entry) => (
             <GroupedRow
               key={entry.id}
@@ -218,6 +251,11 @@ function BotDetail(props: {
           }
         />
       </GroupedSection>
+      {activityError}
+      {overview._tag === "Failure" ? (
+        <GroupedRow title={m(msg("Could not load routines."))} />
+      ) : null}
+      {problem ? <GroupedRow title={problem} /> : null}
       {routines === null ? null : (
         <GroupedSection
           key="routines"
@@ -228,19 +266,45 @@ function BotDetail(props: {
             <GroupedRow title={m(msg("This bot has no routines."))} />
           ) : (
             routines.routines.map((routine) => (
-              <GroupedRow
-                key={routine.taskId}
-                title={routine.title}
-                subtitle={
-                  routine.pause !== null
-                    ? m(msg("Paused"))
-                    : !routine.enabled
-                      ? m(msg("Off"))
-                      : routine.health === "ok"
-                        ? m(msg("Healthy"))
-                        : m(msg("Needs attention"))
-                }
-              />
+              <View key={routine.taskId}>
+                <GroupedRow
+                  title={routine.title}
+                  subtitle={
+                    routine.pause !== null
+                      ? m(msg("Paused"))
+                      : !routine.enabled
+                        ? m(msg("Off"))
+                        : routine.health === "ok"
+                          ? m(msg("Healthy"))
+                          : routine.health === "degraded"
+                            ? m(msg("Degraded"))
+                            : routine.health === "auth_failed"
+                              ? m(msg("Sign-in failed"))
+                              : m(msg("Failing"))
+                  }
+                />
+                <GroupedRow title={routineModelLabel(bot, routine)} />
+                {canRun ? (
+                  <GroupedRow title={m(msg("Run now"))} onPress={() => void act(routine.taskId)} />
+                ) : null}
+                {canToggle ? (
+                  <GroupedRow
+                    title={routine.enabled ? m(msg("Pause")) : m(msg("Resume"))}
+                    onPress={() => void act(routine.taskId, !routine.enabled)}
+                  />
+                ) : null}
+                <GroupedRow
+                  title={history === routine.taskId ? m(msg("Hide history")) : m(msg("History"))}
+                  onPress={() => setHistory(history === routine.taskId ? null : routine.taskId)}
+                />
+                {history === routine.taskId ? (
+                  <RoutineHistory
+                    environmentId={environmentId}
+                    botId={bot.id}
+                    taskId={routine.taskId}
+                  />
+                ) : null}
+              </View>
             ))
           )}
         </GroupedSection>
@@ -295,7 +359,7 @@ function KillSwitch(props: { readonly environmentId: EnvironmentId; readonly bot
         title={m(msg("Kill switch"))}
         footer={m(
           msg(
-            "Turns the bot off, pauses its routines, and revokes its Slack and TruSphere access. Turning it back on doesn't restore Slack; that needs a fresh install.",
+            "Turns the bot off, pauses its routines, and revokes its Slack access. Turning it back on doesn't restore Slack; that needs a fresh install.",
           ),
         )}
       >
@@ -336,6 +400,67 @@ function KillSwitch(props: { readonly environmentId: EnvironmentId; readonly bot
           {failure}
         </Text>
       )}
+    </View>
+  );
+}
+
+function RoutineHistory({
+  environmentId,
+  botId,
+  taskId,
+}: {
+  environmentId: EnvironmentId;
+  botId: Bot["id"];
+  taskId: BotRoutineHistoryInput["taskId"];
+}) {
+  const [cursors, setCursors] = useState<NonNullable<BotRoutineHistoryInput["cursor"]>[]>([]);
+  const cursor = cursors.at(-1);
+  const atom = botsEnvironment.history({
+    environmentId,
+    input: { botId, taskId, ...(cursor ? { cursor } : {}) },
+  });
+
+  const m = useMessages();
+  const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
+  const result = useAtomValue(atom);
+  const data = AsyncResult.getOrElse(result, () => null);
+  const next = data?.next;
+  return (
+    <View>
+      {result._tag === "Failure" ? (
+        <GroupedRow title={m(msg("Could not load routine history."))} />
+      ) : !data ? (
+        <GroupedRow title={m(msg("Loading…"))} />
+      ) : data.entries.length === 0 ? (
+        <GroupedRow title={m(msg("No runs yet."))} />
+      ) : (
+        data.entries.map((entry) => {
+          const { title, details } = routineHistoryLines(entry);
+          const threadId = entry.threadId;
+          return (
+            <View key={entry.key}>
+              <GroupedRow title={title} />
+              {details.length ? <GroupedRow title={details.join("\n")} /> : null}
+              {threadId ? (
+                <GroupedRow
+                  title={m(msg("Open thread"))}
+                  chevron
+                  onPress={() =>
+                    navigation.push("Thread", { environmentId, threadId, title, subtitle: "" })
+                  }
+                />
+              ) : null}
+            </View>
+          );
+        })
+      )}
+      {cursor ? (
+        <GroupedRow title={m(msg("Newer"))} onPress={() => setCursors(cursors.slice(0, -1))} />
+      ) : null}
+      <GroupedRow title={m(msg("Refresh"))} onPress={() => appAtomRegistry.refresh(atom)} />
+      {next ? (
+        <GroupedRow title={m(msg("Older"))} onPress={() => setCursors([...cursors, next])} />
+      ) : null}
     </View>
   );
 }

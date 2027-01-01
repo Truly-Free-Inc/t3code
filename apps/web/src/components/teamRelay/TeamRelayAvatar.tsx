@@ -36,15 +36,17 @@ const PRESENCE_CLASSES: Record<TeamRelayPresence, string> = {
   offline: "border border-muted-foreground/70",
 };
 
-/** Org-directory (TruSphere) photos by person, from the people provider; none outside it. */
+/** Org-directory (TruSphere) photos by person, from the Ping root; none outside it. */
 export const TeamRelayPhotosContext = createContext<
   ((pubkey: string) => string | undefined) | null
 >(null);
 
-/** URLs that failed once; every later avatar for them shows initials without asking again. */
+/** Keep failures of rotating signed URLs local to the mounted image so a new view can retry. */
 const failedPictures = new Set<string>();
 
-export const rememberFailedPicture = (url: string) => failedPictures.add(url);
+export const rememberFailedPicture = (url: string) => {
+  if (!/[?&]exp=\d+(&|$)/.test(url)) failedPictures.add(url);
+};
 export const isFailedPicture = (url: string) => failedPictures.has(url);
 
 /**
@@ -140,7 +142,7 @@ export function TeamRelayAvatar({
           referrerPolicy="no-referrer"
           className="size-full rounded-[inherit] bg-muted object-cover"
           onError={() => {
-            failedPictures.add(picture);
+            rememberFailedPicture(picture);
             setFailedUrl(picture);
           }}
         />

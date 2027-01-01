@@ -1,3 +1,4 @@
+import { VoiceStudio } from "./VoiceStudio.tsx";
 import { resolveThreadRequest } from "@t3tools/client-runtime/state/thread-status";
 import { cutOffRun } from "@t3tools/client-runtime/state/thread-history-merge";
 import { hasPendingMergeBack } from "@t3tools/client-runtime/state/thread-workflows";
@@ -804,7 +805,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
   const canShowBackground =
     hasComposer && backgroundTasks.some((task) => task.needsUserAction !== true);
   const canShowSideChats = hasComposer && sideChats.length > pendingSideChats.length;
-  const [accessory, setAccessory] = useState<"side-chats" | "background" | null>(null);
+  const [accessory, setAccessory] = useState<"side-chats" | "background" | "voice" | null>(null);
   if (
     (accessory === "side-chats" && !canShowSideChats) ||
     (accessory === "background" && !canShowBackground)
@@ -820,7 +821,22 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
   }
   const showBackgroundWork = useCallback(() => setAccessory("background"), []);
   const hideAccessory = useCallback(() => setAccessory(null), []);
+  const voiceAvailable = useAtomValue(
+    serverEnvironment.configValueAtom(environmentId),
+    (config) => config?.environment.capabilities.voiceStudio === 1,
+  );
   const activityMenuItems = [
+    ...(hasComposer && canOperate && voiceAvailable
+      ? [
+          {
+            id: "voice-studio",
+            title: m(msg("Voice Studio")),
+            icon: "waveform",
+            selected: accessory === "voice",
+            onPress: () => setAccessory(accessory === "voice" ? null : "voice"),
+          },
+        ]
+      : []),
     ...(canShowSideChats
       ? [
           {
@@ -1356,6 +1372,13 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
             key={shell.latestRun?.runId}
             thread={shell}
             environmentId={environmentId}
+          />
+        ) : null}
+        {accessory === "voice" ? (
+          <VoiceStudio
+            environmentId={environmentId}
+            thread={threadRef.threadId}
+            onClose={hideAccessory}
           />
         ) : null}
         <ChildThreadApprovals threadRef={threadRef} />

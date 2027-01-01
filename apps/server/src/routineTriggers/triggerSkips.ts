@@ -11,7 +11,7 @@ export interface TriggerSkip {
   readonly taskId: string;
   readonly botId?: string | undefined;
   readonly triggerType: string;
-  readonly reason: "loop_guard" | "filtered";
+  readonly reason: "loop_guard" | "filtered" | "start_failed";
   readonly detail?: string | undefined;
   readonly at: string;
 }

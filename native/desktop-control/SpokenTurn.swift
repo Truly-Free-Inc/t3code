@@ -14,9 +14,14 @@ final class SpokenTurn: NSObject, AVSpeechSynthesizerDelegate {
   /// Whether no audio waits in the player.
   var isQuiet: () -> Bool = { true }
   /// Without a number: the user talked while there was no reply.
+  var finished: (Int, Cut?) -> Void = { _, _ in }
   var over: (Int?, Cut?) -> Void = { _, _ in }
 
   func begin(_ id: Int, speech: AVSpeechUtterance?) {
+    if self.id == id {
+      if let speech { self.speech = speech }
+      return
+    }
     cut(by: .next)
     self.id = id
     self.speech = speech
@@ -47,6 +52,7 @@ final class SpokenTurn: NSObject, AVSpeechSynthesizerDelegate {
     guard let id else { return }
     self.id = nil
     speech = nil
+    finished(id, cut)
     over(id, cut)
   }
 

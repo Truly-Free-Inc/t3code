@@ -795,7 +795,7 @@ describe("Messaging collaboration", () => {
   it("searches message text on Enter even when a channel has the same name", async () => {
     setup();
     await using _ = await renderAt("g:general");
-    const field = page.getByRole("searchbox", { name: "Search Ping" });
+    const field = page.getByRole("textbox", { name: "Search Ping" });
     await userEvent.fill(field, "general");
     await userEvent.keyboard("{Enter}");
     await expect
@@ -854,7 +854,7 @@ describe("Messaging collaboration", () => {
     expect(dm.elements()).toHaveLength(1);
     await userEvent.click(section.getByRole("button", { name: "Design" }));
     await expect.element(dm).not.toBeInTheDocument();
-    await userEvent.fill(page.getByRole("searchbox", { name: "Search Ping" }), "@bob");
+    await userEvent.fill(page.getByRole("textbox", { name: "Search Ping" }), "@bob");
     await userEvent.keyboard("{ArrowDown}{Enter}");
     await expect.element(page.getByRole("textbox", { name: "Message Bob" })).toBeVisible();
     await userEvent.click(page.getByRole("button", { name: "Clear Ping search" }));
@@ -874,7 +874,7 @@ describe("Messaging collaboration", () => {
     await expect.element(rail.getByText("Direct messages")).toBeVisible();
     const dm = rail.getByRole("link", { name: "Bob" });
     const main = page.getByRole("main");
-    await userEvent.fill(rail.getByRole("searchbox", { name: "Search Ping" }), "bo");
+    await userEvent.fill(rail.getByRole("textbox", { name: "Search Ping" }), "bo");
     expect(channel.elements()).toHaveLength(0);
     await userEvent.click(dm);
     await expect.element(dm).toHaveAttribute("aria-current", "page");
@@ -1457,7 +1457,9 @@ describe("Messaging collaboration", () => {
   });
 
   it("searches Messaging from Mod+F and jumps to a hit", async () => {
-    setup();
+    setup({
+      cards: { source: "trusphere", cards: [{ pubkey: BOB, avatarUrl: "/icon-192x192.png" }] },
+    });
     state.run.mockImplementation(async (value) => {
       const input = (value as { input: { _tag: string } }).input;
       if (input._tag === "fetchAround") {
@@ -1502,6 +1504,9 @@ describe("Messaging collaboration", () => {
     // the results are current opens the hit instead of searching.
     await userEvent.fill(box, "hello");
     await expect.element(page.getByRole("option")).toBeVisible();
+    expect(page.getByRole("option").element().querySelector("img")?.getAttribute("src")).toBe(
+      "/icon-192x192.png",
+    );
     await userEvent.keyboard("{Enter}");
     await expect.element(page.getByText("Only in general")).toBeVisible();
     await userEvent.click(page.getByRole("link", { name: "Bob" }));

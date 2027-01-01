@@ -1,3 +1,4 @@
+import { setNotificationCenter, useNotificationCenter } from "~/state/notifications";
 import { useAtomValue } from "@effect/atom-react";
 import { useGT } from "gt-react";
 import * as Schema from "effect/Schema";
@@ -205,7 +206,14 @@ function registerWorkspaceFocusCommands(router: AnyRouter): () => void {
   };
   const disposers = [
     registerCommands(
-      { "workspace.focusNext": move(1), "workspace.focusPrevious": move(-1) },
+      {
+        "notifications.open": (event) => {
+          event.preventDefault();
+          setNotificationCenter(!useNotificationCenter.getState().open);
+        },
+        "workspace.focusNext": move(1),
+        "workspace.focusPrevious": move(-1),
+      },
       {
         capture: true,
         when: (event) => !isKeybindingCaptureTarget(event),

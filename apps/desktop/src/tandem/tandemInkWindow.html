@@ -1,0 +1,167 @@
+<!doctype html>
+<html lang="__locale__">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; style-src 'unsafe-inline'"
+    />
+    <style>
+      body {
+        margin: 0;
+        overflow: hidden;
+        user-select: none;
+        font:
+          600 15px/1.35 "Segoe UI",
+          sans-serif;
+      }
+      svg,
+      #ink {
+        position: absolute;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+      }
+      .badge,
+      button,
+      #agent {
+        position: absolute;
+        left: 0;
+        top: 0;
+      }
+      .badge,
+      button {
+        background: #172338;
+        color: white;
+        border: 1px solid #ffffff80;
+        box-shadow: 0 2px 6px #0003;
+      }
+      .badge {
+        padding: 6px 11px;
+        border-radius: 10px;
+        white-space: pre-wrap;
+        overflow-wrap: anywhere;
+        width: max-content;
+      }
+      button {
+        width: 22px;
+        height: 22px;
+        padding: 0;
+        font: 18px/18px sans-serif;
+        border-radius: 50%;
+        cursor: pointer;
+      }
+      button:hover {
+        background: #34496c;
+      }
+      #agent {
+        pointer-events: none;
+      }
+      #parked,
+      #review {
+        position: absolute;
+        top: 0;
+        left: 0;
+        pointer-events: none;
+      }
+      #parked {
+        opacity: 0.56;
+        width: 20px;
+        height: 24px;
+        filter: drop-shadow(0 1px 2px #0005);
+      }
+      #review {
+        box-sizing: border-box;
+        height: 32px;
+        border-radius: 16px;
+        background: #172338f5;
+        color: white;
+        box-shadow:
+          inset 0 0 0 1px #ffffff45,
+          0 2px 6px #0003;
+        padding: 0 12px 0 34px;
+        font-size: 13px;
+        line-height: 32px;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      #review svg {
+        width: 32px;
+        height: 32px;
+        transform: rotate(-90deg);
+      }
+      #agent svg {
+        transform-origin: 0 0;
+        overflow: visible;
+        width: 32px;
+        height: 32px;
+      }
+      #agent span {
+        position: absolute;
+        left: 18px;
+        top: 21px;
+        border-radius: 9px;
+        padding: 3px 9px;
+        background: #172338;
+        color: white;
+        font-size: 12px;
+        border: 1.5px solid var(--accent);
+      }
+      @media (prefers-reduced-motion: no-preference) {
+        .enter {
+          animation: appear 160ms ease-out;
+        }
+      }
+      @keyframes appear {
+        from {
+          opacity: 0;
+        }
+        to {
+          opacity: 1;
+        }
+      }
+    </style>
+  </head>
+  <body data-view="ink">
+    <div id="ink"><svg id="vectors"></svg></div>
+    <div id="agent" hidden>
+      <svg stroke="white" stroke-width="1.8" stroke-linejoin="round" fill="var(--accent)">
+        <path id="arrow" d="M 0 0 L 22 12 L 12 14 L 7 23 Z" />
+        <circle id="orb" r="9" />
+        <path
+          id="reticle"
+          d="M-15 0H-6 M6 0H15 M0 -15V-6 M0 6V15"
+          stroke="var(--accent)"
+          stroke-width="3"
+        /></svg
+      ><span>Tandem</span>
+    </div>
+    <div id="parked" hidden>
+      <svg viewBox="0 0 20 24">
+        <path
+          d="M2 2L18 15H10L6 22Z"
+          stroke="white"
+          stroke-width="1.6"
+          stroke-linejoin="round"
+          fill="#172338"
+        />
+      </svg>
+    </div>
+    <div id="review" hidden>
+      <svg fill="none" stroke-width="2.2" stroke="white">
+        <circle cx="16" cy="16" r="10" opacity=".28" />
+        <circle
+          id="progress"
+          cx="16"
+          cy="16"
+          r="10"
+          pathLength="1"
+          stroke-dasharray="1"
+          stroke-linecap="round"
+        /></svg
+      ><span></span>
+    </div>
+    <button hidden>×</button>
+  </body>
+</html>

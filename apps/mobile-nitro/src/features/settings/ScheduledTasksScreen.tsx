@@ -177,7 +177,7 @@ function EnvironmentTasks(props: { readonly target: SettingsTarget; readonly now
   const result = useAtomValue(tasksAtom(environmentId));
   const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const data = AsyncResult.getOrElse(result, () => null);
-  const tasks = data?.tasks ?? [];
+  const tasks = data?.tasks.filter((task) => task.botId === undefined) ?? [];
   const status =
     result._tag === "Failure"
       ? Cause.hasInterruptsOnly(result.cause)
@@ -368,7 +368,10 @@ export function ScheduledTaskScreen() {
       </SettingsPage>
     );
   }
-  const task = taskId === null ? null : (data.tasks.find((entry) => entry.id === taskId) ?? null);
+  const task =
+    taskId === null
+      ? null
+      : (data.tasks.find((entry) => entry.botId === undefined && entry.id === taskId) ?? null);
   if (taskId !== null && task === null) {
     return (
       <SettingsPage lazy>

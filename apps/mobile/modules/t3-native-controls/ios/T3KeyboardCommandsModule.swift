@@ -38,6 +38,7 @@ public final class T3KeyboardCommandsView: ExpoView {
   public override var keyCommands: [UIKeyCommand]? {
     let isPad = UIDevice.current.userInterfaceIdiom == .pad
     var commands = [
+      enabledCommand("notifications", input: "y", modifiers: [.command, .shift], action: #selector(openNotifications), title: "Notifications"),
       enabledCommand("newTask", input: "n", modifiers: .command, action: #selector(newTask), title: "New Task"),
       enabledCommand("focusSearch", input: "f", modifiers: .command, action: #selector(focusSearch), title: "Find"),
       isPad
@@ -153,6 +154,7 @@ public final class T3KeyboardCommandsView: ExpoView {
     return command
   }
 
+  @objc private func openNotifications() { emit("notifications") }
   @objc private func newTask() { emit("newTask") }
   @objc private func openCommandPalette() { emit("commandPalette") }
   @objc private func paletteNext() { emit("paletteNext") }

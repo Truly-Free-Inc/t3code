@@ -22,7 +22,7 @@ it.layer(SqlitePersistence.layerMemory)("routine outputs", (it) => {
         })}, '2026-12-09T00:00:00.000Z')
       `;
       const posted: Array<[string, unknown]> = [];
-      const targets = makeOutputTargets();
+      const targets = makeOutputTargets("2001-01-01T00:00:00.000Z");
       yield* targets.register({
         slackPost: (input) => Effect.sync(() => void posted.push(["slack", input])),
         prComment: (input) => Effect.sync(() => void posted.push(["pr", input])),
@@ -42,6 +42,9 @@ it.layer(SqlitePersistence.layerMemory)("routine outputs", (it) => {
           { type: "none" },
         ]),
       });
+      yield* sql`INSERT INTO routine_output_delivery
+        (message_id, output_index, task_id, output_type, outcome, error, at)
+        VALUES ('m1', 0, 't1', 'slack_post', 'posting', NULL, '2000-01-01T00:00:00.000Z')`;
       yield* run;
       yield* run;
 

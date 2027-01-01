@@ -1,6 +1,8 @@
+import type { TandemInkMark } from "@t3tools/contracts/tandemSurface";
+import type { TandemCursorStyle } from "@t3tools/contracts/desktopControl";
 import type { TandemCardKind } from "@t3tools/contracts/tandemSession";
 
-export type TandemView = "pill" | "composer" | "cards" | "reader";
+export type TandemView = "pill" | "composer" | "cards" | "reader" | "ink";
 
 export interface TandemCardFace {
   readonly id: string;
@@ -15,6 +17,24 @@ export interface TandemCardFace {
 
 /** From the main process to a Tandem window. Words arrive translated. */
 export type TandemWindowUpdate =
+  | { readonly view: "ink"; readonly marks: readonly TandemInkMark[]; readonly closeLabel: string }
+  | {
+      readonly view: "agent";
+      readonly following: boolean;
+      readonly degrees?: number;
+      readonly parked?: { readonly x: number; readonly y: number } | null;
+      readonly review?: {
+        readonly id: number;
+        readonly x: number;
+        readonly y: number;
+        readonly width: number;
+        readonly label: string;
+        readonly seconds: number;
+      } | null;
+      readonly style: TandemCursorStyle;
+      readonly color: string;
+      readonly at: { readonly x: number; readonly y: number } | null;
+    }
   | {
       readonly view: "pill";
       readonly mark: "logo" | "faded-logo" | "moon" | "stop";
@@ -50,6 +70,9 @@ export type TandemWindowUpdate =
 
 /** From a Tandem window to the main process. */
 export type TandemWindowMessage =
+  | { readonly type: "review-shown"; readonly id: number }
+  | { readonly type: "ink-hover"; readonly on: boolean }
+  | { readonly type: "ink-close"; readonly id: number }
   /** The keyboard left the empty composer. */
   | { readonly type: "left" }
   | { readonly type: "open" | "mic" | "stop" | "reset" }

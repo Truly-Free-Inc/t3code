@@ -26,6 +26,8 @@ export interface RoutinePauseInput {
 }
 
 export interface RoutineRunFinished {
+  readonly providerFailure?: boolean;
+  readonly runIds?: ReadonlyArray<RunId>;
   readonly messageId: MessageId;
   readonly threadId: ThreadId;
   readonly runId: RunId | null;

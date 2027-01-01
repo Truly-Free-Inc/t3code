@@ -24,7 +24,8 @@ export type RasterTool =
   | "pen6"
   | "pen7"
   | "marker"
-  | "eraser";
+  | "eraser"
+  | "selection";
 
 export type DesktopCommand =
   | {
@@ -43,6 +44,7 @@ export type DesktopCommand =
       readonly speed?: number;
       readonly relativeX?: boolean;
       readonly relativeY?: boolean;
+      readonly locked?: boolean;
     }
   /** Sets the default pointer speed preset for subsequent moves (`balanced` = 5200, `deliberate` = 2600, `fast` = immediate). */
   | { readonly kind: "speed"; readonly preset: MoveSpeedPreset }
@@ -59,7 +61,7 @@ export type DesktopCommand =
   | { readonly kind: "type"; readonly text: string }
   | { readonly kind: "press"; readonly keyCode: number; readonly flags: number }
   | { readonly kind: "open"; readonly app: string }
-  | { readonly kind: "wait"; readonly seconds: number }
+  | { readonly kind: "wait"; readonly seconds: number; readonly until?: number }
   /** Moves Tandem's pill so its top centre is here; undefined puts it back above the front window. */
   | { readonly kind: "pill"; readonly at: Point | undefined }
   | { readonly kind: "ink"; readonly ink: Ink }
@@ -67,6 +69,7 @@ export type DesktopCommand =
   | {
       readonly kind: "raster";
       readonly tool: RasterTool;
+      readonly action?: "lasso" | "copy" | "cut" | "paste";
       readonly phase: "stroke" | "continue" | "up";
       readonly points: ReadonlyArray<Point>;
       readonly color?: string;
@@ -673,6 +676,15 @@ function parseLine(line: string, bounds: Bounds): DesktopCommand | string {
         at = { x: mx.value, y: my.value };
         if (tokens.length === 3) {
           const third = tokens[2]!.toLowerCase();
+          if (third === "locked") {
+            if (
+              !relativeX ||
+              !relativeY ||
+              Math.max(Math.abs(mx.value), Math.abs(my.value)) > 32767
+            )
+              return "locked moves need two signed deltas within ±32767.";
+            return { kind: "move", at, relativeX, relativeY, locked: true };
+          }
           if (SPEED_PRESETS.has(third as MoveSpeedPreset)) {
             return {
               kind: "move",
@@ -814,6 +826,12 @@ function parseLine(line: string, bounds: Bounds): DesktopCommand | string {
       return { kind: "open", app };
     }
     case "wait": {
+      if (tokens[0]?.startsWith("@")) {
+        const until = Number(tokens[0].slice(1));
+        if (tokens.length !== 1 || !/^@\d+(?:\.\d+)?$/.test(tokens[0]) || !Number.isFinite(until))
+          return "wait @ takes a nonnegative monotonic timestamp in seconds.";
+        return { kind: "wait", seconds: 0, until };
+      }
       const seconds = Number(tokens[0]);
       if (tokens.length !== 1 || !Number.isFinite(seconds) || seconds < 0) {
         return "wait takes a number of seconds, such as wait 1.5.";
@@ -999,6 +1017,29 @@ function parseLine(line: string, bounds: Bounds): DesktopCommand | string {
       if (label === undefined || label.trim() === "")
         return "confirm's label must be one JSON string.";
       return { kind: "confirm", seconds, at, label: label.trim() };
+    }
+    case "lasso":
+    case "selection": {
+      const action = verb === "lasso" ? "lasso" : tokens.shift()?.toLowerCase();
+      if (action !== "lasso" && action !== "copy" && action !== "cut" && action !== "paste") {
+        return "selection takes copy, cut or paste.";
+      }
+      if (action === "paste") {
+        if (tokens.length !== 0 && tokens.length !== 2)
+          return "selection paste takes optional X Y.";
+      } else if (
+        tokens.length % 2 !== 0 ||
+        (tokens.length < 6 && (action === "lasso" || tokens.length > 0))
+      ) {
+        return "A lasso takes at least three X Y points.";
+      }
+      const points: Point[] = [];
+      for (let i = 0; i < tokens.length; i += 2) {
+        const p = point(tokens, i, bounds);
+        if (typeof p === "string") return p;
+        points.push(p);
+      }
+      return { kind: "raster", tool: "selection", phase: "stroke", action, points };
     }
     case "sleep": {
       const ms = tokens.length === 0 ? 32 : Number(tokens[0]);

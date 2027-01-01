@@ -13,6 +13,10 @@ extension Launcher {
 
   /// One line from the server, which never waits behind the helper's other requests.
   func callLine(_ request: [String: Any]) {
+    if let intent = request["intent"] as? String, let turn = request["turn"] as? Int {
+      voiceAudioQueue.async { replyPlayer.signal(turn, intent) }
+      return
+    }
     if let state = request["microphone"] as? String {
       guard sessionVoice, listening || screenLock.isLocked else { return }
       _ = setListening(state != "off", sleeping: state == "sleeping")

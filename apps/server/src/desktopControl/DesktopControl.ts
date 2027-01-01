@@ -1,6 +1,8 @@
+import { VoiceStudio } from "../voiceStudio.ts";
 import { CommandId, MessageId, type RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
   DesktopCommandError,
+  type DesktopActInput,
   type DesktopActLineResult,
   type DesktopActResult,
   type DesktopControlError,
@@ -40,7 +42,7 @@ import {
   TandemReplyOver,
   TandemSessionHelperEvent,
 } from "@t3tools/contracts/tandemSession";
-import { HeardByCall, TandemControlKey } from "@t3tools/contracts/tandemSurface";
+import { HeardByCall, TandemControlKey, TandemInkMark } from "@t3tools/contracts/tandemSurface";
 import type { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import * as FeatureFlags from "@t3tools/shared/FeatureFlags";
@@ -120,29 +122,6 @@ import * as VoiceTiming from "./VoiceTiming.ts";
 const MAX_IMAGE_EDGE = 1568;
 
 const GlobalPoint = Schema.Struct({ x: Schema.Number, y: Schema.Number });
-const HelperMark = Schema.Struct({
-  id: Schema.Int,
-  shape: Schema.String,
-  points: Schema.Array(GlobalPoint),
-  radius: Schema.optional(Schema.Number),
-  width: Schema.optional(Schema.Number),
-  height: Schema.optional(Schema.Number),
-  text: Schema.optional(Schema.String),
-  color: Schema.optional(Schema.String),
-  fill: Schema.optional(Schema.String),
-  background: Schema.optional(Schema.String),
-  name: Schema.optional(Schema.String),
-  start: Schema.optional(Schema.Number),
-  end: Schema.optional(Schema.Number),
-  stroke: Schema.optional(Schema.Number),
-  size: Schema.optional(Schema.Number),
-  textStyle: Schema.optional(Schema.String),
-  font: Schema.optional(Schema.String),
-  bold: Schema.optional(Schema.Boolean),
-  outline: Schema.optional(Schema.Boolean),
-  wrap: Schema.optional(Schema.Number),
-  corner: Schema.optional(Schema.Number),
-});
 const StopReason = Schema.Literals(["escape", "button", "shortcut"]);
 export type StopReason = typeof StopReason.Type;
 const HelperStop = Schema.Struct({ event: Schema.Literal("stop"), reason: StopReason });
@@ -282,7 +261,7 @@ const HelperInfo = Schema.Struct({
   pointer: GlobalPoint,
   accessibility: Schema.Boolean,
   screenRecording: Schema.Boolean,
-  ink: Schema.Array(HelperMark),
+  ink: Schema.Array(TandemInkMark),
   heldModifiers: Schema.optional(Schema.Array(Schema.String)),
   monotonicSeconds: Schema.optional(Schema.Number),
   /** How long ago the user last touched the mouse or keyboard. */
@@ -292,6 +271,7 @@ export type HelperInfo = typeof HelperInfo.Type;
 type HelperDisplay = HelperInfo["displays"][number];
 
 const HelperActOutput = Schema.Struct({
+  secureInputHeld: Schema.optional(Schema.Boolean),
   results: Schema.Array(
     Schema.Struct({
       status: Schema.Literals(["done", "failed"]),
@@ -327,6 +307,7 @@ export type HelperStep =
       readonly speed?: number;
       readonly relativeX?: boolean;
       readonly relativeY?: boolean;
+      readonly locked?: boolean;
     }
   | {
       readonly kind: "confirm";
@@ -431,6 +412,7 @@ export class MacHelper extends Context.Service<
     /** Stops the running batch or write from outside the request lane. */
     readonly cancelAct?: Effect.Effect<void>;
     /** Gives the user's pointer back before the agent's work is over. */
+    readonly renewPointer?: Effect.Effect<void>;
     readonly pointerHome?: Effect.Effect<void, DesktopControlUnavailableError>;
     /** A core tool request; the reply holds `result` or `failure`. */
     readonly extended: (
@@ -483,6 +465,10 @@ export class MacHelper extends Context.Service<
     ) => Effect.Effect<void, DesktopControlUnavailableError>;
     /** Tells when a reply with a `turn` is over; absent where nothing does. */
     readonly replies?: {
+      readonly signal?: (
+        turn: number,
+        intent: TandemReplyTurns.SpeechIntent | "prepare" | "discard",
+      ) => Effect.Effect<void>;
       /** Nothing more of it comes; `cut` also silences it. `over` always follows. */
       readonly end: (
         turn: number,
@@ -1066,7 +1052,7 @@ export class DesktopControl extends Context.Service<
       caller: Caller,
     ) => Effect.Effect<DesktopSnapshot, DesktopControlError>;
     readonly act: (
-      input: { readonly display?: number | undefined; readonly commands: string },
+      input: DesktopActInput,
       caller: Caller,
     ) => Effect.Effect<DesktopActResult, DesktopControlError>;
     /**
@@ -1323,7 +1309,11 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
   // What tandem_speak_reply already answered for a caller's key, until the pill's session ends.
   const spokenReplies = yield* Ref.make(new Map<string, TandemSpeakReplyResult>());
   const tandemVoice = yield* TandemVoice.TandemVoice;
+  const studio = yield* Effect.serviceOption(VoiceStudio);
   const replyVoice = yield* makeReplyVoice({
+    studio: Option.getOrUndefined(studio),
+    enabled: tandemVoice.enabled,
+    signal: (turn, intent) => helper.replies?.signal?.(turn, intent) ?? Effect.void,
     speaker: tandemVoice.speaker,
     kokoro: tandemVoice.kokoro,
     orpheus: tandemVoice.orpheus,
@@ -1393,6 +1383,7 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
   const replyTurns = yield* TandemReplyTurns.make({
     voice: replyVoice,
     player: helper.replies,
+    interrupted: Option.getOrUndefined(liveSession)?.interrupted,
     wanted: Effect.fn("DesktopControl.wantsReply")(function* (reply) {
       if ((yield* cardsNow) === undefined) return false;
       return !reply.isBubble || (yield* isBubble(reply.threadId));
@@ -1401,6 +1392,16 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
       Effect.flatMap(cardsNow, (cards) => cards?.answer(text, threadId) ?? Effect.void),
   });
   if (Option.isSome(liveSession)) {
+    yield* (liveSession.value.speechIntents ?? Stream.empty).pipe(
+      Stream.runForEach((intent) =>
+        Effect.flatMap(replyTurns.current, (turn) =>
+          turn === undefined
+            ? Effect.void
+            : (helper.replies?.signal?.(turn, intent) ?? Effect.void),
+        ),
+      ),
+      Effect.forkScoped,
+    );
     /** The threads of bubbles that wait for a yes. */
     const asking = yield* Ref.make<ReadonlySet<ThreadId>>(new Set());
     let muted = false;
@@ -2265,9 +2266,17 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
   const shoot = Effect.fn("DesktopControl.shoot")(function* (
     display: HelperDisplay,
     quiet: boolean,
+    fresh = false,
   ) {
     const size = imageSize(display);
-    const { data, capturedAt } = yield* helper.capture(display.id, size, { quiet });
+    // An explicit full rect bypasses the helper's stream buffer, which can predate the input.
+    const { data, capturedAt } = yield* helper.capture(
+      display.id,
+      size,
+      fresh
+        ? { quiet, rect: { x: 0, y: 0, width: display.width, height: display.height } }
+        : { quiet },
+    );
     const shot: Shot = {
       data,
       capturedAt,
@@ -2287,7 +2296,10 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
   });
 
   /** The newest frame of the display when nothing has acted since; otherwise a new one. */
-  const frameOf = Effect.fn("DesktopControl.frameOf")(function* (display: HelperDisplay) {
+  const frameOf = Effect.fn("DesktopControl.frameOf")(function* (
+    display: HelperDisplay,
+    maxAge = FRESH_FRAME_MS,
+  ) {
     const shot = yield* Ref.get(latest);
     const acted = yield* Ref.get(lastAction);
     const now = yield* Clock.currentTimeMillis;
@@ -2295,7 +2307,9 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
       shot !== undefined &&
       shot.displayId === display.id &&
       shot.takenAt > acted &&
-      now - shot.takenAt < FRESH_FRAME_MS
+      now - shot.takenAt < maxAge &&
+      shot.width === imageSize(display).width &&
+      shot.height === imageSize(display).height
     ) {
       return shot;
     }
@@ -2595,32 +2609,96 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
     });
   });
 
+  // Keep only the last monitor set. The Mac helper serializes capture requests.
+  const thumbnailCache = new Map<
+    number,
+    { takenAt: number; width: number; height: number; data: string }
+  >();
+  const thumbnails = Effect.fn("DesktopControl.thumbnails")(function* (
+    info: HelperInfo,
+    selected: number,
+  ) {
+    const pointerDisplay = displayOf(info.displays, info.pointer);
+    const now = yield* Clock.currentTimeMillis;
+    const acted = yield* Ref.get(lastAction);
+    for (const id of thumbnailCache.keys())
+      if (!info.displays.some((d) => d.id === id)) thumbnailCache.delete(id);
+    const images = yield* Effect.forEach(
+      info.displays,
+      (d, index) => {
+        if (index === selected) return Effect.undefined;
+        const scale = Math.min(1, 256 / Math.max(d.width, d.height));
+        const { x, y, width, height } = d;
+        const size = {
+          width: Math.max(1, Math.round(width * scale)),
+          height: Math.max(1, Math.round(height * scale)),
+        };
+        // One-shot rects also keep thumbnails from retargeting the primary display stream.
+        const cached = thumbnailCache.get(d.id);
+        const image: Effect.Effect<Capture, DesktopControlUnavailableError> =
+          cached &&
+          cached.width === width &&
+          cached.height === height &&
+          cached.takenAt > acted &&
+          now - cached.takenAt < 500
+            ? Effect.succeed(cached)
+            : helper.capture(d.id, size, { quiet: true, rect: { x: 0, y: 0, width, height } }).pipe(
+                Effect.tap(({ data }) =>
+                  Effect.sync(() => {
+                    thumbnailCache.set(d.id, { takenAt: now, width, height, data });
+                  }),
+                ),
+              );
+        return image.pipe(
+          Effect.map(({ data }) => ({
+            display: index,
+            isPointerDisplay: index === pointerDisplay,
+            bounds: { x, y, width, height },
+            ...size,
+            mimeType: "image/jpeg" as const,
+            data,
+          })),
+          Effect.orElseSucceed(() => undefined),
+        );
+      },
+      { concurrency: 3 },
+    );
+    return images.filter((image) => image !== undefined);
+  });
+
   const look = Effect.fn("DesktopControl.look")(function* (
     input: { readonly display?: number | undefined },
     caller: Caller,
+    mode: "snapshot" | "observe" | "bubble" = "snapshot",
   ) {
     yield* admit(caller);
-    const { info, displayIndex, display, size, shot } = yield* screenTurns.use(
-      caller.threadId,
-      Effect.fnUntraced(function* (turn) {
-        yield* turn.look;
-        const seen = yield* ready;
-        if (!seen.screenRecording) return yield* noScreenRecording();
-        const picked = yield* pickDisplay(seen, input.display);
-        yield* touch(picked.display);
-        return {
-          info: seen,
-          displayIndex: picked.index,
-          display: picked.display,
-          size: imageSize(picked.display),
-          shot: yield* frameOf(picked.display),
-        };
-      }),
-    );
+    const { info, displayIndex, display, size, shot, otherDisplayThumbnails } =
+      yield* screenTurns.use(
+        caller.threadId,
+        Effect.fnUntraced(function* (turn) {
+          yield* turn.look;
+          const seen = yield* ready;
+          if (!seen.screenRecording) return yield* noScreenRecording();
+          const picked = yield* pickDisplay(seen, input.display);
+          yield* touch(picked.display);
+          const others =
+            mode === "observe" && seen.displays.length > 1
+              ? yield* Effect.forkChild(thumbnails(seen, picked.index))
+              : undefined;
+          return {
+            info: seen,
+            displayIndex: picked.index,
+            display: picked.display,
+            size: imageSize(picked.display),
+            shot: yield* frameOf(picked.display, mode === "bubble" ? 1500 : FRESH_FRAME_MS),
+            otherDisplayThumbnails: others === undefined ? undefined : yield* Fiber.join(others),
+          };
+        }),
+      );
     if (caller.threadId !== undefined && shot.capturedAt !== undefined) {
       yield* voiceTiming.observed(caller.threadId, shot.capturedAt);
     }
-    return { info, displayIndex, display, size, shot };
+    return { info, displayIndex, display, size, shot, otherDisplayThumbnails };
   });
 
   const snapshot = Effect.fn("DesktopControl.snapshot")(function* (
@@ -2634,14 +2712,22 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
   const observe = Effect.fn("DesktopControl.observe")(function* (
     input: { readonly display?: number | undefined },
     caller: Caller,
+    mode: "observe" | "bubble" = "observe",
   ) {
-    const { info, displayIndex, display, size, shot } = yield* look(input, caller);
+    const { info, displayIndex, display, size, shot, otherDisplayThumbnails } = yield* look(
+      input,
+      caller,
+      mode,
+    );
+    const monotonicSeconds =
+      mode === "bubble" ? (shot.capturedAt ?? info.monotonicSeconds) : info.monotonicSeconds;
     const px = (info.pointer.x - display.x) * size.scale;
     const py = (info.pointer.y - display.y) * size.scale;
     const onDisplay = px >= 0 && py >= 0 && px < size.width && py < size.height;
     return {
       ...(yield* rulesFor(caller)),
       display: displayIndex,
+      ...(otherDisplayThumbnails === undefined ? {} : { otherDisplayThumbnails }),
       displays: info.displays.map((d, index) => ({
         index,
         width: imageSize(d).width,
@@ -2652,7 +2738,7 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
       pointer: onDisplay ? { x: Math.floor(px), y: Math.floor(py) } : null,
       ink: inkInPixels(info),
       ...(info.heldModifiers === undefined ? {} : { heldModifiers: info.heldModifiers }),
-      ...(info.monotonicSeconds === undefined ? {} : { monotonicSeconds: info.monotonicSeconds }),
+      ...(monotonicSeconds === undefined ? {} : { monotonicSeconds }),
       screenshot: {
         mimeType: "image/jpeg" as const,
         data: shot.data,
@@ -2662,19 +2748,45 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
     };
   });
 
+  const bubbleSession = Option.getOrUndefined(liveSession);
+  if (bubbleSession?.attachBubbleLook) {
+    yield* bubbleSession.attachBubbleLook((threadId) =>
+      observe({}, { threadId }, "bubble").pipe(Effect.orElseSucceed(() => undefined)),
+    );
+  }
+
   const runCommands = Effect.fn("DesktopControl.runCommands")(function* (
-    input: { readonly display?: number | undefined; readonly commands: string },
+    input: DesktopActInput,
     caller: Caller,
     turn: TandemTurns.Turn,
   ) {
     const stops = yield* admit(caller);
     const generation = yield* generationOf(caller);
     const info = yield* ready;
-    const { display } = yield* pickDisplay(info, input.display);
+    const { display, index: displayIndex } = yield* pickDisplay(info, input.display);
     const size = imageSize(display);
     const parsed = parseCommands(input.commands, size);
     if (!parsed.ok) {
       return yield* new DesktopCommandError({ line: parsed.line, reason: parsed.reason });
+    }
+    for (const [index, { command }] of parsed.lines.entries()) {
+      if (
+        command.kind === "wait" &&
+        command.until !== undefined &&
+        (platform !== "darwin" ||
+          info.monotonicSeconds === undefined ||
+          command.until - info.monotonicSeconds > 60)
+      ) {
+        return yield* new DesktopCommandError({
+          line: index + 1,
+          reason: "wait @ needs a Mac helper timestamp at most 60 seconds ahead.",
+        });
+      }
+      if (command.kind === "move" && command.locked && platform !== "darwin")
+        return yield* new DesktopCommandError({
+          line: index + 1,
+          reason: "Locked moves require macOS.",
+        });
     }
     if (!info.accessibility && parsed.lines.some(({ command }) => usesInput(command))) {
       return yield* unavailable(
@@ -2765,7 +2877,12 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
             ...command,
             at: found ?? (command.at === undefined ? undefined : toGlobal(command.at as Point)),
           };
+        case "wait":
+          return command.until === undefined
+            ? command
+            : { ...command, seconds: Math.max(0, command.until - info.monotonicSeconds!) };
         case "move": {
+          if (command.locked) return { ...command, at: command.at as Point };
           if (found !== undefined) return { ...command, at: found };
           const raw = command.at as Point;
           return {
@@ -2812,6 +2929,8 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
     const found = new Map<number, { readonly at: Point; readonly ms: number }>();
     let pending: Array<{ readonly index: number; readonly step: HelperStep }> = [];
     let stopped: BatchStop | undefined;
+    let secureInputHeld = false;
+    let borrowedPointer = false;
     /** Takes the screen for the line at `index`; its view may be gone since it was planned. */
     const takeFor = Effect.fnUntraced(function* (index: number) {
       const { command, line } = parsed.lines[index]!;
@@ -2829,6 +2948,9 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
         ),
       );
       if (caller.threadId !== undefined) {
+        if (bubbleSession?.bubbleActed && output.results.some((line) => line.status === "done")) {
+          yield* bubbleSession.bubbleActed(caller.threadId);
+        }
         yield* (
           (yield* cardsNow)?.acted(
             caller.threadId,
@@ -2868,6 +2990,10 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
           ...(finding === undefined ? {} : { found: finding.at }),
         };
       });
+      secureInputHeld ||= output.secureInputHeld === true;
+      borrowedPointer ||= run.some(
+        ({ step }) => step.kind === "click" || step.kind === "move" || step.kind === "drag",
+      );
       stopped = output.stopped;
       if (stopped === "user-input") yield* turn.interrupted;
       yield* turn.pass(run.length);
@@ -2894,11 +3020,21 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
       }
       if (!(yield* flush) || !(yield* takeFor(index))) break;
       const started = yield* Clock.currentTimeMillis;
-      const point = yield* locate(display, described, {
+      const finding = locate(display, described, {
         caller,
         stops,
         directOnly: command.kind === "move",
-      }).pipe(Effect.result);
+      });
+      // A slow finder can outlive the one-second watchdog. Renew only during this lookup,
+      // never reacquire a lease the user took back.
+      const point = yield* (
+        borrowedPointer && helper.renewPointer
+          ? Effect.raceFirst(
+              finding,
+              helper.renewPointer.pipe(Effect.delay("400 millis"), Effect.forever),
+            )
+          : finding
+      ).pipe(Effect.result);
       const ms = (yield* Clock.currentTimeMillis) - started;
       yield* stillAdmitted(caller, stops);
       if (point._tag === "Failure") {
@@ -2919,12 +3055,58 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
     const all = parsed.lines.map(
       ({ line }, index): DesktopActLineResult => results[index] ?? { line, status: "skipped" },
     );
-    const rules = yield* rulesFor(caller);
+    const executedLines = all.filter((line) => line.status === "done").length;
+    const observeAfter =
+      input.observeAfter ?? parsed.lines.some(({ command }) => command.kind !== "clear");
+    const capture =
+      observeAfter &&
+      info.screenRecording &&
+      stopped === undefined &&
+      !secureInputHeld &&
+      executedLines > 0;
+    if (capture) yield* Effect.sleep(input.settleMs ?? 120);
+    // A failed follow-up must never turn a completed action into a retryable tool failure.
+    const after = yield* Effect.gen(function* () {
+      yield* stillAdmitted(caller, stops);
+      yield* turn.check;
+      if (capture) yield* turn.look;
+      return yield* ready;
+    }).pipe(Effect.orElseSucceed(() => undefined));
+    const sameDisplay = after?.displays[displayIndex]?.id === display.id;
+    const shot =
+      capture && after?.screenRecording && sameDisplay
+        ? yield* shoot(display, true, true).pipe(Effect.orElseSucceed(() => undefined))
+        : undefined;
+    const state = {
+      ...(yield* rulesFor(caller)),
+      results: all,
+      display: displayIndex,
+      executedLines,
+      ...(executedLines < all.length ? { stoppedAtLine: executedLines + 1 } : {}),
+      ...(stopped === "user-input" ? { interruptedByUser: true } : {}),
+      ...(secureInputHeld ? { secureInputHeld: true } : {}),
+      heldModifiers: after?.heldModifiers ?? [],
+      monotonicSeconds: after?.monotonicSeconds ?? null,
+      frontApp: after?.front?.name ?? null,
+      pointer:
+        after && sameDisplay && displayOf(after.displays, after.pointer) === displayIndex
+          ? toPixels(after.pointer)
+          : null,
+      ...(shot === undefined
+        ? {}
+        : {
+            screenshot: {
+              mimeType: "image/jpeg" as const,
+              data: shot.data,
+              width: shot.width,
+              height: shot.height,
+            },
+          }),
+    };
     return stopped === undefined
-      ? { ...rules, results: all }
+      ? state
       : {
-          ...rules,
-          results: all,
+          ...state,
           stopped:
             stopped === "steer"
               ? STEERED
@@ -2936,9 +3118,8 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
         };
   });
 
-  const act = Effect.fn("DesktopControl.act")(
-    (input: { readonly display?: number | undefined; readonly commands: string }, caller: Caller) =>
-      screenTurns.use(caller.threadId, (turn) => runCommands(input, caller, turn)),
+  const act = Effect.fn("DesktopControl.act")((input: DesktopActInput, caller: Caller) =>
+    screenTurns.use(caller.threadId, (turn) => runCommands(input, caller, turn)),
   );
 
   const runTool = Effect.fn("DesktopControl.runTool")(function* (
@@ -3257,11 +3438,7 @@ const Reply = Schema.Struct({
 });
 const decodeReply = Schema.decodeUnknownEffect(Reply);
 const isMicrophoneReport = Schema.is(
-  Schema.Struct({
-    event: Schema.Literal("microphone"),
-    rebuilt: Schema.optionalKey(Schema.Boolean),
-    droppedBuffers: Schema.optionalKey(Schema.Int),
-  }),
+  Schema.Struct({ event: Schema.Literals(["microphone", "audio-state"]) }),
 );
 const isHelperStop = Schema.is(HelperStop);
 const isHelperPrompt = Schema.is(HelperPrompt);
@@ -3509,14 +3686,10 @@ const makeMacHelper = Effect.fn("MacHelper.make")(function* () {
                                     : isReplyOver(value)
                                       ? PubSub.publish(repliesOver, value)
                                       : isMicrophoneReport(value)
-                                        ? Effect.void.pipe(
-                                            Effect.withSpan("Tandem.microphone", {
-                                              attributes: {
-                                                rebuilt: value.rebuilt === true,
-                                                droppedBuffers: value.droppedBuffers,
-                                              },
-                                            }),
-                                          )
+                                        ? Option.match(TandemSurface.audioEvent(value), {
+                                            onNone: () => Effect.void,
+                                            onSome: TandemSurface.traceAudio,
+                                          })
                                         : Queue.offer(replies, Option.some(value)),
       ),
       Effect.ignore,
@@ -3720,6 +3893,7 @@ const makeMacHelper = Effect.fn("MacHelper.make")(function* () {
   const speak = (text: string, turn?: number) =>
     request({ op: "speak", text, turn }, Duration.seconds(5)).pipe(Effect.flatMap(done));
   const replies: NonNullable<MacHelper["Service"]["replies"]> = {
+    signal: (turn, intent) => call({ turn, intent }),
     end: (turn, cut) =>
       request({ op: "reply-end", turn, cut }, Duration.seconds(5)).pipe(Effect.flatMap(done)),
     over: Stream.fromPubSub(repliesOver),
@@ -3790,7 +3964,12 @@ const makeMacHelper = Effect.fn("MacHelper.make")(function* () {
     request({ op: "session-pill", ...mood }, Duration.seconds(10)).pipe(Effect.flatMap(done));
   // No id and no reply, and read at once: a request can be running for a while.
   const call = Effect.fn("MacHelper.call")(
-    function* (line: TandemCallSource.CallLine | TandemCallSource.MicrophoneLine) {
+    function* (
+      line:
+        | TandemCallSource.CallLine
+        | TandemCallSource.MicrophoneLine
+        | { turn: number; intent: TandemReplyTurns.SpeechIntent | "prepare" | "discard" },
+    ) {
       const running = yield* Ref.get(current);
       if (Option.isNone(running)) return;
       const text = yield* encodeRequest(line);
@@ -3842,7 +4021,15 @@ const makeMacHelper = Effect.fn("MacHelper.make")(function* () {
     listening,
     cursor,
     ack,
-    ...(platform === "darwin" ? { cards, sessionPill, call, replies } : {}),
+    ...(platform === "darwin"
+      ? {
+          cards,
+          sessionPill,
+          call,
+          replies,
+          renewPointer: request({ op: "pointer-renew" }, Duration.seconds(1)).pipe(Effect.ignore),
+        }
+      : {}),
     ...(windows ? { controlKeys: Stream.fromPubSub(controlKeys) } : {}),
   });
   const surface = windows ? yield* TandemSurface.attached : undefined;

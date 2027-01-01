@@ -1,5 +1,4 @@
 import type { TeamRelayLiveState } from "@t3tools/client-runtime/state/team-relay";
-import { messageAvatars } from "@t3tools/client-runtime/state/team-relay-messaging";
 import { cardFor, personStatus } from "@t3tools/client-runtime/state/team-relay-people";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type {
@@ -23,7 +22,6 @@ import {
 
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { Sheet, SheetHeader, SheetPopup, SheetTitle } from "../ui/sheet";
-import { TeamRelayPhotosContext } from "./TeamRelayAvatar";
 import {
   BotCardView,
   PersonCardView,
@@ -85,11 +83,9 @@ export function TeamRelayPeopleProvider({
     onMessage,
     openProfile: (pubkey) => setPanel(personKey(pubkey, overview.people)),
   };
-  const avatars = messageAvatars(overview.people, value.cards);
-  const photoOf = (pubkey: string) => avatars(pubkey).picture;
   return (
     <PeopleContext value={value}>
-      <TeamRelayPhotosContext value={photoOf}>{children}</TeamRelayPhotosContext>
+      {children}
       {trusphere ? <FillTimeZone environmentId={environmentId} /> : null}
       <TeamRelayProfilePanel
         pubkey={panel}

@@ -20,7 +20,11 @@ import {
   type OrchestrationV2RuntimeRequest,
   type OrchestrationV2ServerCommand,
 } from "@t3tools/contracts/orchestrationV2";
-import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import * as EffectOutbox from "../orchestration-v2/EffectOutbox.ts";
+import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
+import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import { CodexProviderCapabilities } from "../orchestration-v2/Adapters/CodexAdapterSupport.ts";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -2905,6 +2909,65 @@ it.layer(SqlitePersistence.layerMemory)("BotService", (it) => {
       runId,
     });
 
+    it.effect("a model-only limit moves this and the next conversation to a sibling model", () =>
+      Effect.gen(function* () {
+        const world = yield* makeWorld;
+        yield* run(
+          world,
+          Effect.gen(function* () {
+            const bots = yield* BotService.BotService;
+            const sibling = { instanceId: claude, model: "claude-sonnet-4-5" };
+            const { bot } = yield* bots.upsert(botInput({ fallbackModelSelections: [sibling] }));
+            const wake = (key: string) =>
+              bots.wake({
+                botId: bot.id,
+                channel: "team-relay",
+                conversationKey: key,
+                asker: relayAsker,
+                text: "continue",
+                wakeId: key,
+              });
+            const { threadId } = yield* wake("first");
+            const at = "2026-12-15T12:00:00.000Z";
+            const resetAt = "2099-01-01T17:30:00.000Z";
+            const item = limitItem("limited", resetAt, at);
+            const attachment = {
+              type: "image",
+              id: "file",
+              name: "image.png",
+              mimeType: "image/png",
+              sizeBytes: 20,
+            };
+            yield* Ref.set(world.approvalItems, [
+              {
+                type: "dynamic_tool",
+                toolName: "create_issue",
+                status: "completed",
+                runId: "limited",
+              },
+            ]);
+            yield* Ref.set(world.failoverRecords, {
+              runs: [failedRun("limited", 1, claudeModel, at)],
+              turnItems: [{ ...item, failure: { ...item.failure, modelCooldown: { resetAt } } }],
+              messages: [{ ...userMessage("limited", "continue"), attachments: [attachment] }],
+            });
+            yield* bots.handle({
+              type: "run.updated",
+              threadId,
+              payload: { id: "limited", threadId, status: "failed" },
+            } as never);
+            const sent = (yield* Ref.get(world.commands)).find(
+              (c) => c.type === "message.dispatch",
+            );
+            assert.deepEqual(sent?.modelSelection, sibling);
+            assert.deepEqual(sent?.attachments as unknown, [attachment]);
+            assert.include(sent?.text ?? "", "create_issue");
+            yield* wake("second");
+            assert.deepEqual((yield* Ref.get(world.launches)).at(-1)?.modelSelection, sibling);
+          }),
+        );
+      }),
+    );
     it.effect("fails a limited bot over to its next provider and resends the turn", () =>
       Effect.gen(function* () {
         const world = yield* makeWorld;
@@ -2944,12 +3007,60 @@ it.layer(SqlitePersistence.layerMemory)("BotService", (it) => {
             const [first, second] = dispatches;
             assert.strictEqual(first!.commandId, second!.commandId);
             if (first?.type !== "message.dispatch") return assert.fail("no failover dispatch");
+            assert.strictEqual(first.failoverOfRunId, RunId.make("run-1"));
             assert.deepStrictEqual(first.modelSelection, codexModel);
             assert.isTrue(first.stopBackgroundWork);
             assert.include(first.text, "Run web then mobile tests");
-            assert.strictEqual(
-              first.notification?.summary,
-              `Switched from ${claude} to ${codex}: usage limit until ${formatResetTime(Date.parse(resetAt))}.`,
+            const instanceId = codex;
+            const modelSelection = codexModel;
+            const adapter = {
+              instanceId,
+              driver: ProviderDriverKind.make("codex"),
+              getCapabilities: () => Effect.succeed(CodexProviderCapabilities),
+              planSelectionTransition: () =>
+                Effect.succeed({ type: "apply_on_next_turn" as const }),
+              openSession: () => Effect.die("No provider process needed for answers"),
+            } as ProviderAdapter.ProviderAdapter["Service"];
+
+            yield* Effect.gen(function* () {
+              const orchestrator = yield* Orchestrator.OrchestratorV2;
+              yield* orchestrator.dispatch({
+                type: "thread.create",
+                commandId: CommandId.make(`create:${threadId}`),
+                threadId,
+                projectId: ProjectId.make("project:bot-answer"),
+                title: "Bot",
+                modelSelection,
+                runtimeMode: "approval-required",
+                interactionMode: "default",
+                branch: null,
+                worktreePath: null,
+                createdBy: "user",
+                creationSource: "server",
+              });
+
+              yield* orchestrator.dispatch(first);
+            }).pipe(
+              Effect.provide(
+                Layer.fresh(
+                  Layer.mergeAll(
+                    ProjectionStore.layer.pipe(
+                      Layer.provide(NodeCrypto.layerDigest),
+                      Layer.provide(SqlitePersistence.layerMemory),
+                    ),
+                    EffectOutbox.layer.pipe(Layer.provide(SqlitePersistence.layerMemory)),
+                    ProviderReplayHarness.layerWithRegistry(
+                      { name: "bot-failover" },
+                      ProviderAdapterRegistry.layerFromAdapters([adapter]),
+                      { databaseLayer: SqlitePersistence.layerMemory, runEffectWorker: false },
+                    ),
+                  ),
+                ),
+              ),
+            );
+            assert.include(
+              yield* Ref.get(world.notices),
+              `Switched from ${claude} (${claudeModel.model}) to ${codex} (${codexModel.model}): usage limit until ${formatResetTime(Date.parse(resetAt))}.`,
             );
             const audit = yield* auditRows(bot.id);
             assert.deepStrictEqual(
@@ -3133,6 +3244,10 @@ it.layer(SqlitePersistence.layerMemory)("BotService", (it) => {
                 0,
               );
               const notice = allBlockedNotice(Date.parse(codexReset));
+              assert.lengthOf(
+                (yield* Ref.get(world.told)).filter((reply) => reply.includes(notice)),
+                1,
+              );
               assert.deepStrictEqual(
                 (yield* Ref.get(world.notices)).filter((text) => text === notice).length >= 1,
                 true,

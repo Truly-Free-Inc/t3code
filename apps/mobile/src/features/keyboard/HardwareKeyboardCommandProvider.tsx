@@ -1,3 +1,4 @@
+import { openSettings } from "../settings/settings-navigation";
 import { StackActions, useNavigation } from "@react-navigation/native";
 import { msg, useMessages } from "gt-react-native";
 import { Platform } from "react-native";
@@ -118,6 +119,7 @@ export function HardwareKeyboardCommandProvider({
   const enabledCommands = useMemo(() => {
     const commands = new Set<HardwareKeyboardCommand>(registeredCommands);
     commands.add("newTask");
+    commands.add("notifications");
     commands.add("commandPalette");
     commands.add("arrangeThreads");
     if (pathname !== "/" && !pathname.startsWith("/threads/")) {
@@ -140,6 +142,10 @@ export function HardwareKeyboardCommandProvider({
     (command: HardwareKeyboardCommand) => {
       if (command === "threadJumpHold" || command === "threadJumpRelease") {
         threadJumpHints.setModifierHeld(command === "threadJumpHold");
+        return;
+      }
+      if (command === "notifications") {
+        openSettings(navigation, "SettingsNotifications");
         return;
       }
       if (command === "commandPalette") {

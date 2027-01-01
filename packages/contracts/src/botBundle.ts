@@ -1,3 +1,4 @@
+import { ScheduledTask } from "./scheduledTask.ts";
 import * as Schema from "effect/Schema";
 
 import { IsoDateTime, TrimmedNonEmptyString } from "./baseSchemas.ts";
@@ -53,6 +54,7 @@ export const BotBundleBot = Schema.Struct({
   avatarCharacter: Bot.fields.avatarCharacter,
   instructions: Bot.fields.instructions,
   modelSelection: BotBundleModelSelection,
+  fallbackModelSelections: Bot.fields.fallbackModelSelections,
   runtimeMode: RuntimeMode,
   toolPolicy: BotToolPolicy,
   wake: BotWake,
@@ -88,6 +90,14 @@ export const BotBundleRoutine = Schema.Struct({
       Schema.Number.check(Schema.isGreaterThanOrEqualTo(0), Schema.isLessThanOrEqualTo(100_000)),
     ),
   ),
+  fallbackModelSelections: ScheduledTask.fields.fallbackModelSelections,
+  modelOverride: ScheduledTask.fields.modelOverride,
+  timeZone: ScheduledTask.fields.timeZone,
+  runsRemaining: ScheduledTask.fields.runsRemaining,
+  expiresAt: ScheduledTask.fields.expiresAt,
+  threadMode: ScheduledTask.fields.threadMode,
+  outputs: ScheduledTask.fields.outputs,
+  skills: ScheduledTask.fields.skills,
   sourceTaskId: Schema.optionalKey(TrimmedNonEmptyString.check(Schema.isMaxLength(200))),
 });
 export type BotBundleRoutine = typeof BotBundleRoutine.Type;

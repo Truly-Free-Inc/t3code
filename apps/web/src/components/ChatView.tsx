@@ -5148,6 +5148,13 @@ export default function ChatView(props: ChatViewProps) {
           onAddDevice={addDeviceSurfaceStable}
           onAddSubagents={isServerThread ? addSubagentsSurfaceStable : undefined}
           onAddSideChat={sideChatsOffered ? openSideChatStable : undefined}
+          onAddVoiceStudio={
+            isServerThread &&
+            activeThreadRef &&
+            serverConfig?.environment.capabilities.voiceStudio === 1
+              ? () => useRightPanelStore.getState().open(activeThreadRef, "voiceStudio")
+              : undefined
+          }
           onAddStudio={studioEnabled ? addStudioSurfaceStable : undefined}
           browserAvailable={canOperatePreview && browserAvailable}
           terminalAvailable={activeProject !== null && canOperateTerminal}

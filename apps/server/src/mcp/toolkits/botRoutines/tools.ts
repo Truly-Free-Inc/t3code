@@ -7,6 +7,7 @@ import {
   ScheduledTaskId,
   TrimmedNonEmptyString,
 } from "@t3tools/contracts/baseSchemas";
+import { BotFallbackModelSelections } from "@t3tools/contracts/bots";
 import { ModelSelection } from "@t3tools/contracts/modelSelection";
 import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
 import { ScheduledTask, ScheduledTaskUpsertSchedule } from "@t3tools/contracts/scheduledTask";
@@ -47,7 +48,8 @@ const BotRoutinesTool = Tool.make(BOT_ROUTINES_TOOL, {
     }),
     expiresAt: Schema.optionalKey(IsoDateTime),
     runsRemaining: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThanOrEqualTo(1))),
-    modelOverride: Schema.optionalKey(ModelSelection),
+    modelOverride: Schema.optionalKey(Schema.NullOr(ModelSelection)),
+    fallbackModelSelections: Schema.optionalKey(Schema.NullOr(BotFallbackModelSelections)),
     costCapUsd: Schema.optionalKey(Schema.Number.check(Schema.isGreaterThan(0))),
     reason: Schema.optionalKey(TrimmedNonEmptyString.check(Schema.isMaxLength(500))),
     memory: Schema.optionalKey(Schema.String),

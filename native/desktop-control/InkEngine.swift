@@ -136,6 +136,9 @@ struct Mark {
   let id: Int
   var displayID: CGDirectDisplayID
   var anchor: InkAnchor?
+  var target: InkTarget?
+  var probed = false
+  var hiddenUntil: TimeInterval = 0
   let shape: String
   var points: [CGPoint]
   let radius: Double
@@ -184,14 +187,6 @@ struct Mark {
     wrap = step["wrap"] as? Double
     corner = step["corner"] as? Double
     born = CACurrentMediaTime()
-    duration = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-      ? 0
-      : Mark.drawTime(shape: shape, points: points, radius: radius, size: size, text: text, start: start, end: end)
-  }
-
-  private static func drawTime(
-    shape: String, points: [CGPoint], radius: Double, size: CGSize, text: String?, start: Double?, end: Double?
-  ) -> CFTimeInterval {
     let length: Double =
       switch shape {
       case "line", "arrow", "polyline": pathLength(points)
@@ -200,39 +195,7 @@ struct Mark {
       case "rect", "highlight": 2 * (size.width + size.height)
       default: 0
       }
-    if length > 0 { return min(0.65, max(0.18, length / 1600)) }
-    if let text, !text.isEmpty { return min(1.0, max(0.15, Double(text.count) / 75)) }
-    return 0.18
-  }
-
-  var globalBounds: CGRect {
-    switch shape {
-    case "circle", "arc":
-      guard let c = points.first else { return .zero }
-      let r = radius + (stroke ?? 4)
-      return CGRect(x: c.x - r, y: c.y - r, width: r * 2, height: r * 2)
-    case "rect", "highlight", "platter":
-      guard let o = points.first else { return .zero }
-      return CGRect(origin: o, size: size).insetBy(dx: -6, dy: -6)
-    case "point":
-      guard let c = points.first else { return .zero }
-      return CGRect(x: c.x - 16, y: c.y - 16, width: text == nil ? 32 : 160, height: 32)
-    case "text", "label":
-      guard let o = points.first else { return .zero }
-      return CGRect(x: o.x, y: o.y, width: min(wrap ?? 260, 320), height: max(28, (fontSize ?? 16) * 2.2))
-    case "callout":
-      // The card sits beside the anchor on any side, so the anchor's surroundings bound it.
-      guard let o = points.first else { return .zero }
-      return CGRect(origin: o, size: size).insetBy(dx: -(wrap ?? 360) - 60, dy: -120)
-    default:
-      guard let first = points.first else { return .zero }
-      var minX = first.x, maxX = first.x, minY = first.y, maxY = first.y
-      for p in points {
-        minX = min(minX, p.x); maxX = max(maxX, p.x)
-        minY = min(minY, p.y); maxY = max(maxY, p.y)
-      }
-      return CGRect(x: minX - 10, y: minY - 10, width: max(20, maxX - minX + 20), height: max(20, maxY - minY + 20))
-    }
+    duration = inkDrawTime(length: length, reduceMotion: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
   }
 
   var json: [String: Any] {
@@ -526,14 +489,13 @@ final class InkClosePanel {
 
   var windowNumber: Int { shown ? panel.windowNumber : 0 }
 
-  func show(for mark: Mark, bounds: CGRect? = nil) {
-    targetMarkID = mark.id
-    show(over: bounds ?? mark.globalBounds)
+  func show(over b: CGRect) {
+    show(at: CGPoint(x: b.maxX - 10, y: b.minY - 10))
   }
 
-  func show(over b: CGRect) {
-    let topRight = CGPoint(x: b.maxX - 10, y: b.minY - 10)
-    let cocoa = cocoaPoint(topRight)
+  func show(at point: CGPoint, for mark: Mark? = nil) {
+    targetMarkID = mark?.id
+    let cocoa = cocoaPoint(point)
     panel.setFrameOrigin(NSPoint(x: cocoa.x - 13, y: cocoa.y - 13))
     if !shown {
       shown = true
@@ -609,7 +571,7 @@ final class RasterInkCanvas {
   }
 
   /// Stamps one physics-modeled dab segment from previous point to `point`.
-  func stamp(tool: String, to point: CGPoint, color: NSColor, baseSize: Double, dt: Double, liftOff: Bool) {
+  func stamp(tool: String, to point: CGPoint, color: NSColor, baseSize: Double, dt: Double, liftOff: Bool, publish: Bool = true) {
     guard let ctx = ensureContext() else { return }
     let from = toolLastPoint[tool] ?? point
     toolLastPoint[tool] = point
@@ -663,13 +625,58 @@ final class RasterInkCanvas {
     }
     ctx.restoreGState()
 
+    if publish { refresh() }
+  }
+
+  private func refresh() {
     hasInk = true
-    if let img = ctx.makeImage() {
+    if let img = bitmap?.makeImage() {
       CATransaction.begin()
       CATransaction.setDisableActions(true)
       layer.contents = img
       CATransaction.commit()
     }
+  }
+
+  struct Selection {
+    let image: CGImage
+    let rect: CGRect
+    let path: CGPath
+  }
+
+  func capture(_ points: [CGPoint], cut: Bool) -> Selection? {
+    guard points.count >= 3, let bitmap else { return nil }
+    let path = CGMutablePath()
+    path.addLines(between: points)
+    path.closeSubpath()
+    let pixels = path.boundingBoxOfPath.applying(CGAffineTransform(scaleX: scale, y: scale))
+      .integral.intersection(CGRect(x: 0, y: 0, width: widthPx, height: heightPx))
+    guard !pixels.isEmpty, let image = bitmap.makeImage()?.cropping(to: pixels) else { return nil }
+    let rect = pixels.applying(CGAffineTransform(scaleX: 1 / scale, y: 1 / scale))
+    if cut {
+      bitmap.saveGState()
+      bitmap.addPath(path)
+      bitmap.clip(using: .evenOdd)
+      bitmap.clear(rect)
+      bitmap.restoreGState()
+      refresh()
+    }
+    return Selection(image: image, rect: rect, path: path)
+  }
+
+  func paste(_ selection: Selection, at point: CGPoint) {
+    guard let ctx = ensureContext() else { return }
+    let rect = selection.rect
+    ctx.saveGState()
+    ctx.translateBy(x: point.x - rect.minX, y: point.y - rect.minY)
+    ctx.addPath(selection.path)
+    ctx.clip(using: .evenOdd)
+    // CGImage rows run opposite the canvas's top-left drawing coordinates.
+    ctx.translateBy(x: rect.minX, y: rect.maxY)
+    ctx.scaleBy(x: 1, y: -1)
+    ctx.draw(selection.image, in: CGRect(origin: .zero, size: rect.size))
+    ctx.restoreGState()
+    refresh()
   }
 
   func clear() {
@@ -705,7 +712,8 @@ final class LocalAnnotationBoard {
     /// `ignoresMouseEvents = true` and never swallows clicks outside the card.
     var platterPanel: NSPanel? = nil
     let textLayer: CATextLayer?
-    var fullAttributed: NSAttributedString?
+    var strokeHit: InkStrokeHit?
+    var badge: CALayer?
     /// Which side of its anchor a callout chose (see calloutFrame).
     var calloutSide = 0
   }
@@ -746,7 +754,7 @@ final class LocalAnnotationBoard {
     }
   }
 
-  private func local(_ p: CGPoint) -> CGPoint {
+  fileprivate func local(_ p: CGPoint) -> CGPoint {
     CGPoint(x: p.x - display.bounds.origin.x, y: p.y - display.bounds.origin.y)
   }
 
@@ -791,14 +799,18 @@ final class LocalAnnotationBoard {
       retireNode(at: idx, animated: true)
     }
 
-    let node = buildNode(for: mark)
+    var node = buildNode(for: mark)
+    if let stroke = node.strokeLayer, let path = stroke.path {
+      node.strokeHit = InkStrokeHit(path, width: stroke.lineWidth, points: node.strokePathPoints)
+    }
+    if mark.hiddenUntil > 0 && node.platterPanel == nil { node.layer.isHidden = true }
     nodes.append(node)
-    // Typing and tracing run on rootView's display link, which only fires while this panel is on
+    // Stroke tracing runs on rootView's display link, which only fires while this panel is on
     // screen. Ordered before a card's own panel, so the card stays on top.
     panel.orderFrontRegardless()
     if let platterPanel = node.platterPanel {
       platterPanel.ignoresMouseEvents = pointerPassthroughActive
-      platterPanel.orderFrontRegardless()
+      if mark.hiddenUntil == 0 { platterPanel.orderFrontRegardless() }
       if mark.duration > 0 {
         platterPanel.alphaValue = 0
         NSAnimationContext.runAnimationGroup { ctx in
@@ -811,7 +823,7 @@ final class LocalAnnotationBoard {
       rootView.layer?.insertSublayer(node.layer, below: inkCursor.root)
     }
 
-    // Start InkCursor nib tracing if the mark has an animated stroke or label.
+    // Start InkCursor nib tracing if the mark has an animated stroke.
     if mark.duration > 0 {
       if node.platterPanel == nil {
         let nibColor = resolveColor(mark.color) ?? inkColor
@@ -825,9 +837,30 @@ final class LocalAnnotationBoard {
     }
   }
 
+  // A selection in the same batch can arrive before the next display-link tick.
+  func finishRasterStroke() {
+    guard let job = activeRasterJob else { return }
+    activeRasterJob = nil
+    let drawn = job.progress * pathLength(job.points)
+    var distance = 0.0
+    for (i, point) in job.points.enumerated() {
+      if i > 0 {
+        let previous = job.points[i - 1]
+        distance += hypot(point.x - previous.x, point.y - previous.y)
+      }
+      let last = i == job.points.count - 1
+      if distance < drawn && !last { continue }
+      raster.stamp(tool: job.tool, to: point, color: job.color, baseSize: job.size,
+        dt: 0.016, liftOff: last && job.liftAtEnd, publish: last)
+    }
+    if job.liftAtEnd { raster.resetTool(job.tool) }
+    inkCursor.fadeOut()
+  }
+
   func addRaster(
     tool: String, phase: String, points: [CGPoint], color: String?, size: Double?, speed: Double?
   ) {
+    finishRasterStroke()
     let resolvedColor = resolveColor(color) ?? (tool == "marker" ? srgb(0xFFCC00) : inkColor)
     let defaultSize = tool == "marker" ? 24.0 : tool == "eraser" ? 28.0 : 5.5
     let brushSize = size ?? defaultSize
@@ -882,7 +915,7 @@ final class LocalAnnotationBoard {
       tl.string = layout.attributed
       CATransaction.commit()
       nodes[idx].mark.text = text
-      nodes[idx].fullAttributed = layout.attributed
+
       return true
     }
     guard let idx = nodes.lastIndex(where: { $0.mark.name == name && $0.mark.shape == "callout" }),
@@ -903,7 +936,7 @@ final class LocalAnnotationBoard {
     tl.string = layout.attributed
     CATransaction.commit()
     nodes[idx].mark.text = text
-    nodes[idx].fullAttributed = layout.attributed
+
     return true
   }
 
@@ -935,12 +968,25 @@ final class LocalAnnotationBoard {
     return removed
   }
 
-  func mark(at globalPoint: CGPoint) -> (mark: Mark, bounds: CGRect)? {
-    for node in nodes.reversed() {
-      let bounds = node.platterPanel.map { globalBounds(of: $0) } ?? node.mark.globalBounds
-      if bounds.contains(globalPoint) {
-        return (node.mark, bounds)
+  func mark(at globalPoint: CGPoint) -> (mark: Mark, close: CGPoint)? {
+    func corner(_ rect: CGRect) -> CGPoint { CGPoint(x: rect.maxX - 10, y: rect.minY - 10) }
+    for node in nodes.reversed() where node.mark.hiddenUntil == 0 {
+      if let hit = node.strokeHit {
+        let point = node.layer.convert(local(globalPoint), from: rootView.layer)
+        guard hit.outline.contains(point) else { continue }
+        let corner = node.layer.convert(hit.upperRight, to: rootView.layer)
+        return (node.mark, CGPoint(x: corner.x + display.bounds.minX, y: corner.y + display.bounds.minY - 10))
       }
+      if node.mark.shape == "point", let center = node.mark.points.first {
+        let dot = CGRect(x: center.x - 16, y: center.y - 16, width: 32, height: 32)
+        let badge = node.badge.map { node.layer.convert($0.frame, to: rootView.layer)
+          .offsetBy(dx: display.bounds.minX, dy: display.bounds.minY) } ?? .null
+        if dot.contains(globalPoint) || badge.contains(globalPoint) { return (node.mark, corner(dot.union(badge))) }
+        continue
+      }
+      let bounds = node.platterPanel.map { globalBounds(of: $0) }
+        ?? node.layer.frame.offsetBy(dx: display.bounds.minX, dy: display.bounds.minY)
+      if bounds.contains(globalPoint) { return (node.mark, corner(bounds)) }
     }
     return nil
   }
@@ -1064,7 +1110,7 @@ final class LocalAnnotationBoard {
       return MarkNode(
         mark: mark, layer: platter.layer ?? CALayer(), strokeLayer: nil,
         strokePathPoints: [], platterView: platter, platterPanel: platterPanel,
-        textLayer: nil, fullAttributed: nil)
+        textLayer: nil)
 
     case "callout":
       let anchor = NSRect(origin: local(mark.points[0]), size: mark.size)
@@ -1080,7 +1126,7 @@ final class LocalAnnotationBoard {
       tl.isWrapped = true
       tl.truncationMode = .none
       tl.contentsScale = scale
-      tl.string = mark.duration > 0 ? NSAttributedString(string: "") : attributed
+      tl.string = attributed
       platter.inner.layer?.addSublayer(tl)
       let platterPanel = makePlatterPanel(localRect: rect, view: platter, levelOffset: 1)
       platter.onDragged = { [weak self] delta in
@@ -1091,7 +1137,7 @@ final class LocalAnnotationBoard {
       return MarkNode(
         mark: mark, layer: platter.layer ?? CALayer(), strokeLayer: nil,
         strokePathPoints: [], platterView: platter, platterPanel: platterPanel,
-        textLayer: tl, fullAttributed: attributed, calloutSide: side)
+        textLayer: tl, calloutSide: side)
 
     case "bubble":
       let layout = bubbleLayout(mark.text ?? "")
@@ -1111,11 +1157,11 @@ final class LocalAnnotationBoard {
       tl.isWrapped = true
       tl.truncationMode = .none
       tl.contentsScale = scale
-      tl.string = mark.duration > 0 ? NSAttributedString(string: "") : layout.attributed
+      tl.string = layout.attributed
       bubble.addSublayer(tl)
       return MarkNode(
         mark: mark, layer: bubble, strokeLayer: nil, strokePathPoints: [], platterView: nil,
-        textLayer: tl, fullAttributed: layout.attributed, calloutSide: side)
+        textLayer: tl, calloutSide: side)
 
     case "circle", "arc":
       let c = local(mark.points[0])
@@ -1142,7 +1188,7 @@ final class LocalAnnotationBoard {
       sl.lineJoin = .round
       sl.strokeEnd = mark.duration > 0 ? 0 : 1
       sl.contentsScale = scale
-      return MarkNode(mark: mark, layer: sl, strokeLayer: sl, strokePathPoints: pts, platterView: nil, textLayer: nil, fullAttributed: nil)
+      return MarkNode(mark: mark, layer: sl, strokeLayer: sl, strokePathPoints: pts, platterView: nil, textLayer: nil)
 
     case "line", "polyline", "arrow":
       let pts = mark.points.map(local)
@@ -1171,7 +1217,7 @@ final class LocalAnnotationBoard {
       sl.lineJoin = .round
       sl.strokeEnd = mark.duration > 0 ? 0 : 1
       sl.contentsScale = scale
-      return MarkNode(mark: mark, layer: sl, strokeLayer: sl, strokePathPoints: pts, platterView: nil, textLayer: nil, fullAttributed: nil)
+      return MarkNode(mark: mark, layer: sl, strokeLayer: sl, strokePathPoints: pts, platterView: nil, textLayer: nil)
 
     case "rect", "highlight":
       let o = local(mark.points[0])
@@ -1195,7 +1241,7 @@ final class LocalAnnotationBoard {
       sl.lineJoin = .round
       sl.strokeEnd = mark.duration > 0 ? 0 : 1
       sl.contentsScale = scale
-      return MarkNode(mark: mark, layer: sl, strokeLayer: sl, strokePathPoints: corners, platterView: nil, textLayer: nil, fullAttributed: nil)
+      return MarkNode(mark: mark, layer: sl, strokeLayer: sl, strokePathPoints: corners, platterView: nil, textLayer: nil)
 
     case "point":
       let c = local(mark.points[0])
@@ -1211,13 +1257,15 @@ final class LocalAnnotationBoard {
       ring.lineWidth = 3
       container.addSublayer(ring)
       container.addSublayer(dot)
+      var badgeLayer: CALayer?
       if let text = mark.text {
         let boxColor = resolveColor(mark.background) ?? strokeColor
         let wordsColor = contrasting(boxColor)
         let badge = buildBadgeLayer(text: text, at: CGPoint(x: c.x + 18, y: c.y - 14), box: boxColor, words: wordsColor, scale: scale)
+        badgeLayer = badge
         container.addSublayer(badge)
       }
-      return MarkNode(mark: mark, layer: container, strokeLayer: nil, strokePathPoints: [c], platterView: nil, textLayer: nil, fullAttributed: nil)
+      return MarkNode(mark: mark, layer: container, strokeLayer: nil, strokePathPoints: [c], platterView: nil, textLayer: nil, badge: badgeLayer)
 
     case "text", "label":
       let o = local(mark.points[0])
@@ -1285,15 +1333,15 @@ final class LocalAnnotationBoard {
       tl.isWrapped = mark.wrap != nil || text.contains("\n")
       tl.truncationMode = .none
       tl.contentsScale = scale
-      tl.string = mark.duration > 0 ? NSAttributedString(string: "") : attributed
+      tl.string = attributed
       container.addSublayer(tl)
 
       return MarkNode(
         mark: mark, layer: container, strokeLayer: nil, strokePathPoints: [o],
-        platterView: nil, textLayer: tl, fullAttributed: attributed)
+        platterView: nil, textLayer: tl)
 
     default:
-      return MarkNode(mark: mark, layer: CALayer(), strokeLayer: nil, strokePathPoints: [], platterView: nil, textLayer: nil, fullAttributed: nil)
+      return MarkNode(mark: mark, layer: CALayer(), strokeLayer: nil, strokePathPoints: [], platterView: nil, textLayer: nil)
     }
   }
 
@@ -1313,7 +1361,7 @@ final class LocalAnnotationBoard {
     return bg
   }
 
-  // MARK: - On-Demand CADisplayLink for Stroke Tracing, Label Typewriter & Raster Ink
+  // MARK: - On-Demand CADisplayLink for Stroke Tracing & Raster Ink
 
   private func ensureDisplayLink() {
     guard displayLink == nil else { return }
@@ -1342,13 +1390,6 @@ final class LocalAnnotationBoard {
             let tip = pointAlongPolyline(node.strokePathPoints, fraction: p)
             inkCursor.move(to: tip)
           }
-        }
-      }
-      if let tl = node.textLayer, let full = node.fullAttributed {
-        let targetLen = p >= 1.0 ? full.length : Int((Double(full.length) * p).rounded(.up))
-        let currentLen = (tl.string as? NSAttributedString)?.length ?? 0
-        if targetLen != currentLen {
-          tl.string = full.attributedSubstring(from: NSRange(location: 0, length: min(full.length, targetLen)))
         }
       }
     }
@@ -1453,39 +1494,76 @@ final class InkEngine {
 
   func activated(_ pid: pid_t) {
     guard !windowIDs.isEmpty, pid != getpid() else { return }
-    follow { $0.window.pid == pid ? $0 : nil }
+    follow { _, anchor in anchor.window.pid == pid ? anchor : nil }
   }
 
-  func observe(_ listed: [ListedWindow]) {
-    windows = listed
-    follow { anchor in
-      guard let window = listed.first(where: { $0.id == anchor.window.id }),
-        let next = anchor.moved(to: window), next.visible(in: listed, own: getpid())
-      else { return nil }
-      return next
+  /// Capture on main, read on the cards' AX queue, then apply only to the same revision.
+  func reader() -> ([ListedWindow]) -> () -> Void {
+    let now = CACurrentMediaTime()
+    let pending = marks.filter { $0.anchor != nil && $0.hiddenUntil <= now }
+    return { listed in
+      var updates: [Int: (InkAnchor, InkTarget?)] = [:]
+      for mark in pending {
+        guard let anchor = mark.anchor, let window = listed.first(where: { $0.id == anchor.window.id }),
+          let moved = anchor.moved(to: window) else { continue }
+        var target = mark.probed ? mark.target : InkTarget(at: moved)
+        let next: InkAnchor
+        if var control = target {
+          guard let verified = control.read(mark.probed ? anchor : moved, in: window) else { continue }
+          next = verified
+          target = control
+        } else {
+          guard anchor.window.bounds.size == window.bounds.size else { continue }
+          next = moved
+        }
+        if next.visible(in: listed, own: getpid()) { updates[mark.id] = (next, target) }
+      }
+      return {
+        self.windows = listed
+        self.follow { mark, anchor in
+          if mark.hiddenUntil > now { return anchor }
+          guard let (next, target) = updates[mark.id] else { return nil }
+          mark.target = target
+          mark.probed = true
+          mark.hiddenUntil = 0
+          return next
+        }
+      }
     }
   }
 
   func moved(_ window: ListedWindow) {
     revision += 1
     if let index = windows.firstIndex(where: { $0.id == window.id }) { windows[index] = window }
-    follow { $0.window.id == window.id ? $0.moved(to: window) : $0 }
+    follow { mark, anchor in
+      guard anchor.window.id == window.id else { return anchor }
+      guard window.bounds.size == anchor.window.bounds.size else {
+        guard let target = mark.target else { return nil }
+        mark.hiddenUntil = CACurrentMediaTime() + (target.web ? TandemCards.webSettle : 0)
+        return anchor
+      }
+      if mark.target?.web == true { mark.hiddenUntil = CACurrentMediaTime() + TandemCards.webSettle }
+      mark.target?.moveWindow(from: anchor.window.bounds, to: window.bounds)
+      return anchor.moved(to: window)
+    }
   }
 
   func scrolled(_ event: NSEvent) {
     guard !windowIDs.isEmpty, let cg = event.cgEvent,
       let window = windowUnder(cg.location, in: windows, own: getpid()), windowIDs.contains(window.id)
     else { return }
-    // Wheel detents are lines. Quartz also supplies their point equivalent.
-    let delta = event.hasPreciseScrollingDeltas
-      ? CGPoint(x: event.scrollingDeltaX, y: event.scrollingDeltaY)
-      : CGPoint(x: Int(cg.getIntegerValueField(.scrollWheelEventPointDeltaAxis2)),
-                y: Int(cg.getIntegerValueField(.scrollWheelEventPointDeltaAxis1)))
-    guard delta != .zero else { return }
-    follow { $0.window.id == window.id ? $0.moved(to: window, scroll: delta) : $0 }
+    revision += 1
+    closePanel.hide()
+    follow { mark, anchor in
+      guard anchor.window.id == window.id else { return anchor }
+      // Never acquire a new control under an old mark after scrolling.
+      guard let target = mark.target else { return nil }
+      mark.hiddenUntil = CACurrentMediaTime() + (target.web ? TandemCards.webSettle : 0)
+      return anchor
+    }
   }
 
-  private func follow(_ update: (InkAnchor) -> InkAnchor?) {
+  private func follow(_ update: (inout Mark, InkAnchor) -> InkAnchor?) {
     var removed = false
     var crossing: [Mark] = []
     CATransaction.begin()
@@ -1493,10 +1571,19 @@ final class InkEngine {
     for board in boards.values where !board.nodes.isEmpty {
       for i in board.nodes.indices.reversed() {
         guard let old = board.nodes[i].mark.anchor else { continue }
-        guard let next = update(old) else {
+        let wasHidden = board.nodes[i].mark.hiddenUntil > 0
+        guard let next = update(&board.nodes[i].mark, old) else {
           board.retireNode(at: i, animated: false)
           removed = true
           continue
+        }
+        let hidden = board.nodes[i].mark.hiddenUntil > 0
+        if wasHidden != hidden {
+          if let panel = board.nodes[i].platterPanel {
+            if hidden { panel.orderOut(nil) } else { panel.orderFrontRegardless() }
+          } else {
+            board.nodes[i].layer.isHidden = hidden
+          }
         }
         guard next.point != old.point || next.window.bounds != old.window.bounds else { continue }
         board.nodes[i].mark.anchor = next
@@ -1562,7 +1649,37 @@ final class InkEngine {
     }
     targetBoard?.add(mark: mark)
     changed()
+    if mark.anchor != nil { tandemCards.look() }
     return mark
+  }
+
+  private var lasso: [CGPoint] = []
+  private var clipboard: (selection: RasterInkCanvas.Selection, origin: CGPoint)?
+
+  func select(_ action: String, points: [CGPoint]) -> String? {
+    if action == "paste" {
+      guard let clipboard else { return "Copy or cut raster ink before pasting." }
+      let destination = points.first ?? clipboard.origin
+      guard let board = board(for: destination) else { return "No ink display available." }
+      board.finishRasterStroke()
+      board.raster.paste(clipboard.selection, at: board.local(destination))
+      board.panel.orderFrontRegardless()
+    } else {
+      if !points.isEmpty { lasso = points }
+      guard lasso.count >= 3, let first = lasso.first, let board = board(for: first) else {
+        return "Select raster ink with a lasso first."
+      }
+      if action == "lasso" { return nil }
+      guard action == "copy" || action == "cut" else { return "Unknown selection action." }
+      board.finishRasterStroke()
+      guard let selection = board.raster.capture(lasso.map(board.local), cut: action == "cut") else {
+        return "No raster canvas or invalid lasso."
+      }
+      clipboard = (selection, CGPoint(x: board.display.bounds.minX + selection.rect.minX,
+        y: board.display.bounds.minY + selection.rect.minY))
+    }
+    changed()
+    return nil
   }
 
   func addRaster(_ step: [String: Any], points: [CGPoint]) {
@@ -1582,6 +1699,8 @@ final class InkEngine {
       if board.clear(id: id, name: name) { removed = true }
     }
     if id == nil && name == nil {
+      lasso = []
+      clipboard = nil
       closePanel.hide()
       removed = true
     } else if let closeID = closePanel.targetMarkID, closeID == id {
@@ -1628,7 +1747,7 @@ final class InkEngine {
     }
     if closePanel.contains(globalPoint) { return }
     if let board = board(for: globalPoint), let hit = board.mark(at: globalPoint) {
-      closePanel.show(for: hit.mark, bounds: hit.bounds)
+      closePanel.show(at: hit.close, for: hit.mark)
     } else {
       closePanel.hide()
     }
