@@ -133,7 +133,7 @@ func cardPinnedInPlace(_ size: CGSize, at spot: CGRect, room: CGRect) -> CGRect 
 
 /// Cursor-anchored answer cards (and the reader) stay pinned once placed instead of chasing the cursor.
 func cursorCardStaysPinned(kind: String, takesMouse: Bool, hasSpot: Bool) -> Bool {
-  hasSpot && (kind == "answer" || takesMouse)
+  hasSpot && (kind == "answer" || kind == "notice" || takesMouse)
 }
 
 /// Whether other windows hide `target`. Menus, the Dock and overlays float over everything for a
@@ -173,16 +173,39 @@ struct InkAnchor {
   let window: ListedWindow
   let point: CGPoint
 
-  func moved(to next: ListedWindow, scroll: CGPoint = .zero) -> InkAnchor? {
+  func moved(to next: ListedWindow) -> InkAnchor? {
     guard window.id == next.id, window.pid == next.pid else { return nil }
     let target = CGPoint(
-      x: point.x + next.bounds.minX - window.bounds.minX + scroll.x,
-      y: point.y + next.bounds.minY - window.bounds.minY + scroll.y)
+      x: point.x + next.bounds.minX - window.bounds.minX,
+      y: point.y + next.bounds.minY - window.bounds.minY)
     guard next.bounds.contains(target) else { return nil }
+    return InkAnchor(window: next, point: target)
+  }
+
+  func tracked(in next: ListedWindow, from old: CGRect, to frame: CGRect?, view: CGRect) -> InkAnchor? {
+    guard next.id == window.id, next.pid == window.pid, let frame,
+      !isScrolledAway(frame, from: view), frame.size == old.size else { return nil }
+    let target = CGPoint(x: point.x + frame.midX - old.midX, y: point.y + frame.midY - old.midY)
+    guard frame.contains(target), view.contains(target), next.bounds.contains(target) else { return nil }
     return InkAnchor(window: next, point: target)
   }
 
   func visible(in windows: [ListedWindow], own: pid_t) -> Bool {
     windowUnder(point, in: windows, own: own)?.id == window.id
   }
+}
+
+/// In layer coordinates. Keep the close button within reach even on a large arc or diagonal.
+struct InkStrokeHit {
+  let outline: CGPath
+  let upperRight: CGPoint
+
+  init(_ path: CGPath, width: CGFloat, points: [CGPoint]) {
+    outline = path.copy(strokingWithWidth: width + 10, lineCap: .round, lineJoin: .round, miterLimit: 1)
+    upperRight = points.max { $0.x - $0.y < $1.x - $1.y } ?? .zero
+  }
+}
+
+func inkDrawTime(length: Double, reduceMotion: Bool) -> TimeInterval {
+  reduceMotion || length <= 0 ? 0 : min(0.25, max(0.18, length / 1600))
 }

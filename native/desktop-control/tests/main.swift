@@ -767,7 +767,7 @@ do {
       && cursorCardStaysPinned(kind: "answer", takesMouse: false, hasSpot: true)
       && cursorCardStaysPinned(kind: "", takesMouse: true, hasSpot: true)
       && !cursorCardStaysPinned(kind: "answer", takesMouse: false, hasSpot: false)
-      && !cursorCardStaysPinned(kind: "notice", takesMouse: false, hasSpot: true))
+      && cursorCardStaysPinned(kind: "notice", takesMouse: false, hasSpot: true))
 
   let target = CGRect(x: 700, y: 300, width: 120, height: 30)
   let first = cardBeside(card, target: target, room: room, avoiding: [])
@@ -796,11 +796,24 @@ do {
   let mine = window(1, view)
   let anchor = InkAnchor(window: mine, point: CGPoint(x: 200, y: 210))
   let moved = window(1, view.offsetBy(dx: 40, dy: -20))
-  check("ink follows the window and both scroll axes",
-    anchor.moved(to: moved, scroll: CGPoint(x: 8, y: -40))?.point == CGPoint(x: 248, y: 150))
-  check("ink leaves with a scrolled target or a reused window id",
-    anchor.moved(to: mine, scroll: CGPoint(x: 0, y: -150)) == nil
+  let control = CGRect(x: 180, y: 200, width: 60, height: 24)
+  check("a stationary pane and scroll limits leave ink still",
+    anchor.tracked(in: mine, from: control, to: control, view: view)?.point == anchor.point)
+  check("ink follows only observed control displacement, including a window move",
+    anchor.tracked(in: moved, from: control, to: control.offsetBy(dx: 48, dy: -60), view: moved.bounds)?.point == CGPoint(x: 248, y: 150))
+  check("ink leaves with a clipped, missing or reused target",
+    anchor.tracked(in: mine, from: control, to: control, view: view.offsetBy(dx: 0, dy: 200)) == nil
+    && anchor.tracked(in: mine, from: control, to: nil, view: view) == nil
     && anchor.moved(to: window(1, view, pid: 10)) == nil)
+  for path in [CGPath(rect: control, transform: nil), CGPath(ellipseIn: control, transform: nil)] {
+    let hit = InkStrokeHit(path, width: 3, points: [CGPoint(x: 180, y: 212), CGPoint(x: 210, y: 200)])
+    check("only the stroke offers close", !hit.outline.contains(CGPoint(x: 210, y: 212))
+      && hit.outline.contains(CGPoint(x: 210, y: 202)) && hit.upperRight == CGPoint(x: 210, y: 200))
+  }
+  check("brief strokes, immediate words and reduced motion",
+    inkDrawTime(length: 3000, reduceMotion: false) == 0.25
+    && inkDrawTime(length: 0, reduceMotion: false) == 0
+    && inkDrawTime(length: 500, reduceMotion: true) == 0)
   check("ink clears when hidden, closed or covered, ignoring our panels",
     !anchor.visible(in: [], own: 5) && !anchor.visible(in: [window(2, view), mine], own: 5)
     && anchor.visible(in: [window(2, view, pid: 5), mine], own: 5))
