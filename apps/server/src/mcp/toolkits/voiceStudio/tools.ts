@@ -125,7 +125,7 @@ export const layer = Access.toLayer(
     ) {
       const scope = yield* McpInvocationContext;
       if (!voiceOwnerOnly() || !scope.thread || Option.isNone(studio)) return yield* denied();
-      const { threadId, providerSessionId } = scope.thread;
+      const { threadId } = scope.thread;
       const command = build(threadId);
       if (command.op === "transcribe" || command.op === "lockAttachment") {
         const files = yield* threadAttachments(threadId).pipe(Effect.mapError(denied));
@@ -139,7 +139,7 @@ export const layer = Access.toLayer(
         )
           return yield* denied();
       }
-      return yield* studio.value.agent(threadId, providerSessionId, command);
+      return yield* studio.value.agent(threadId, command);
     });
     return {
       voice_design: Access.audited(

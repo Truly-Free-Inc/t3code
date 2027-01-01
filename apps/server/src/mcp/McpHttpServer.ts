@@ -1,3 +1,4 @@
+import { VoiceStudio } from "../voiceStudio.ts";
 import * as VoiceTools from "./toolkits/voiceStudio/tools.ts";
 import { DesktopControlError } from "@t3tools/contracts/desktopControl";
 import { TandemReadScreenResult, TandemToolError } from "@t3tools/contracts/tandemCoreTools";
@@ -484,6 +485,7 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
     { error: "linked_environments_off", message: linksDisabled },
     { status: 403, headers: { "cache-control": "no-store" } },
   );
+  const voiceStudio = yield* Effect.serviceOption(VoiceStudio);
   const settingsFlags = serverSettings.getSettings.pipe(
     Effect.map((settings) => ({
       agentFeedback: settings.agentFeedback.mode,
@@ -719,6 +721,7 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
     const toolExposure = parseMcpToolExposureMode(request.headers[MCP_TOOL_EXPOSURE_HEADER]);
     return {
       ...limited,
+      voiceStudio: Option.isSome(voiceStudio) && voiceStudio.value.bound(),
       questionCursor:
         limited.client?.linked === true
           ? request.headers[McpInvocationContext.QUESTION_CURSOR_HEADER]
