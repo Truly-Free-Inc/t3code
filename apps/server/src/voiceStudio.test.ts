@@ -115,7 +115,7 @@ it("accepts natural language as supplied and requires permission for a private r
     text: "Read aloud",
   };
   expect(decode(design)).toEqual(design);
-  expect(() => decode({ ...design, takes: 4 })).toThrow();
+  expect(() => decode({ ...design, takes: 5 })).toThrow();
   expect(() =>
     decode({
       op: "lock",

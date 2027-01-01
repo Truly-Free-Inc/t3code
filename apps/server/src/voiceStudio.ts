@@ -15,6 +15,7 @@ import { AuthOrchestrationOperateScope, AuthSettingsWriteScope } from "@t3tools/
 import {
   ReferenceInfo,
   type UploadedReference,
+  type VoiceMedia,
   VoiceBrief,
   VoiceError,
   VoiceStatus,
@@ -59,7 +60,11 @@ export function audioAttachments(
   }[],
 ) {
   return files
-    .filter((file) => file.type === "file" && file.mimeType?.startsWith("audio/"))
+    .filter(
+      (file) =>
+        file.type === "file" &&
+        (file.mimeType?.startsWith("audio/") || file.mimeType?.startsWith("video/")),
+    )
     .map((file) => ({ id: file.id, name: file.name ?? file.id }));
 }
 type Transfer = Extract<VoiceCommand, { op: "upload" | "download" }>;
@@ -79,6 +84,8 @@ export type AgentCommand =
           | "list"
           | "status"
           | "generate"
+          | "renderScript"
+          | "processAttachment"
           | "cancel"
           | "design"
           | "clone"
@@ -254,6 +261,7 @@ const make = Effect.gen(function* () {
             yield* threadAttachments(input.thread).pipe(Effect.mapError(refused)),
           ),
         };
+      case "processAttachment":
       case "lockAttachment": {
         const files = audioAttachments(
           yield* threadAttachments(input.thread).pipe(Effect.mapError(refused)),
@@ -261,6 +269,7 @@ const make = Effect.gen(function* () {
         if (!files.some((file) => file.id === input.attachment)) return yield* refused();
         return yield* fromAttachment(input, generation);
       }
+      case "inspectTake":
       case "inspectProfile":
         return yield* send(input, generation, ReferenceInfo);
       case "selectProfile":
@@ -300,6 +309,7 @@ const make = Effect.gen(function* () {
     generation: number,
     verify: Effect.Effect<void, VoiceError>,
     reference?: UploadedReference,
+    workflow?: VoiceMedia,
   ) {
     const size = bytes.byteLength;
     for (let offset = 0; offset < size; offset += partSize) {
@@ -322,7 +332,11 @@ const make = Effect.gen(function* () {
       );
       return { ...result, tandem: linked() };
     }
-    return yield* send({ op: "transcribe", thread, key, size, sha256 }, generation, VoiceJobs);
+    return yield* send(
+      { ...(workflow ?? { op: "transcribe" }), thread, key, size, sha256 },
+      generation,
+      VoiceJobs,
+    );
   });
   const media = Effect.fn("VoiceStudio.media")(function* (request: Request.HttpServerRequest) {
     const ticket = request.headers.authorization?.match(/^Bearer ([\w-]+)$/)?.[1] ?? "";
@@ -348,11 +362,19 @@ const make = Effect.gen(function* () {
       Effect.mapError(offline),
     );
     if (bytes.byteLength !== size) return yield* offline();
-    yield* upload(thread, key, bytes, generation, verify, command.reference);
-    return new Uint8Array();
+    const result = yield* upload(
+      thread,
+      key,
+      bytes,
+      generation,
+      verify,
+      command.reference,
+      command.workflow,
+    );
+    return new TextEncoder().encode("submitted" in result ? (result.submitted?.[0] ?? "") : "");
   });
   const fromAttachment = Effect.fn("VoiceStudio.fromAttachment")(function* (
-    command: Extract<AgentCommand, { op: "lockAttachment" | "transcribe" }>,
+    command: Extract<AgentCommand, { op: "lockAttachment" | "transcribe" | "processAttachment" }>,
     generation: number,
   ) {
     const file = resolveAttachmentPathById({
@@ -370,13 +392,18 @@ const make = Effect.gen(function* () {
       generation,
       Effect.void,
       command.op === "lockAttachment" ? command.reference : undefined,
+      command.op === "processAttachment" ? command.workflow : undefined,
     );
   });
   const agent = Effect.fn("VoiceStudio.agent")(function* (thread: string, command: AgentCommand) {
     if ("thread" in command && command.thread !== thread) return yield* refused();
     const { generation } = yield* snapshot;
     if (command.op === "status") return yield* status(generation);
-    if (command.op === "transcribe" || command.op === "lockAttachment")
+    if (
+      command.op === "processAttachment" ||
+      command.op === "transcribe" ||
+      command.op === "lockAttachment"
+    )
       return yield* fromAttachment(command, generation);
     if (command.op === "lock")
       return { ...(yield* send(command, generation, VoiceStatus)), tandem: linked() };

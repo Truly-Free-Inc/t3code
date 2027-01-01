@@ -1,6 +1,9 @@
 import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
 import {
   VoiceDesignInput,
+  VoiceBookInput,
+  VoiceMedia,
+  deliveryFields,
   VoiceCloneInput,
   VoiceLockInput,
   VoiceAttachmentInput,
@@ -57,9 +60,15 @@ const key = Schema.String.check(Schema.isPattern(/^[\w-]{1,100}$/)).annotate({
   description: "Unique request key. Reuse only to recover this submission.",
 });
 export const toolkit = Toolkit.make(
+  make("voice_render_script", "Stitch voiced lines into a timed master.", VoiceBookInput),
+  make(
+    "voice_process",
+    "Clean, separate, transcribe or dub a thread attachment. Preview translations before dubbing.",
+    Schema.Struct({ key, attachment: Schema.String, workflow: VoiceMedia }),
+  ),
   make(
     "voice_design",
-    "Audition two or three seeded readings of the complete voice description. Pass language and accent separately.",
+    "Audition 2–4 seeded readings of the complete voice description. Pass language and accent separately.",
     VoiceDesignInput,
   ),
   make(
@@ -99,7 +108,7 @@ export const toolkit = Toolkit.make(
   make(
     "voice_generate",
     "Send approved text via TruSphere for private speech. Results stay in this thread's Voice Studio for seven days.",
-    Schema.Struct({ key, voice: VoicePreset, text: VoiceScript }),
+    Schema.Struct({ key, voice: VoicePreset, text: VoiceScript, ...deliveryFields }),
   ),
   make(
     "voice_transcribe",
@@ -127,14 +136,18 @@ export const layer = Access.toLayer(
       if (!voiceOwnerOnly() || !scope.thread || Option.isNone(studio)) return yield* denied();
       const { threadId } = scope.thread;
       const command = build(threadId);
-      if (command.op === "transcribe" || command.op === "lockAttachment") {
+      if (
+        command.op === "processAttachment" ||
+        command.op === "transcribe" ||
+        command.op === "lockAttachment"
+      ) {
         const files = yield* threadAttachments(threadId).pipe(Effect.mapError(denied));
         if (
           !files.some(
             (file) =>
               file.type === "file" &&
               file.id === command.attachment &&
-              file.mimeType.startsWith("audio/"),
+              (file.mimeType.startsWith("audio/") || file.mimeType.startsWith("video/")),
           )
         )
           return yield* denied();
@@ -142,6 +155,16 @@ export const layer = Access.toLayer(
       return yield* studio.value.agent(threadId, command);
     });
     return {
+      voice_render_script: Access.audited(
+        Access.actsAsOwner("Voice Studio", (input) =>
+          invoke((thread) => ({ op: "renderScript", thread, ...input })),
+        ),
+      ),
+      voice_process: Access.audited(
+        Access.actsAsOwner("Voice Studio", (input) =>
+          invoke((thread) => ({ op: "processAttachment", thread, ...input })),
+        ),
+      ),
       voice_design: Access.audited(
         Access.actsAsOwner("Voice Studio", (input) =>
           invoke((thread) => ({ op: "design", thread, ...input })),

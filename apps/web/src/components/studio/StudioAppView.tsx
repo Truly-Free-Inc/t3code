@@ -1,4 +1,9 @@
-import { studioApp, type StudioAppId } from "@t3tools/contracts/studio";
+import {
+  studioApp,
+  studioPane,
+  type StudioPaneId,
+  type StudioAppId,
+} from "@t3tools/contracts/studio";
 import { type EnvironmentId, type ThreadId } from "@t3tools/contracts/baseSchemas";
 import { type ScopedThreadRef } from "@t3tools/contracts/environment";
 import { T, useGT, Var } from "gt-react";
@@ -31,6 +36,7 @@ export function StudioAppView(props: {
   /** The thread whose panel shows the tab; null in a Studio window or while hidden. */
   readonly viewer: ScopedThreadRef | null;
   readonly appId: StudioAppId;
+  readonly voiceEnabled: boolean;
   readonly httpBaseUrl: string;
 }) {
   const { environmentId, scope, threadId, workspaceRoot, appId, httpBaseUrl } = props;
@@ -81,9 +87,9 @@ export function StudioAppView(props: {
     signIn.notice,
   ].filter((notice): notice is string => notice !== null);
 
-  const switchApp = async (nextAppId: StudioAppId) => {
+  const switchApp = async (nextAppId: StudioPaneId) => {
     if (frameState.dirty) {
-      const message = gt`${{ app: app.name }} has unsaved changes. Discard them and open ${{ next: studioApp(nextAppId).name }}?`;
+      const message = gt`${{ app: app.name }} has unsaved changes. Discard them and open ${{ next: studioPane(nextAppId).name }}?`;
       const confirmed =
         (await requestConfirmDialog(message, { variant: "destructive" }, view)) ??
         view.confirm(message);
@@ -108,7 +114,11 @@ export function StudioAppView(props: {
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <div className="flex shrink-0 items-center gap-2 border-b px-2 py-1.5">
-        <StudioAppSwitcher activeAppId={appId} onSelect={(next) => void switchApp(next)} />
+        <StudioAppSwitcher
+          voiceEnabled={props.voiceEnabled}
+          activeAppId={appId}
+          onSelect={(next) => void switchApp(next)}
+        />
         <div className="ms-auto flex min-w-0 items-center gap-1.5">
           {studioDocument.documentName !== null ? (
             <span className="truncate text-muted-foreground text-xs" dir="auto">

@@ -1,3 +1,4 @@
+import { openVoiceStudio } from "./studio/openInStudio";
 import { SplitViewActiveContext } from "./split/splitViewContext";
 import { WorkspacePaneContext } from "./split/splitViewContext";
 import {
@@ -5149,10 +5150,11 @@ export default function ChatView(props: ChatViewProps) {
           onAddSubagents={isServerThread ? addSubagentsSurfaceStable : undefined}
           onAddSideChat={sideChatsOffered ? openSideChatStable : undefined}
           onAddVoiceStudio={
+            studioEnabled &&
             isServerThread &&
             activeThreadRef &&
             serverConfig?.environment.capabilities.voiceStudio === 1
-              ? () => useRightPanelStore.getState().open(activeThreadRef, "voiceStudio")
+              ? () => void openVoiceStudio(activeThreadRef)
               : undefined
           }
           onAddStudio={studioEnabled ? addStudioSurfaceStable : undefined}

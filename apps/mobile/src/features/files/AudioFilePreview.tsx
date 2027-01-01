@@ -1,9 +1,10 @@
+import type { VoicePeaks } from "@t3tools/client-runtime/state/voice-studio";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { Button } from "../../components/ui/Button";
 import { useAudioPlayerStatus } from "expo-audio";
 import { T, useGT } from "gt-react-native";
 import { useEffect, useEffectEvent, useState } from "react";
-import { AppState, View } from "react-native";
+import { AppState, View, Pressable } from "react-native";
 import { AppText as Text } from "../../components/ui/AppText";
 import { useFullscreenVideoOpen, useMediaAudioSessionHold } from "../../lib/videoAudioSession";
 import { createAudioPlaybackSession } from "../../lib/audioSession";
@@ -17,11 +18,13 @@ function timestamp(seconds: number) {
 
 export function AudioFilePreview(props: {
   uri: string;
+  peaks?: VoicePeaks | undefined;
   environmentId: EnvironmentId | null;
   onRetry: () => void;
   /** Follows whether the file can play, as it can also fail later. */
   onLoaded?: (isLoaded: boolean) => void;
 }) {
+  const [width, setWidth] = useState(0);
   const player = usePlaybackAudioPlayer(props.uri);
   const gt = useGT();
   const status = useAudioPlayerStatus(player);
@@ -59,6 +62,28 @@ export function AudioFilePreview(props: {
   };
   return (
     <View className="flex-1 items-center justify-center gap-5 p-6">
+      {props.peaks?.length ? (
+        <Pressable
+          className="h-12 w-full flex-row items-center gap-px"
+          onLayout={(event) => setWidth(event.nativeEvent.layout.width)}
+          disabled={!width || !isLoaded}
+          onPress={(event) =>
+            seek(status.duration * Math.max(0, Math.min(1, event.nativeEvent.locationX / width)))
+          }
+        >
+          {props.peaks.map((peak) => (
+            <View
+              key={peak.fraction}
+              pointerEvents="none"
+              className="flex-1 rounded-sm bg-primary"
+              style={{
+                height: Math.max(2, peak.level * 44),
+                opacity: peak.fraction * status.duration < status.currentTime ? 1 : 0.4,
+              }}
+            />
+          ))}
+        </Pressable>
+      ) : null}
       <Text className="text-foreground-muted">
         {timestamp(status.currentTime)} / {timestamp(status.duration)}
       </Text>

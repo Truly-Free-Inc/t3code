@@ -1,5 +1,5 @@
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
-import { studioApp, type StudioAppId } from "@t3tools/contracts/studio";
+import { studioPane, type StudioPaneId } from "@t3tools/contracts/studio";
 import { type ScopedThreadRef } from "@t3tools/contracts/environment";
 import { getMessages, msg } from "gt-react";
 
@@ -50,7 +50,7 @@ const panelStudioSurfaces = (panel: ScopedThreadRef) => {
  */
 export function chooseStudioTab(
   threadRef: ScopedThreadRef,
-  appId?: StudioAppId,
+  appId?: StudioPaneId,
   owned = false,
 ): StudioSurface | null {
   return chooseStudioTabIn(rightPanelHostRef(threadRef), appId, owned);
@@ -59,7 +59,7 @@ export function chooseStudioTab(
 /** `chooseStudioTab` in `host`'s own panel, for an agent whose thread may show as a side chat. */
 export function chooseStudioTabIn(
   host: ScopedThreadRef,
-  appId?: StudioAppId,
+  appId?: StudioPaneId,
   owned = false,
 ): StudioSurface | null {
   const panel = panelStudioSurfaces(host);
@@ -85,7 +85,7 @@ export function chooseStudioTabIn(
 }
 
 export interface StudioTabRequest {
-  readonly appId?: StudioAppId;
+  readonly appId?: StudioPaneId;
   readonly document?: StudioDocument;
 }
 
@@ -118,6 +118,8 @@ function applyStudioTab(
  */
 function targetStudioTab(host: ScopedThreadRef, request: StudioTabRequest): StudioSurface | null {
   const chosen = chooseStudioTab(host, request.appId);
+  if (chosen?.owner && request.appId === "voicestudio")
+    return chooseStudioTab(host, request.appId, true);
   if (chosen === null || !chosen.owner) return chosen;
   const replaces =
     request.document !== undefined ||
@@ -168,7 +170,7 @@ export async function confirmDiscardStudioChanges(
   const message =
     dirty.length === 1
       ? m(
-          msg`${{ app: studioApp(studioSession(useStudioStore.getState().sessions, first).appId).name }} has unsaved changes. Discard them?`,
+          msg`${{ app: studioPane(studioSession(useStudioStore.getState().sessions, first).appId).name }} has unsaved changes. Discard them?`,
         )
       : m(msg`${{ count: dirty.length }} Studio tabs have unsaved changes. Discard them?`);
   const owner = view ?? globalThis.window;

@@ -1,8 +1,8 @@
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
-import { T } from "gt-react";
+import { T, useGT } from "gt-react";
 import { PlugZapIcon, PowerOffIcon } from "lucide-react";
-import { useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useState } from "react";
 
 import { useEnvironmentConnectedWithConfig, useEnvironmentHttpBaseUrl } from "~/state/environments";
 import { EmptyState } from "../ui/empty-state";
@@ -11,7 +11,18 @@ import { studioSession, useStudioStore } from "./studioStore";
 import { markStudioTabUsed } from "./studioTabs";
 import { useStudioEnabled } from "./useStudioEnabled";
 
-/** One Studio tab: an app switcher over every Craft app. */
+import { ThreadId } from "@t3tools/contracts/baseSchemas";
+import { useServerConfigs } from "~/state/entities";
+import { StudioAppSwitcher } from "./StudioAppSwitcher";
+import { StudioShareMenu } from "./StudioShareMenu";
+import { openStudioWindow } from "./studioWindow";
+import { useStudioWindowOwnerStore } from "./studioWindowOwner";
+import { Button } from "../ui/button";
+import { ExternalLinkIcon } from "lucide-react";
+const VoiceStudioPanel = lazy(() =>
+  import("../voiceStudio/VoiceStudioPanel").then((m) => ({ default: m.VoiceStudioPanel })),
+);
+
 export function StudioPanel(props: {
   readonly environmentId: EnvironmentId;
   /** The tab's `studioTabScope`, or `studioWindowScope(id)` in a dedicated window. */
@@ -26,7 +37,12 @@ export function StudioPanel(props: {
   readonly viewer?: ScopedThreadRef | null;
 }) {
   const { environmentId } = props;
+  const gt = useGT();
   const enabled = useStudioEnabled(environmentId);
+  const voiceEnabled =
+    useServerConfigs().get(environmentId)?.environment.capabilities.voiceStudio === 1;
+  const windowOwner = useStudioWindowOwnerStore((s) => s.owner);
+  const owner = props.threadId ? ThreadId.make(props.threadId) : windowOwner;
   const connected = useEnvironmentConnectedWithConfig(environmentId);
   const liveHttpBaseUrl = useEnvironmentHttpBaseUrl(environmentId);
   const appId = useStudioStore((store) => studioSession(store.sessions, props.scope).appId);
@@ -64,8 +80,52 @@ export function StudioPanel(props: {
             description={<T>Turn it on for this environment in Settings, under Labs.</T>}
           />
         </div>
-      ) : showApp ? (
+      ) : showApp && appId === "voicestudio" ? (
+        <>
+          <div className="flex shrink-0 items-center gap-2 border-b px-2 py-1.5">
+            <StudioAppSwitcher
+              voiceEnabled={voiceEnabled}
+              activeAppId={appId}
+              onSelect={(next) => useStudioStore.getState().selectApp(props.scope, next)}
+            />
+            <div className="ms-auto flex items-center gap-1">
+              {props.viewer ? <StudioShareMenu scope={props.scope} viewer={props.viewer} /> : null}
+              <Button
+                variant="ghost"
+                size="icon-sm"
+                aria-label={gt`Open in new window`}
+                onClick={() =>
+                  openStudioWindow({
+                    environmentId,
+                    appId,
+                    owner,
+                    workspaceRoot: props.workspaceRoot,
+                  })
+                }
+              >
+                <ExternalLinkIcon />
+              </Button>
+            </div>
+          </div>
+          {voiceEnabled ? (
+            <Suspense fallback={null}>
+              <VoiceStudioPanel
+                key={owner ?? props.scope}
+                workspaceRoot={props.workspaceRoot}
+                environmentId={environmentId}
+                scope={props.scope}
+                {...(owner ? { threadRef: { environmentId, threadId: owner } } : {})}
+              />
+            </Suspense>
+          ) : (
+            <p className="p-4 text-sm text-muted-foreground">
+              <T>Voice Studio is unavailable for this environment.</T>
+            </p>
+          )}
+        </>
+      ) : showApp && appId !== "voicestudio" ? (
         <StudioAppView
+          voiceEnabled={voiceEnabled}
           key={appId}
           environmentId={environmentId}
           scope={props.scope}

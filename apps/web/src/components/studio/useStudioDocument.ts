@@ -47,13 +47,24 @@ interface PendingHandoff {
   /** The workspace file it opens as, beside the document it came from; null when none. */
   readonly document: StudioDocument | null;
   /** The app that handed the file off, which must not get it back. */
-  readonly source: StudioHostConnection;
+  readonly source: StudioHostConnection | null;
   /** The panel dropped `ready` since the hand-off, so the next ready is the new app's. */
   armed: boolean;
 }
 
 /** A hand-off waits here, by scope, while the app it belongs to loads. */
 const pendingHandoffs = new Map<string, PendingHandoff>();
+
+export function openVoiceTake(
+  scope: string,
+  appId: "soundcraft" | "filmcraft",
+  name: string,
+  bytes: ArrayBuffer,
+) {
+  if (studioSession(useStudioStore.getState().sessions, scope).appId !== "voicestudio") return;
+  pendingHandoffs.set(scope, { name, bytes, appId, source: null, document: null, armed: true });
+  useStudioStore.getState().selectApp(scope, appId);
+}
 
 const errorText = (error: unknown) =>
   error instanceof Error ? error.message : String(error ?? "");

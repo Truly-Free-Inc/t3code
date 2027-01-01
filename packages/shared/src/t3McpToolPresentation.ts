@@ -387,6 +387,8 @@ const T3_MCP_TOOL_DEFINITIONS = {
   voice_lock_attachment: tool(["Lock", "Locking", "Locked", "a voice attachment"], "studio"),
   voice_clone: tool(["Generate", "Generating", "Generated", "speech from a reference"], "studio"),
   voice_status: tool(["Check", "Checking", "Checked", "Voice Studio"], "studio"),
+  voice_process: tool(["Process", "Processing", "Processed", "voice audio"], "studio"),
+  voice_render_script: tool(["Render", "Rendering", "Rendered", "a dialogue track"], "studio"),
   voice_generate: tool(["Generate", "Generating", "Generated", "speech"], "studio"),
   voice_transcribe: tool(["Transcribe", "Transcribing", "Transcribed", "audio"], "studio"),
   voice_jobs: tool(["List", "Listing", "Listed", "voice jobs"], "studio"),
