@@ -222,6 +222,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
     const orchestrationAdapter = yield* makeLazyProviderAdapter({
       instanceId,
       driver: DRIVER_KIND,
+      supportsImageInput: true,
       hasNeedsOwnTurn: true,
       hasReadSteers: true,
       // A restart drops the state of stdio MCP servers, and can miss the prompt cache behind a

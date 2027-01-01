@@ -160,6 +160,7 @@ it.effect("shares a pending preload with a send, retries failed loads, and clean
     const adapter = yield* makeLazyProviderAdapter({
       instanceId: INSTANCE_ID,
       driver: DRIVER,
+      supportsImageInput: true,
       hasNeedsOwnTurn: true,
       getCapabilities: () => Effect.succeed(CAPABILITIES),
       planSelectionTransition: () => Effect.succeed(turnScopedSelectionTransition()),
@@ -213,6 +214,7 @@ it.effect("shares a pending preload with a send, retries failed loads, and clean
     );
     assert.strictEqual(loadAttempts, 0);
 
+    assert.isTrue(adapter.supportsImageInput);
     assert.strictEqual(imports, 0);
     yield* adapter.preload!;
     yield* adapter.preload!;

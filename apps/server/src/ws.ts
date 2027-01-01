@@ -485,6 +485,7 @@ const withLateConfigDiscovery = <E, R>(
   environmentLabel: Effect.Effect<string>,
   scratchRoot: Effect.Effect<Option.Option<string>>,
   refusedUpdatesChanges: Stream.Stream<ReadonlyArray<ServerUpdateRefusal>>,
+  voiceAvailability: Stream.Stream<boolean>,
   options?: { readonly discoveryDeltas?: boolean },
 ) => {
   const discoveryDeltas = options?.discoveryDeltas === true;
@@ -556,7 +557,15 @@ const withLateConfigDiscovery = <E, R>(
   );
 
   return Stream.merge(
-    Stream.merge(labelledUpdates, refusedUpdates),
+    Stream.merge(
+      labelledUpdates,
+      Stream.merge(
+        refusedUpdates,
+        voiceAvailability.pipe(
+          Stream.map((available) => ({ type: "voiceAvailability" as const, available })),
+        ),
+      ),
+    ),
     Stream.merge(
       lateEditorConfig,
       Stream.merge(lateRemoteOpenTargets, Stream.merge(lateDirectEndpoints, lateScratchRoot)),
@@ -566,6 +575,13 @@ const withLateConfigDiscovery = <E, R>(
       (): ClientServerConfig => config,
       (current, event): readonly [ClientServerConfig, ReadonlyArray<ServerConfigStreamEvent>] => {
         switch (event.type) {
+          case "voiceAvailability": {
+            const { voiceStudio, ...rest } = current.environment.capabilities;
+            if (event.available === (voiceStudio === 1)) return [current, []];
+            const capabilities = event.available ? { ...rest, voiceStudio: 1 as const } : rest;
+            const next = { ...current, environment: { ...current.environment, capabilities } };
+            return [next, [{ version: 1, type: "snapshot", config: next }]];
+          }
           case "editorsResolved": {
             const {
               availableEditors: _editors,
@@ -2406,7 +2422,7 @@ export const layerServerConfigWsRpc = (options: {
 }) =>
   ServerConfigWsRpcGroup.toLayer(
     Effect.gen(function* () {
-      const voicePilot = yield* Effect.serviceOption(VoiceStudio.VoiceStudio);
+      const voiceStudio = yield* Effect.serviceOption(VoiceStudio.VoiceStudio);
       const { currentSession, settingsClient, directFileAttachments } = options;
       const checkpointStore = yield* CheckpointStore.CheckpointStore;
       const connectionScope = yield* Effect.scope;
@@ -2544,7 +2560,7 @@ export const layerServerConfigWsRpc = (options: {
 
         return {
           environment:
-            Option.isSome(voicePilot) && voicePilot.value.available(currentSession)
+            Option.isSome(voiceStudio) && voiceStudio.value.available(currentSession)
               ? {
                   ...environment,
                   capabilities: {
@@ -3106,6 +3122,9 @@ export const layerServerConfigWsRpc = (options: {
                 // Only a server that stages updates in the background can refuse one.
                 serverConfig.environment.capabilities.serverUpdateStaging === true
                   ? SubscriptionRef.changes(refusedUpdatesRef)
+                  : Stream.empty,
+                Option.isSome(voiceStudio)
+                  ? voiceStudio.value.availabilityChanges(currentSession)
                   : Stream.empty,
                 { discoveryDeltas: input.discoveryDeltas === true },
               );

@@ -420,6 +420,22 @@ const mismatchedProvider = {
 const supervisedClient = clientCaller("approval-required");
 const fullAccessClient = clientCaller("full-access");
 const readOnlyClient = clientCaller("read-only");
+
+it.effect("offers Voice Studio only to bound owner threads", () =>
+  Effect.gen(function* () {
+    const visible = (scope: McpInvocationContext.McpInvocationScope) =>
+      Effect.sync(McpInvocationContext.voiceOwnerOnly).pipe(
+        Effect.provideService(McpInvocationContext.McpInvocationContext, scope),
+      );
+    const owner = { ...fullAccess, voiceStudio: true };
+    expect(yield* visible(owner)).toBe(true);
+    expect(yield* visible(fullAccess)).toBe(false);
+    expect(yield* visible({ ...fullAccessClient, voiceStudio: true })).toBe(false);
+    expect(yield* visible({ ...owner, capabilities: new Set(["bot"]) })).toBe(false);
+    expect(yield* visible({ ...owner, thread: { ...owner.thread!, subagent: true } })).toBe(false);
+  }),
+);
+
 const linkedClient: McpInvocationContext.McpInvocationScope = {
   ...supervisedClient,
   client: { ...supervisedClient.client!, linked: true },
