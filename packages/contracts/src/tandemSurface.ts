@@ -2,6 +2,7 @@
 // Windows, whose helper has no windows of its own and no sound. Newline-delimited JSON over its own pair of file descriptors.
 import * as Schema from "effect/Schema";
 
+import { TandemCursorStyle } from "./desktopControl.ts";
 import { TandemCallClientFrame, TandemCallRefusal } from "./tandemCall.ts";
 import {
   TandemCard,
@@ -46,8 +47,45 @@ export const TandemCallLine = Schema.Union([
 ]);
 export type TandemCallLine = typeof TandemCallLine.Type;
 
+export const TandemInkMark = Schema.Struct({
+  id: Schema.Int,
+  shape: Schema.String,
+  points: Schema.Array(Schema.Struct({ x: Schema.Number, y: Schema.Number })),
+  radius: Schema.optional(Schema.Number),
+  width: Schema.optional(Schema.Number),
+  height: Schema.optional(Schema.Number),
+  text: Schema.optional(Schema.String),
+  color: Schema.optional(Schema.String),
+  fill: Schema.optional(Schema.String),
+  background: Schema.optional(Schema.String),
+  name: Schema.optional(Schema.String),
+  start: Schema.optional(Schema.Number),
+  end: Schema.optional(Schema.Number),
+  stroke: Schema.optional(Schema.Number),
+  size: Schema.optional(Schema.Number),
+  textStyle: Schema.optional(Schema.String),
+  font: Schema.optional(Schema.String),
+  bold: Schema.optional(Schema.Boolean),
+  outline: Schema.optional(Schema.Boolean),
+  wrap: Schema.optional(Schema.Number),
+  corner: Schema.optional(Schema.Number),
+});
+export type TandemInkMark = typeof TandemInkMark.Type;
+export const TandemInkChange = Schema.Union([
+  Schema.Struct({ op: Schema.Literal("ink"), mark: TandemInkMark }),
+  Schema.Struct({
+    op: Schema.Literal("ink-clear"),
+    id: Schema.optional(Schema.Int),
+    name: Schema.optional(Schema.String),
+  }),
+]);
+export type TandemInkChange = typeof TandemInkChange.Type;
+
 /** The helper's ops of the same names (docs/internals/19_desktop-control.md#helper-contract). */
 export const TandemSurfaceOp = Schema.Union([
+  TandemInkChange,
+  Schema.Struct({ op: Schema.Literal("ink-info") }),
+  Schema.Struct({ op: Schema.Literal("cursor"), style: TandemCursorStyle, color: Schema.String }),
   /** The live session begins or ends, and the pill with it. */
   Schema.Struct({ op: Schema.Literal("voice"), session: Schema.Boolean }),
   /** The desktop helper ended, and with it what the server knew of the call and the cards. */
@@ -92,6 +130,11 @@ export const TandemSurfaceOp = Schema.Union([
     turn: Schema.optionalKey(Schema.Int),
   }),
   /** Nothing more of this reply comes; `cut` also silences it. A `reply-over` always follows. */
+  Schema.Struct({
+    op: Schema.Literal("reply-signal"),
+    turn: Schema.Int,
+    intent: Schema.Literals(["prepare", "user", "backchannel", "stop", "discard"]),
+  }),
   Schema.Struct({ op: Schema.Literal("reply-end"), turn: Schema.Int, cut: Schema.Boolean }),
   /** Opens the pill's composer. */
   Schema.Struct({ op: Schema.Literal("launcher") }),
@@ -108,6 +151,7 @@ export type TandemSurfaceRequest = typeof TandemSurfaceRequest.Type;
 export const TandemSurfaceReply = Schema.Struct({
   id: Schema.Int,
   ok: Schema.Boolean,
+  ink: Schema.optionalKey(Schema.Array(TandemInkMark)),
   /** Why not, in words for the agent and the user. */
   error: Schema.optionalKey(Schema.String),
   /** For `listening`: what the microphone does now. */
@@ -132,7 +176,55 @@ export const HeardByCall = Schema.Struct({
 });
 export type HeardByCall = typeof HeardByCall.Type;
 
+const deviceKind = Schema.Literals([
+  "built-in",
+  "bluetooth",
+  "usb",
+  "virtual",
+  "iphone",
+  "other",
+  "default",
+]);
+export const TandemAudioEvent = Schema.Union([
+  Schema.Struct({
+    event: Schema.Literal("microphone"),
+    atMs: Schema.optionalKey(Schema.Int),
+    rebuilt: Schema.optionalKey(Schema.Boolean),
+    droppedBuffers: Schema.optionalKey(Schema.Int),
+    cancelsEcho: Schema.optionalKey(Schema.Boolean),
+    bargeInEnabled: Schema.optionalKey(Schema.Boolean),
+    inputKind: Schema.optionalKey(deviceKind),
+    outputKind: Schema.optionalKey(deviceKind),
+    echoFallbackReason: Schema.optionalKey(
+      Schema.Literals(["none", "unavailable", "not-requested", "device-pair", "engine-failed"]),
+    ),
+  }),
+  Schema.Struct({
+    event: Schema.Literal("audio-state"),
+    turn: Schema.Int,
+    atMs: Schema.Int,
+    playbackStartedMs: Schema.optionalKey(Schema.Int),
+    firstSoundMs: Schema.optionalKey(Schema.Int),
+    speechDetectedMs: Schema.optionalKey(Schema.Int),
+    duckedMs: Schema.optionalKey(Schema.Int),
+    cutLatencyMs: Schema.optionalKey(Schema.Int),
+    cutOrResumed: Schema.Literals([
+      "started",
+      "candidate",
+      "ducked",
+      "resumed",
+      "cut",
+      "completed",
+    ]),
+    cutReason: Schema.optionalKey(
+      Schema.Literals(["barge-in", "backchannel-resumed", "noise-resumed", "stop", "completed"]),
+    ),
+  }),
+]);
+export type TandemAudioEvent = typeof TandemAudioEvent.Type;
+
 export const TandemSurfaceEvent = Schema.Union([
+  TandemAudioEvent,
   Schema.Struct({ event: Schema.Literal("listening"), state: TandemListeningState }),
   Schema.Struct({ event: Schema.Literal("opened") }),
   Schema.Struct({ event: Schema.Literal("closed") }),

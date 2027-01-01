@@ -711,9 +711,8 @@ fn run(step: &Value) -> Step {
             open(step.get("app").and_then(Value::as_str).unwrap_or("")).map_err(Halt::Failed)?;
         }
         "wait" => pause(step.get("seconds").and_then(Value::as_f64).unwrap_or(0.0))?,
-        "ink" | "raster" | "clear" => {
-            return failed("Drawing on the screen works only on a Mac for now.")
-        }
+        "ink" | "clear" => return failed("Drawing needs The Hub's Windows desktop app."),
+        "raster" => return failed("Freehand drawing is unavailable on Windows."),
         "pill" | "confirm" => return failed("The Tandem pill works only on a Mac for now."),
         "hotkey" => {
             return failed("System shortcuts by name work only on a Mac; press the keys instead.")

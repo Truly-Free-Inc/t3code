@@ -41,7 +41,7 @@ import {
   TandemReplyOver,
   TandemSessionHelperEvent,
 } from "@t3tools/contracts/tandemSession";
-import { HeardByCall, TandemControlKey } from "@t3tools/contracts/tandemSurface";
+import { HeardByCall, TandemControlKey, TandemInkMark } from "@t3tools/contracts/tandemSurface";
 import type { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import * as FeatureFlags from "@t3tools/shared/FeatureFlags";
@@ -121,29 +121,6 @@ import * as VoiceTiming from "./VoiceTiming.ts";
 const MAX_IMAGE_EDGE = 1568;
 
 const GlobalPoint = Schema.Struct({ x: Schema.Number, y: Schema.Number });
-const HelperMark = Schema.Struct({
-  id: Schema.Int,
-  shape: Schema.String,
-  points: Schema.Array(GlobalPoint),
-  radius: Schema.optional(Schema.Number),
-  width: Schema.optional(Schema.Number),
-  height: Schema.optional(Schema.Number),
-  text: Schema.optional(Schema.String),
-  color: Schema.optional(Schema.String),
-  fill: Schema.optional(Schema.String),
-  background: Schema.optional(Schema.String),
-  name: Schema.optional(Schema.String),
-  start: Schema.optional(Schema.Number),
-  end: Schema.optional(Schema.Number),
-  stroke: Schema.optional(Schema.Number),
-  size: Schema.optional(Schema.Number),
-  textStyle: Schema.optional(Schema.String),
-  font: Schema.optional(Schema.String),
-  bold: Schema.optional(Schema.Boolean),
-  outline: Schema.optional(Schema.Boolean),
-  wrap: Schema.optional(Schema.Number),
-  corner: Schema.optional(Schema.Number),
-});
 const StopReason = Schema.Literals(["escape", "button", "shortcut"]);
 export type StopReason = typeof StopReason.Type;
 const HelperStop = Schema.Struct({ event: Schema.Literal("stop"), reason: StopReason });
@@ -283,7 +260,7 @@ const HelperInfo = Schema.Struct({
   pointer: GlobalPoint,
   accessibility: Schema.Boolean,
   screenRecording: Schema.Boolean,
-  ink: Schema.Array(HelperMark),
+  ink: Schema.Array(TandemInkMark),
   heldModifiers: Schema.optional(Schema.Array(Schema.String)),
   monotonicSeconds: Schema.optional(Schema.Number),
   /** How long ago the user last touched the mouse or keyboard. */
@@ -484,6 +461,10 @@ export class MacHelper extends Context.Service<
     ) => Effect.Effect<void, DesktopControlUnavailableError>;
     /** Tells when a reply with a `turn` is over; absent where nothing does. */
     readonly replies?: {
+      readonly signal?: (
+        turn: number,
+        intent: TandemReplyTurns.SpeechIntent | "prepare" | "discard",
+      ) => Effect.Effect<void>;
       /** Nothing more of it comes; `cut` also silences it. `over` always follows. */
       readonly end: (
         turn: number,
@@ -1328,6 +1309,7 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
   const replyVoice = yield* makeReplyVoice({
     studio: Option.getOrUndefined(studio),
     enabled: tandemVoice.enabled,
+    signal: (turn, intent) => helper.replies?.signal?.(turn, intent) ?? Effect.void,
     speaker: tandemVoice.speaker,
     kokoro: tandemVoice.kokoro,
     orpheus: tandemVoice.orpheus,
@@ -1397,6 +1379,7 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
   const replyTurns = yield* TandemReplyTurns.make({
     voice: replyVoice,
     player: helper.replies,
+    interrupted: Option.getOrUndefined(liveSession)?.interrupted,
     wanted: Effect.fn("DesktopControl.wantsReply")(function* (reply) {
       if ((yield* cardsNow) === undefined) return false;
       return !reply.isBubble || (yield* isBubble(reply.threadId));
@@ -1405,6 +1388,16 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
       Effect.flatMap(cardsNow, (cards) => cards?.answer(text, threadId) ?? Effect.void),
   });
   if (Option.isSome(liveSession)) {
+    yield* (liveSession.value.speechIntents ?? Stream.empty).pipe(
+      Stream.runForEach((intent) =>
+        Effect.flatMap(replyTurns.current, (turn) =>
+          turn === undefined
+            ? Effect.void
+            : (helper.replies?.signal?.(turn, intent) ?? Effect.void),
+        ),
+      ),
+      Effect.forkScoped,
+    );
     /** The threads of bubbles that wait for a yes. */
     const asking = yield* Ref.make<ReadonlySet<ThreadId>>(new Set());
     let muted = false;
@@ -3261,11 +3254,7 @@ const Reply = Schema.Struct({
 });
 const decodeReply = Schema.decodeUnknownEffect(Reply);
 const isMicrophoneReport = Schema.is(
-  Schema.Struct({
-    event: Schema.Literal("microphone"),
-    rebuilt: Schema.optionalKey(Schema.Boolean),
-    droppedBuffers: Schema.optionalKey(Schema.Int),
-  }),
+  Schema.Struct({ event: Schema.Literals(["microphone", "audio-state"]) }),
 );
 const isHelperStop = Schema.is(HelperStop);
 const isHelperPrompt = Schema.is(HelperPrompt);
@@ -3513,14 +3502,10 @@ const makeMacHelper = Effect.fn("MacHelper.make")(function* () {
                                     : isReplyOver(value)
                                       ? PubSub.publish(repliesOver, value)
                                       : isMicrophoneReport(value)
-                                        ? Effect.void.pipe(
-                                            Effect.withSpan("Tandem.microphone", {
-                                              attributes: {
-                                                rebuilt: value.rebuilt === true,
-                                                droppedBuffers: value.droppedBuffers,
-                                              },
-                                            }),
-                                          )
+                                        ? Option.match(TandemSurface.audioEvent(value), {
+                                            onNone: () => Effect.void,
+                                            onSome: TandemSurface.traceAudio,
+                                          })
                                         : Queue.offer(replies, Option.some(value)),
       ),
       Effect.ignore,
@@ -3724,6 +3709,7 @@ const makeMacHelper = Effect.fn("MacHelper.make")(function* () {
   const speak = (text: string, turn?: number) =>
     request({ op: "speak", text, turn }, Duration.seconds(5)).pipe(Effect.flatMap(done));
   const replies: NonNullable<MacHelper["Service"]["replies"]> = {
+    signal: (turn, intent) => call({ turn, intent }),
     end: (turn, cut) =>
       request({ op: "reply-end", turn, cut }, Duration.seconds(5)).pipe(Effect.flatMap(done)),
     over: Stream.fromPubSub(repliesOver),
@@ -3794,7 +3780,12 @@ const makeMacHelper = Effect.fn("MacHelper.make")(function* () {
     request({ op: "session-pill", ...mood }, Duration.seconds(10)).pipe(Effect.flatMap(done));
   // No id and no reply, and read at once: a request can be running for a while.
   const call = Effect.fn("MacHelper.call")(
-    function* (line: TandemCallSource.CallLine | TandemCallSource.MicrophoneLine) {
+    function* (
+      line:
+        | TandemCallSource.CallLine
+        | TandemCallSource.MicrophoneLine
+        | { turn: number; intent: TandemReplyTurns.SpeechIntent | "prepare" | "discard" },
+    ) {
       const running = yield* Ref.get(current);
       if (Option.isNone(running)) return;
       const text = yield* encodeRequest(line);

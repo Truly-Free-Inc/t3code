@@ -604,10 +604,9 @@ func handle(_ line: RequestLines.Line) async {
       // A first chunk can still be in flight when the user mutes. Previews while off have no turn.
       guard turn == nil || launcher.listening else { return }
       if first {
-        launcher.hush(by: .next)
-        if let turn { replyPlayer.begin(turn) }
+        if let turn { replyPlayer.begin(turn) } else { launcher.hush(by: .next) }
       }
-      replyPlayer.play(pcm, rate: rate, first: first)
+      replyPlayer.play(pcm, rate: rate, first: first, turn: turn)
     }
     answer([:])
   case "reply-end":
@@ -733,6 +732,7 @@ struct DesktopControlHelper {
       KeyboardLayout.shared.rebuild()
     }
     menuBar.refresh()
+    replyPlayer.report = { reply($0) }
     replyPlayer.turn.over = { id, cut in
       var event: [String: Any] = ["event": "reply-over"]
       event["turn"] = id

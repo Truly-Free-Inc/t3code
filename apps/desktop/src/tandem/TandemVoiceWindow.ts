@@ -1,4 +1,5 @@
 import { TANDEM_CALL_SAMPLE_RATE } from "@t3tools/contracts/tandemCall";
+import type { TandemAudioEvent } from "@t3tools/contracts/tandemSurface";
 import type { TandemReplyOver } from "@t3tools/contracts/tandemSession";
 import * as Electron from "electron";
 
@@ -43,6 +44,7 @@ export class TandemVoiceWindow {
   private readonly preload: string;
   private readonly onAudio: (turn: number, pcm: Uint8Array) => void;
   private readonly onFailure: (turn: number, why: TandemVoiceFailure) => void;
+  private readonly telemetry: (event: TandemAudioEvent) => void;
   private readonly onReplyOver: (turn: number | undefined, cut?: TandemReplyOver["cut"]) => void;
   /** The numbered reply the page has. */
   private reply: number | undefined;
@@ -53,7 +55,9 @@ export class TandemVoiceWindow {
     onAudio: (turn: number, pcm: Uint8Array) => void,
     onFailure: (turn: number, why: TandemVoiceFailure) => void,
     onReplyOver: (turn: number | undefined, cut?: TandemReplyOver["cut"]) => void,
+    telemetry: (event: TandemAudioEvent) => void = () => {},
   ) {
+    this.telemetry = telemetry;
     this.create = create;
     this.preload = preload;
     this.onAudio = onAudio;
@@ -86,7 +90,8 @@ export class TandemVoiceWindow {
     const listener = (event: Electron.IpcMainEvent, message: TandemVoiceMessage) => {
       if (this.window !== window || event.sender !== window.webContents) return;
       if (event.senderFrame !== window.webContents.mainFrame) return;
-      if (message.type === "audio") this.onAudio(message.turn, message.pcm);
+      if (message.type === "telemetry") this.telemetry(message.event);
+      else if (message.type === "audio") this.onAudio(message.turn, message.pcm);
       else if (message.type === "reply-over") this.replyOver(message.reply, message.cut);
       else if (message.turn === this.turn) this.fail(message.why);
     };
@@ -118,6 +123,16 @@ export class TandemVoiceWindow {
     this.open();
     if (first) this.reply = reply;
     this.send({ type: "play", pcm, rate, first, reply });
+  }
+
+  speech(at: number, continuing: boolean) {
+    if (this.reply !== undefined) this.send({ type: "speech", at, continuing });
+  }
+
+  signal(signal: Extract<TandemVoiceUpdate, { type: "reply-signal" }>["signal"]) {
+    if (this.window === undefined) return;
+    if (signal.intent === "prepare") this.reply = signal.turn;
+    this.send({ type: "reply-signal", signal });
   }
 
   endReply(reply: number, cut: boolean) {

@@ -1600,7 +1600,7 @@ final class Launcher: NSObject, NSTextViewDelegate {
 
   func sendUtterance(_ utterance: RealtimeVoiceEndpointer.Utterance, heard: [String: Any] = [:]) {
     failed = false
-    hush()
+    if !sessionVoice { hush() }
     let now = ProcessInfo.processInfo.systemUptime
     let interrupt = sessionVoice ? VoiceIntent.standaloneStop(utterance.text) : utterance.interrupt
     var event: [String: Any] = [
@@ -1728,12 +1728,16 @@ final class Launcher: NSObject, NSTextViewDelegate {
   /// Reads a reply aloud, cutting off the one before. Empty only cuts it off, for Stop.
   func speak(_ text: String, turn id: Int? = nil) {
     guard id == nil || listening else { return }
-    hush(by: text.isEmpty ? .stop : .next)
+    if id == nil || text.isEmpty { hush(by: text.isEmpty ? .stop : .next) }
+    else {
+      speechTurn += 1
+      speaker.stopSpeaking(at: .immediate)
+    }
     if liveListening, live.isActive { return live.speak(text) }
     if text.isEmpty { return }
     let utterance = AVSpeechUtterance(string: text)
     if let id { replyPlayer.begin(id, speech: utterance) }
-    guard cancelsEcho else { return speaker.speak(utterance) }
+    guard cancelsEcho || id != nil else { return speaker.speak(utterance) }
     // Spoken directly, it would play outside the microphone's engine and be heard.
     let turn = speechTurn
     var first = true
@@ -1744,7 +1748,7 @@ final class Launcher: NSObject, NSTextViewDelegate {
       }
       DispatchQueue.main.async {
         guard let self, self.speechTurn == turn else { return }
-        replyPlayer.play(audio, first: first)
+        replyPlayer.play(audio, first: first, turn: id)
         first = false
       }
     }
@@ -1852,11 +1856,13 @@ final class Launcher: NSObject, NSTextViewDelegate {
           self?.problem(message)
         }
       },
-      onTalkOver: cancelsEcho
-        ? { [weak self] in
+      wantsEcho: cancelsEcho, onTalkOver: sessionVoice
+        ? { [weak self] ms, continuing, echo in
           DispatchQueue.main.async {
             // Asleep, the talk in the room is not for Tandem.
-            if self?.asleep == false { replyPlayer.talkedOver() }
+            if self?.asleep == false {
+              voiceAudioQueue.async { replyPlayer.heard(at: ms, continuing: continuing, echoCancelled: echo) }
+            }
           }
         } : nil)
   }
@@ -2388,7 +2394,8 @@ final class Listener {
   private var targetFormat: AVAudioFormat?
   private var onLevelCallback: ((CGFloat) -> Void)?
   private var onFailureCallback: ((String) -> Void)?
-  private var onTalkOver: (() -> Void)?
+  private var wantsEcho = false
+  private var onTalkOver: ((Int, Bool, Bool) -> Void)?
   private var speech: SpeechRelay?
   private var task: Task<Void, Never>?
   private let envelope = SpeechEnvelope()
@@ -2413,7 +2420,7 @@ final class Listener {
   /// echo cancellation, and hears the user speak up in what is left.
   func start(
     fast: Bool, waitsForSound: Bool, divert: ((Data) -> TandemCallAudio.Taken)?, onLevel: @escaping (CGFloat) -> Void, onText: @escaping (SpeechParts.Words, Int) -> Void,
-    onFailure: @escaping (String) -> Void, onTalkOver: (() -> Void)? = nil
+    onFailure: @escaping (String) -> Void, wantsEcho: Bool = false, onTalkOver: ((Int, Bool, Bool) -> Void)? = nil
   ) {
     stop()
     catchUp = TandemCatchUp()
@@ -2475,6 +2482,7 @@ final class Listener {
           self.divert = divert
           self.onLevelCallback = onLevel
           self.onFailureCallback = onFailure
+          self.wantsEcho = wantsEcho
           self.onTalkOver = onTalkOver
           self.speech = speech
           self.microphone.begin(on: self.audioQueue) { [weak self] in
@@ -2522,16 +2530,18 @@ final class Listener {
     // macOS refuses echo cancellation for some pairs of devices, such as AirPods' microphone with
     // the Mac's speakers. The server still leaves out words Tandem just said.
     let devices = microphone.devices
-    if let onTalkOver, microphone.shouldCancelEcho(on: devices) {
-      do { return try openEngine(for: session, on: devices, onTalkOver: onTalkOver) } catch {
+    var reason = wantsEcho ? "device-pair" : "not-requested"
+    if wantsEcho, onTalkOver != nil, microphone.shouldCancelEcho(on: devices) {
+      do { return try openEngine(for: session, on: devices, cancelsEcho: true) } catch {
+        reason = "engine-failed"
         microphone.echoCancellingFailed(on: devices, error)
       }
     }
-    try openEngine(for: session, on: devices, onTalkOver: nil)
+    try openEngine(for: session, on: devices, cancelsEcho: false, reason: reason)
   }
 
   private func openEngine(
-    for session: Int, on devices: MicrophoneDevices, onTalkOver: (() -> Void)?
+    for session: Int, on devices: MicrophoneDevices, cancelsEcho: Bool, reason: String = "none"
   ) throws {
     guard let format = targetFormat, let speech, let onLevel = onLevelCallback else {
       throw CancellationError()
@@ -2541,7 +2551,7 @@ final class Listener {
 
     let engine = AVAudioEngine()
     let input = engine.inputNode
-    let cancelsEcho = onTalkOver != nil
+    let onTalkOver = onTalkOver
     if cancelsEcho {
       try input.setVoiceProcessingEnabled(true)
       // Other apps' sound is turned down as little as macOS allows, and only while someone speaks.
@@ -2563,7 +2573,7 @@ final class Listener {
     var talkOver = TalkOver()
     var formats = BufferFormats(cancelsEcho: cancelsEcho)
     var loudnessLog = MicrophoneLevel()
-    input.installTap(onBus: 0, bufferSize: 2048, format: inputFormat) { [weak self, weak engine] buffer, _ in
+    input.installTap(onBus: 0, bufferSize: AVAudioFrameCount(inputFormat.sampleRate * 0.02), format: inputFormat) { [weak self, weak engine] buffer, _ in
       guard let self, self.isActive(session) else { return }
       let answer = formats.takes(isExpected: buffer.format == converter.inputFormat, for: seconds(of: buffer))
       if let report = loudnessLog.took(buffer, used: answer == .use) {
@@ -2581,7 +2591,7 @@ final class Listener {
       let level = self.envelope.process(buffer)
       onLevel(level)
       if let onTalkOver, talkOver.hears(loudness(of: buffer), for: seconds(of: buffer)) {
-        onTalkOver()
+        onTalkOver(Int((Date().timeIntervalSince1970 - talkOver.elapsed) * 1000), talkOver.continuing, cancelsEcho)
       }
       if let divert, let callConverter, let pcm = converted(buffer, by: callConverter).flatMap(pcmData) {
         guard case .local(let replay) = divert(pcm) else { return }
@@ -2605,6 +2615,10 @@ final class Listener {
       }
     }
     self.engine = engine
+    reply(["event": "microphone", "atMs": Int(Date().timeIntervalSince1970 * 1000),
+      "cancelsEcho": cancelsEcho, "bargeInEnabled": onTalkOver != nil,
+      "inputKind": MicrophoneWatch.kind(devices.input), "outputKind": MicrophoneWatch.kind(devices.output),
+      "echoFallbackReason": reason])
     microphone.didOpen(inputFormat, on: devices.input, cancelsEcho: cancelsEcho)
   }
 

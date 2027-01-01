@@ -230,8 +230,10 @@ it.effect("requires opt-in and never falls back or records speech in the linked 
   Effect.gen(function* () {
     const events: Parameters<typeof TandemTelemetry.layerTest>[0] = [];
     const played: number[] = [];
+    const turns: string[] = [];
     let streams = 0;
     const reply = yield* makeReplyVoice({
+      signal: (turn, intent) => Effect.sync(() => void turns.push(`${turn} ${intent}`)),
       studio: {
         linked: () => true,
         speak: () => (++streams === 1 ? Stream.make(piece(4)) : Stream.empty),
@@ -240,14 +242,19 @@ it.effect("requires opt-in and never falls back or records speech in the linked 
       speaker: () => Effect.die("unexpected local fallback"),
       kokoro: () => Stream.die("unexpected local fallback"),
       orpheus: () => Stream.die("unexpected local fallback"),
-      play: (pcm) => Effect.sync(() => void played.push(pcm[0]!)),
+      play: (pcm, _rate, _first, turn) =>
+        Effect.sync(() => {
+          turns.push(`${turn} play`);
+          played.push(pcm[0]!);
+        }),
       speak: () => Effect.die("unexpected local fallback"),
     }).pipe(Effect.provide(TandemTelemetry.layerTest(events)));
-    expect((yield* reply.say("Private.", false)).spoken).toBe(false);
+    expect((yield* reply.say("Private.", false, undefined, 1)).spoken).toBe(false);
     expect(streams).toBe(0);
-    expect((yield* reply.say("Private.", true)).spoken).toBe(true);
+    expect((yield* reply.say("Private.", true, undefined, 2)).spoken).toBe(true);
     yield* reply.idle;
-    expect((yield* reply.say("Offline.", true)).spoken).toBe(false);
+    expect((yield* reply.say("Offline.", true, undefined, 3)).spoken).toBe(false);
+    expect(turns).toEqual(["2 prepare", "2 play", "3 prepare", "3 discard"]);
     expect(played).toEqual([4]);
     expect(events).toEqual([]);
   }),

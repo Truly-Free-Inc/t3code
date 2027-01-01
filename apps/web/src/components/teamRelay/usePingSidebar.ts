@@ -251,8 +251,8 @@ export function usePingSidebarImport(
   }, [ready, entries]);
 }
 
-export function usePingCards(environmentId: EnvironmentId, overview: TeamRelayChatOverview) {
-  const pubkeys = cardKeys(overview.people);
+export function usePingCards(environmentId: EnvironmentId, overview: TeamRelayChatOverview | null) {
+  const pubkeys = cardKeys(overview?.people ?? []);
   return useEnvironmentQuery(
     pubkeys.length === 0
       ? null

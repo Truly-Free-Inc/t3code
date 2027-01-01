@@ -28,6 +28,7 @@ const SILENT: SaidAloud = { spoken: false };
 export const makeReplyVoice = Effect.fn("TandemReplyVoice.make")(function* (sink: {
   readonly studio?: Pick<VoiceStudio["Service"], "linked" | "speak"> | undefined;
   readonly enabled?: Effect.Effect<boolean>;
+  readonly signal?: (turn: number, intent: "prepare" | "discard") => Effect.Effect<void>;
   readonly speaker: TandemVoice.TandemVoice["Service"]["speaker"];
   readonly kokoro: TandemVoice.TandemVoice["Service"]["kokoro"];
   readonly orpheus: TandemVoice.TandemVoice["Service"]["orpheus"];
@@ -135,16 +136,31 @@ export const makeReplyVoice = Effect.fn("TandemReplyVoice.make")(function* (sink
     /** Names it where it plays, which then says when it is over. */
     turn?: number,
   ): Effect.fn.Return<SaidAloud> {
+    let speech: Effect.Effect<SaidAloud>;
     if (choice === undefined && sink.studio?.linked()) {
       if (!aloud && !(yield* sink.enabled ?? Effect.succeed(false))) return SILENT;
-      yield* stopPlaying;
       const spoken = tandemSpeechText(text);
       if (!spoken) return SILENT;
-      return (yield* streamPcm("studio", text, "", sink.studio.speak(spoken), turn)).said;
+      speech = streamPcm("studio", text, "", sink.studio.speak(spoken), turn).pipe(
+        Effect.map(({ said }) => said),
+      );
+    } else {
+      const speaker = yield* sink.speaker(aloud, choice);
+      if (speaker === null) return SILENT;
+      speech = synthesize(speaker, text, turn);
     }
-    const speaker = yield* sink.speaker(aloud, choice);
-    if (speaker === null) return SILENT;
     yield* stopPlaying;
+    if (turn !== undefined) yield* sink.signal?.(turn, "prepare") ?? Effect.void;
+    const said = yield* speech;
+    if (turn !== undefined && !said.spoken) yield* sink.signal?.(turn, "discard") ?? Effect.void;
+    return said;
+  });
+
+  const synthesize = Effect.fnUntraced(function* (
+    speaker: TandemVoice.ReplySpeaker,
+    text: string,
+    turn?: number,
+  ): Effect.fn.Return<SaidAloud> {
     if (speaker.engine === "apple") {
       return yield* speakApple(text, turn);
     }

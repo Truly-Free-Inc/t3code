@@ -27,6 +27,7 @@ import { useServerConfigs } from "~/state/entities";
 import { useEnvironmentQuery } from "~/state/query";
 import { teamRelayEnvironment } from "~/state/teamRelay";
 import { useInboxUpdate } from "./PingActivityUpdate";
+import { TeamRelayPhotosProvider } from "../TeamRelayPhotosProvider";
 import { useComms } from "../../comms/CommsPage";
 import { Button } from "../../ui/button";
 import { Skeleton } from "../../ui/skeleton";
@@ -107,26 +108,30 @@ function Inbox({ view, environmentId }: PingInboxInput & { environmentId: Enviro
           </div>
         ) : !people || (data && data.me !== people.me) ? (
           <Skeleton className="h-20 w-full" />
-        ) : view === "threads" ? (
-          !data ? (
-            <Skeleton className="h-20 w-full" />
-          ) : (
-            <PingThreads
-              environmentId={environmentId}
-              inbox={data}
-              overview={people}
-              loadOlder={loadOlder}
-            />
-          )
         ) : (
-          <Activity
-            filter={filter}
-            setFilter={setFilter}
-            environmentId={environmentId}
-            inbox={data}
-            overview={people}
-            loadOlder={loadOlder}
-          />
+          <TeamRelayPhotosProvider environmentId={environmentId} overview={people}>
+            {view === "threads" ? (
+              !data ? (
+                <Skeleton className="h-20 w-full" />
+              ) : (
+                <PingThreads
+                  environmentId={environmentId}
+                  inbox={data}
+                  overview={people}
+                  loadOlder={loadOlder}
+                />
+              )
+            ) : (
+              <Activity
+                filter={filter}
+                setFilter={setFilter}
+                environmentId={environmentId}
+                inbox={data}
+                overview={people}
+                loadOlder={loadOlder}
+              />
+            )}
+          </TeamRelayPhotosProvider>
         )}
       </div>
     </div>

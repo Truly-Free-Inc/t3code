@@ -16,6 +16,7 @@ const settled = Effect.yieldNow.pipe(Effect.repeat({ times: 50 }));
 
 /** A voice that takes until `synthesized` to make its first sound, and a player with these ends. */
 const setup = Effect.fnUntraced(function* (options: {
+  readonly interrupted?: Effect.Effect<void>;
   readonly synthesized?: Effect.Effect<boolean>;
   readonly end?: Effect.Effect<void, DesktopControlUnavailableError>;
   readonly wanted?: Effect.Effect<boolean>;
@@ -26,6 +27,7 @@ const setup = Effect.fnUntraced(function* (options: {
   const gone = yield* Queue.unbounded<void>();
   const cards: Array<string> = [];
   const turns = yield* TandemReplyTurns.make({
+    interrupted: options.interrupted,
     voice: {
       say: (text) =>
         Queue.offer(said, text).pipe(
@@ -264,4 +266,40 @@ it.effect("does not deduplicate voice preview replies with explicit choices", ()
     yield* say("Hello, this is Tandem.", { choice: { engine: "kokoro", voice: "af_heart" } });
     expect(yield* Queue.take(said)).toBe("Hello, this is Tandem.");
   }),
+);
+
+it("recognizes only standalone acknowledgments and explicit stops", () => {
+  for (const word of ["Yeah!", "okay", "uh-huh", "mm hmm", "Right.", "go on"])
+    expect(TandemReplyTurns.intentOf(word)).toBe("backchannel");
+  for (const word of ["stop", "Cancel.", "please stop"])
+    expect(TandemReplyTurns.intentOf(word)).toBe("stop");
+  for (const word of ["wait", "right, open Mail", "okay but change it"])
+    expect(TandemReplyTurns.intentOf(word)).toBe("user");
+});
+
+it.effect(
+  "a numbered interruption during synthesis stops once and preserves the queue only for a correction",
+  () =>
+    Effect.gen(function* () {
+      for (const cut of ["stop", "user"] as const) {
+        const first = yield* Deferred.make<boolean>();
+        const notices = yield* Queue.unbounded<string>();
+        const { say, said, over, cards, turns } = yield* setup({
+          synthesized: Deferred.await(first),
+          interrupted: Queue.offer(notices, "cut").pipe(Effect.asVoid),
+        });
+        const reply = yield* say("One.");
+        yield* say("Two.");
+        yield* Queue.take(said);
+        yield* Queue.offer(over, { event: "reply-over", turn: 1, cut });
+        yield* Queue.take(notices);
+        expect(yield* turns.current).toBeUndefined();
+        yield* Queue.offer(over, { event: "reply-over", turn: 1, cut });
+        yield* Deferred.succeed(first, false);
+        yield* reply.outcome;
+        yield* settled;
+        expect(yield* Queue.clear(notices)).toEqual([]);
+        expect(cards).toEqual(cut === "stop" ? [] : ["One.\n\nTwo."]);
+      }
+    }),
 );

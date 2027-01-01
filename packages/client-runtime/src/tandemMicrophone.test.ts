@@ -2,7 +2,7 @@ import { TandemCallClientFrame } from "@t3tools/contracts/tandemCall";
 import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
 
 import type { OpenTandemCallSocket } from "./tandemCallConnection.ts";
-import { pcmBytes, pcmMs, TandemCallWords } from "./tandemCallHearing.ts";
+import { pcmBytes, pcmMs, TandemCallWords, TalkOver } from "./tandemCallHearing.ts";
 import { TandemMicrophone, type TandemMicrophoneFace } from "./tandemMicrophone.ts";
 import { tandemPillFace, tandemPillNeedsAttention } from "./tandemPill.ts";
 
@@ -1091,3 +1091,14 @@ it.each(["off", "sleeping"] as const)(
     expect(said.at(-1)).toMatchObject({ event: "utterance", id: "pc:1", text: "Stop." });
   },
 );
+
+it("ducks on quiet speech across a soft consonant and confirms only sustained speech", () => {
+  const talk = new TalkOver();
+  expect(talk.hears(0.8, 40)).toBeUndefined();
+  expect(talk.hears(0, 160)).toBeUndefined();
+  expect(talk.hears(0.09, 40)).toBeUndefined();
+  expect(talk.hears(0.01, 40)).toBeUndefined();
+  expect(talk.hears(0.09, 40)).toEqual({ continuing: false, elapsed: 120 });
+  expect(talk.hears(0.09, 200)).toEqual({ continuing: true, elapsed: 320 });
+  expect(talk.hears(0.09, 200)).toBeUndefined();
+});

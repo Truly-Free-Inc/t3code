@@ -1829,7 +1829,11 @@ require("node:readline").createInterface({ input: process.stdin }).on("line", (l
 
         // Turning on the task ledger and updating its tasks redelivers the updated rules once.
         yield* settings.updateSettings({ tandemTaskLedgerEnabled: true });
-        expect(yield* click(pill)).toContain("tandem_show_answer");
+        const rules = yield* click(pill);
+        expect(rules).toContain("tandem_show_answer");
+        expect(rules).toContain("show me");
+        expect(rules).toContain("one cue");
+        expect(rules).toContain("without tutorial cues");
         expect(yield* click(pill)).toBeUndefined();
         const ledger = yield* TandemTaskLedger.TandemTaskLedger;
         yield* ledger.add({ title: "Ship PR #158" });

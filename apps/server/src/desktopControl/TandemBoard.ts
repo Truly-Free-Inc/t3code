@@ -270,7 +270,25 @@ export const promoteOnceLaunched = (state: SessionState, bubbleId: string): Sess
     ? state
     : withBubble(state, bubbleId, {}, { promote: true });
 
+const goalKey = (goal: string) =>
+  goal
+    .trim()
+    .toLowerCase()
+    .replace(/\s+/g, " ")
+    .replace(/[.!?]+$/, "");
+
+const recentBubble = (state: SessionState, goal: string, now: string) => {
+  const key = goalKey(goal);
+  const since = Date.parse(now) - 3000;
+  return state.board.bubbles.find(
+    (bubble) =>
+      isOwned(bubble) && Date.parse(bubble.startedAt) >= since && goalKey(bubble.goal) === key,
+  );
+};
+
 const start = (state: SessionState, goal: string, label: string | undefined, now: string) => {
+  const existing = recentBubble(state, goal, now);
+  if (existing) return { id: existing.id, state, effects: [] };
   const id = `b${state.nextBubble}`;
   const bubble: TandemBubble = {
     id,
@@ -1047,6 +1065,15 @@ const applySlip = (
     return { ...popped, state: { ...popped.state, slip: { slip, bubbleId: null } } };
   }
   const goal = `${action} ${target}`;
+  if (current && goalKey(current.goal) === goalKey(goal)) {
+    return askedClearly(
+      { state: { ...state, slip: { slip, bubbleId: current.id } }, effects: [] },
+      current.id,
+      slip.clear,
+      decisionId,
+      context,
+    );
+  }
   if (current !== undefined && state.work.get(current.id)?.stepped === true) {
     const renamed = withBubble(state, current.id, { goal });
     const steered = deliver(

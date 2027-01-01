@@ -1,6 +1,7 @@
 // oxlint-disable effecttsgo/global-timers -- Follows the pointer only while a card is on screen.
 import {
-  moveTandemCardAside,
+  cardPlacementPoint,
+  type Spot,
   type PlacedTandemCard,
   placeTandemCards,
   type Rect,
@@ -55,11 +56,76 @@ const closeButtonOf = (card: Rect): Rect => ({
   height: CLOSE_SIZE,
 });
 
-/**
- * Every card near the cursor, in one window over the free area of the display the user is on. Clicks
- * go through it, except on the close button.
- */
+/** Each occupied display needs its own window, particularly when their DPI differs. */
 export class TandemCardsWindow {
+  private readonly pages = new Map<number, DisplayCards>();
+  private pointerIsAgents = false;
+  private readonly open: (room: Rect) => DisplayCards;
+
+  constructor(
+    platform: NodeJS.Platform,
+    create: CreateTandemWindow,
+    preload: string,
+    avoiding: () => ReadonlyArray<Rect>,
+    onShown: (card: TandemCard) => void,
+  ) {
+    this.open = (room) => new DisplayCards(platform, create, preload, avoiding, onShown, room);
+  }
+
+  show(card: TandemCard) {
+    const previous = [...this.pages.values()].find((page) => page.cards.has(card.id));
+    const pinned = card.kind === "answer" ? (previous?.position(card.id) ?? null) : null;
+    const target = card.anchor.kind === "cursor" ? undefined : card.anchor.rect;
+    const point = cardPlacementPoint(pinned, target, Electron.screen.getCursorScreenPoint());
+    const display = Electron.screen.getDisplayNearestPoint({
+      x: Math.round(point.x),
+      y: Math.round(point.y),
+    });
+    let page = this.pages.get(display.id);
+    if (previous !== page) previous?.clear(card.id);
+    if (!page) {
+      page = this.open(display.workArea);
+      page.passThrough(this.pointerIsAgents);
+      this.pages.set(display.id, page);
+    }
+    page.show(card, point);
+  }
+
+  settle() {
+    const displays = Electron.screen.getAllDisplays();
+    for (const [id, page] of this.pages) {
+      const display = displays.find((one) => one.id === id);
+      if (display) {
+        page.settle(display.workArea);
+      } else {
+        this.pages.delete(id);
+        page.destroy();
+        for (const { card } of page.cards.values()) this.show(card);
+      }
+    }
+  }
+
+  passThrough(on: boolean) {
+    this.pointerIsAgents = on;
+    for (const page of this.pages.values()) page.passThrough(on);
+  }
+
+  clear(id: string) {
+    for (const page of this.pages.values()) page.clear(id);
+  }
+
+  clearAll() {
+    for (const page of this.pages.values()) page.clearAll();
+  }
+
+  destroy() {
+    for (const page of this.pages.values()) page.destroy();
+    this.pages.clear();
+  }
+}
+
+class DisplayCards {
+  private room: Rect;
   private page: TandemWindow | undefined;
   private readonly platform: NodeJS.Platform;
   private readonly create: CreateTandemWindow;
@@ -67,9 +133,11 @@ export class TandemCardsWindow {
   /** The pill and the reader, which cards keep clear of. */
   private readonly avoiding: () => ReadonlyArray<Rect>;
   private readonly onShown: (card: TandemCard) => void;
-  private readonly cards = new Map<string, { readonly card: TandemCard; readonly rev: number }>();
+  readonly cards = new Map<
+    string,
+    { readonly card: TandemCard; readonly rev: number; readonly target: Spot }
+  >();
   private placed: ReadonlyArray<PlacedTandemCard> = [];
-  private displayId: number | undefined;
   private closing: string | null = null;
   private following: ReturnType<typeof setInterval> | undefined;
   private rev = 0;
@@ -83,7 +151,9 @@ export class TandemCardsWindow {
     preload: string,
     avoiding: () => ReadonlyArray<Rect>,
     onShown: (card: TandemCard) => void,
+    room: Rect,
   ) {
+    this.room = room;
     this.platform = platform;
     this.create = create;
     this.preload = preload;
@@ -134,8 +204,12 @@ export class TandemCardsWindow {
     );
   }
 
-  show(card: TandemCard) {
-    this.cards.set(card.id, { card, rev: ++this.rev });
+  position(id: string) {
+    return this.placed.find((one) => one.id === id)?.rect;
+  }
+
+  show(card: TandemCard, target: Spot) {
+    this.cards.set(card.id, { card, rev: ++this.rev, target });
     this.draw();
   }
 
@@ -161,28 +235,15 @@ export class TandemCardsWindow {
     this.following = undefined;
   }
 
-  private pinnedDisplay(): Electron.Display | undefined {
-    if (
-      this.displayId === undefined ||
-      !this.placed.some((card) => card.pinned === true && card.rect !== null)
-    ) {
-      return undefined;
-    }
-    return Electron.screen.getAllDisplays().find(({ id }) => id === this.displayId);
-  }
-
-  /** Finds a place for every card without one that still fits the display the user is on. */
-  settle() {
+  settle(room = this.room) {
+    this.room = room;
     if (this.page === undefined) return;
     if (this.placed.length === 0) {
-      this.displayId = undefined;
       this.stopFollowing();
+      this.takeMouse(false);
       return this.page.hide();
     }
     const cursor = Electron.screen.getCursorScreenPoint();
-    const display = this.pinnedDisplay() ?? Electron.screen.getDisplayNearestPoint(cursor);
-    const room = display.workArea;
-    this.displayId = display.id;
     this.placed = placeTandemCards(this.placed, { cursor, room, avoiding: this.avoiding() });
     this.page.move(room);
     this.page.show();
@@ -218,24 +279,14 @@ export class TandemCardsWindow {
   private follow() {
     if (this.page === undefined) return;
     const cursor = Electron.screen.getCursorScreenPoint();
-    if (
-      Electron.screen.getDisplayNearestPoint(cursor).id !== this.displayId &&
-      this.pinnedDisplay() === undefined
-    ) {
-      return this.settle();
-    }
     const closing = this.placed.find(({ id }) => id === this.closing)?.rect ?? null;
     const onButton =
       !this.pointerIsAgents && closing !== null && rectContains(closeButtonOf(closing), cursor);
     this.takeMouse(onButton);
     if (onButton) return;
     const under = this.pointerIsAgents ? null : tandemCardUnderPointer(this.placed, cursor);
-    if (under?.todo === "move") {
-      this.placed = moveTandemCardAside(this.placed, under.id);
-      return this.settle();
-    }
     const offered =
-      under !== null && this.cards.get(under.id)?.card.approval === undefined ? under.id : null;
+      under !== null && this.cards.get(under)?.card.approval === undefined ? under : null;
     if (offered === this.closing) return;
     this.closing = offered;
     this.sendPlaces(this.page);
@@ -252,10 +303,15 @@ export class TandemCardsWindow {
     if (known?.rev !== message.rev) return;
     if (message.type === "shown") return this.onShown(known.card);
     const size = { width: message.width, height: message.height };
+    const { target } = known;
     const pinned = known.card.kind === "answer";
     this.placed = this.placed.some(({ id }) => id === message.id)
-      ? this.placed.map((card) => (card.id === message.id ? { ...card, size, pinned } : card))
-      : [...this.placed, { id: message.id, size, rect: null, movedAside: false, pinned }];
+      ? this.placed.map((card) =>
+          card.id === message.id
+            ? { ...card, size, pinned, target, rect: pinned ? card.rect : null }
+            : card,
+        )
+      : [...this.placed, { id: message.id, size, rect: null, target, pinned }];
     this.settle();
   }
 }
