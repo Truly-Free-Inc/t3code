@@ -84,27 +84,16 @@ final class PrivateAPI {
 
   /// Sets the macOS system cursor shape even while Tandem is not the frontmost app.
   func setBackgroundCursor(_ cursor: NSCursor) {
-    guard let mainConnectionID, let coreCursorSet else {
-      cursor.set()
-      return
-    }
-    let selector = NSSelectorFromString("_coreCursorType")
-    guard cursor.responds(to: selector),
-      let imp = cursor.method(for: selector)
-    else {
-      cursor.set()
-      return
-    }
-    typealias CoreTypeFn = @convention(c) (AnyObject, Selector) -> Int
-    let fn = unsafeBitCast(imp, to: CoreTypeFn.self)
-    let coreType = fn(cursor, selector)
-    guard coreType != NSNotFound else {
-      cursor.set()
-      return
-    }
     backgroundCursorAccess.withAccess {
+      let selector = NSSelectorFromString("_coreCursorType")
+      typealias CoreTypeFn = @convention(c) (AnyObject, Selector) -> Int
+      guard let mainConnectionID, let coreCursorSet, cursor.responds(to: selector),
+        let imp = cursor.method(for: selector),
+        let type = Int32(exactly: unsafeBitCast(imp, to: CoreTypeFn.self)(cursor, selector)),
+        type >= 0
+      else { return cursor.set() }
       var seed: Int32 = 0
-      _ = coreCursorSet(mainConnectionID(), Int32(coreType), &seed)
+      if coreCursorSet(mainConnectionID(), type, &seed) != 0 { cursor.set() }
     }
   }
 
@@ -239,7 +228,16 @@ final class ParkedCursorPanel: NSObject {
 
   private func readAccessibilityScale() {
     let raw = uaDefaults?.double(forKey: "mouseDriverCursorSize") ?? 1.0
-    cursorScale = CGFloat(raw >= 1.0 && raw <= 4.0 ? raw : 1.0)
+    cursorScale = Self.scale(raw)
+  }
+
+  static func scale(_ raw: Double) -> CGFloat {
+    raw.isFinite ? min(4, max(1, raw)) : 1
+  }
+
+  static func opacity(distance: CGFloat) -> CGFloat {
+    let t = min(1, max(0, distance / 64))
+    return t * t * (3 - 2 * t)
   }
 
   private func ensurePanel() -> NSPanel {
@@ -282,12 +280,8 @@ final class ParkedCursorPanel: NSObject {
       return
     }
     let d = hypot(parked.x - agentPoint.x, parked.y - agentPoint.y)
-    if d >= 64 {
-      if p.alphaValue != 1 { p.alphaValue = 1 }
-    } else {
-      let t = max(0, min(1, d / 64))
-      p.alphaValue = CGFloat(t * t * (3 - 2 * t))
-    }
+    let alpha = Self.opacity(distance: d)
+    if p.alphaValue != alpha { p.alphaValue = alpha }
   }
 
   func hide() {
@@ -1049,7 +1043,6 @@ func glide(
     let stepDuration = duration > 0 ? duration : nil
     DispatchQueue.main.async {
       cursorEngine.move(to: p, dragging: button != nil, explicitDuration: done ? nil : stepDuration)
-      parkedCursor.updateProximity(agentPoint: p)
     }
     pointer.renew()
     if !done { Thread.sleep(forTimeInterval: 0.008) }

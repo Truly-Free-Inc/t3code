@@ -27,3 +27,9 @@ xcrun swiftc -swift-version 5 -module-cache-path "$output/module-cache" \
   "$root/tests/main.swift" -Xlinker -sectcreate -Xlinker __TEXT -Xlinker __info_plist -Xlinker "$output/Info.plist" \
   -o "$output/helper-tests"
 "$output/helper-tests"
+
+# Exercise the real raster canvas and AppKit cursor code without starting the helper.
+xcrun swiftc -swift-version 5 -module-cache-path "$output/module-cache" \
+  -D HELPER_TESTS -target "$(uname -m)-apple-macos26.0" "$root"/*.swift \
+  "$root/tests/MechanicsTests.swift" -o "$output/mechanics-tests"
+"$output/mechanics-tests"
