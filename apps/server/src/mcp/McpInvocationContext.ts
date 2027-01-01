@@ -182,6 +182,7 @@ export interface McpInvocationScope {
   readonly threadGroups?: boolean;
   /** True while Labs → Bots is on here; `/mcp` reads it per request. Unset is off. */
   readonly bots?: boolean;
+  readonly voiceStudio?: boolean;
   /** True while Labs → Ping → Files is on here; `/mcp` reads it per request. Unset is off. */
   readonly pingFiles?: boolean;
   readonly pingInbox?: boolean;
@@ -309,10 +310,7 @@ export const voiceOwnerOnly = (): boolean => {
     ownerThreadsOnly() &&
     !scope.thread.subagent &&
     !scope.client &&
-    !!process.env.VOICE_STUDIO_ACCOUNT &&
-    (process.env.VOICE_STUDIO_AGENT_SESSIONS ?? "")
-      .split(",")
-      .includes(scope.thread.providerSessionId)
+    scope.voiceStudio === true
   );
 };
 

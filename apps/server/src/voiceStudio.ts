@@ -11,7 +11,7 @@ import * as Clock from "effect/Clock";
 import * as HttpClient from "effect/http/HttpClient";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
-import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
+import { AuthOrchestrationOperateScope, AuthSettingsWriteScope } from "@t3tools/contracts/auth";
 import {
   ReferenceInfo,
   type UploadedReference,
@@ -23,13 +23,13 @@ import {
   type VoiceAgentResult,
   type VoiceResult,
 } from "@t3tools/contracts/voiceStudio";
-import * as Config from "effect/Config";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
+import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as HttpRouter from "effect/http/HttpRouter";
 import * as Request from "effect/http/HttpServerRequest";
 import * as Response from "effect/http/HttpServerResponse";
@@ -43,24 +43,12 @@ const partSize = 384 * 1024;
 const marker = "voice-studio-tandem";
 const refused = () =>
   new VoiceError({
-    message: "Voice Studio needs an approved owner session and Team Relay sign-in.",
+    message: "Voice Studio needs an owner session and Team Relay sign-in.",
   });
 const offline = () =>
   new VoiceError({ message: "Voice Studio is unavailable. Refresh and try again." });
-type Pilot = { account: string; sessions: readonly string[] };
-export function allowedVoiceSession(
-  pilot: Pilot,
-  account: string,
-  session: string,
-  subject: string,
-) {
-  return (
-    !!account &&
-    account === pilot.account &&
-    subject !== "mcp-client" &&
-    (subject === "desktop-bootstrap" || pilot.sessions.includes(session))
-  );
-}
+const humanOwner = (session: AuthenticatedSession) =>
+  session.subject !== "mcp-client" && session.scopes.includes(AuthOrchestrationOperateScope);
 
 export function audioAttachments(
   files: readonly {
@@ -105,14 +93,12 @@ export class VoiceStudio extends Context.Service<
       session: AuthenticatedSession,
       input: VoiceCommand,
     ) => Effect.Effect<VoiceResult, VoiceError, ThreadManagementService>;
-    agent: (
-      thread: string,
-      providerSession: string,
-      command: AgentCommand,
-    ) => Effect.Effect<VoiceAgentResult, VoiceError>;
+    agent: (thread: string, command: AgentCommand) => Effect.Effect<VoiceAgentResult, VoiceError>;
     media: (
       request: Request.HttpServerRequest,
     ) => Effect.Effect<Uint8Array, VoiceError, SessionStore>;
+    bound: () => boolean;
+    availabilityChanges: (session: AuthenticatedSession) => Stream.Stream<boolean>;
     available: (session: AuthenticatedSession) => boolean;
     linked: () => boolean;
     speak: (text: string) => Stream.Stream<{ pcm: Int16Array; rate: number }, VoiceError>;
@@ -131,42 +117,52 @@ const make = Effect.gen(function* () {
   const binding = yield* KevBinding;
   const settings = yield* ServerSettingsService;
   const secrets = yield* ServerSecretStore;
-  const config = (key: string) => Config.String(key).pipe(Config.withDefault(""));
-  const account = yield* config("VOICE_STUDIO_ACCOUNT");
-  const pilot = {
-    account,
-    sessions: (yield* config("VOICE_STUDIO_SESSIONS")).split(",").filter(Boolean),
-  };
-  const agents = (yield* config("VOICE_STUDIO_AGENT_SESSIONS")).split(",").filter(Boolean);
   const tickets = new Map<string, Lease>();
-  let linked = false;
-  if (account) {
-    const saved = yield* secrets.get(marker).pipe(Effect.orElseSucceed(() => Option.none()));
-    linked = Option.isSome(saved) && new TextDecoder().decode(saved.value) === account;
-    yield* binding.onAccountChange((change) =>
-      Effect.gen(function* () {
-        tickets.clear();
-        if (change !== "unknown" && Option.getOrNull(change) !== account) {
-          linked = false;
-          yield* secrets.remove(marker).pipe(Effect.ignore);
-        }
-      }),
-    );
-  }
+  const saved = yield* secrets.get(marker).pipe(Effect.orElseSucceed(() => Option.none()));
+  let linkedAccount = Option.getOrNull(
+    Option.map(saved, (bytes) => new TextDecoder().decode(bytes)),
+  );
+  // Discovery is synchronous. Commands always read a fresh binding before signing.
+  const clock = yield* Clock.Clock;
+  const current = yield* SubscriptionRef.make<{ account: string | null; expiresAt: number | null }>(
+    { account: null, expiresAt: null },
+  );
+  const active = ({ account, expiresAt }: { account: string | null; expiresAt: number | null }) =>
+    account !== null && (expiresAt === null || expiresAt > clock.currentTimeMillisUnsafe());
+  const bound = () => active(SubscriptionRef.getUnsafe(current));
+  const linked = () => bound() && linkedAccount === SubscriptionRef.getUnsafe(current).account;
+  yield* binding.onAccountChange((change, expiresAt) =>
+    Effect.gen(function* () {
+      tickets.clear();
+      const account = change === "unknown" ? null : Option.getOrNull(change);
+      yield* SubscriptionRef.set(current, { account, expiresAt });
+      if (change !== "unknown" && linkedAccount !== null && linkedAccount !== account) {
+        linkedAccount = null;
+        yield* secrets.remove(marker).pipe(Effect.ignore);
+      }
+    }),
+  );
+  yield* binding.snapshot.pipe(
+    Effect.flatMap(({ account, expiresAt }) =>
+      SubscriptionRef.set(current, { account: Option.getOrNull(account), expiresAt }),
+    ),
+    Effect.ignore,
+  );
   const snapshot = Effect.gen(function* () {
-    if (!account) return yield* refused();
     const snap = yield* binding.snapshot.pipe(Effect.mapError(refused));
-    if (Option.getOrNull(snap.account) !== account) return yield* refused();
-    return snap.generation;
+    if (Option.isNone(snap.account)) return yield* refused();
+    return { account: snap.account.value, generation: snap.generation };
   });
   const sign = Effect.fn("VoiceStudio.sign")(function* (
     command: unknown,
     generation: number,
     live = false,
   ) {
-    const current = yield* settings.getSettings.pipe(Effect.mapError(offline));
-    const base = truSphereBase(current.teamRelayTruSphereUrl);
-    if (!base?.startsWith("https://") || (yield* snapshot) !== generation) return yield* refused();
+    const serverSettings = yield* settings.getSettings.pipe(Effect.mapError(offline));
+    const base = truSphereBase(serverSettings.teamRelayTruSphereUrl);
+    const currentBinding = yield* snapshot;
+    if (!base?.startsWith("https://") || currentBinding.generation !== generation)
+      return yield* refused();
     const url = base + "/api/v1/trucode/voice-studio/" + (live ? "speak" : "command");
     const body = new TextEncoder().encode(
       yield* encodeBody(command).pipe(Effect.mapError(offline)),
@@ -176,7 +172,7 @@ const make = Effect.gen(function* () {
       body,
       method: "POST",
       bot: "voice-studio",
-      account,
+      account: currentBinding.account,
     });
     if (Option.isNone(headers)) return yield* refused();
     return HttpClientRequest.post(url).pipe(
@@ -218,18 +214,17 @@ const make = Effect.gen(function* () {
       Effect.flatMap(envelope),
       Effect.mapError(offline),
     );
-    if ((yield* snapshot) !== generation) return yield* refused();
+    if ((yield* snapshot).generation !== generation) return yield* refused();
     return yield* Schema.decodeUnknownEffect(schema)(result.data).pipe(Effect.mapError(offline));
   });
   const status = Effect.fn("VoiceStudio.status")(function* (generation: number) {
-    return { ...(yield* send({ op: "status" }, generation, VoiceStatus)), tandem: linked };
+    return { ...(yield* send({ op: "status" }, generation, VoiceStatus)), tandem: linked() };
   });
   const execute = Effect.fn("VoiceStudio.execute")(function* (
     session: AuthenticatedSession,
     input: VoiceCommand,
   ): Effect.fn.Return<VoiceResult, VoiceError, ThreadManagementService> {
-    if (!allowedVoiceSession(pilot, account, session.sessionId, session.subject))
-      return yield* refused();
+    if (!humanOwner(session)) return yield* refused();
     if (
       (input.op === "preferences" ||
         input.op === "tandem" ||
@@ -241,12 +236,12 @@ const make = Effect.gen(function* () {
       !session.scopes.includes(AuthSettingsWriteScope)
     )
       return yield* refused();
+    const { account: owner, generation } = yield* snapshot;
     if (input.op === "tandem" && !input.enabled) {
       yield* secrets.remove(marker).pipe(Effect.mapError(offline));
-      linked = false;
+      linkedAccount = null;
       return { tandem: false };
     }
-    const generation = yield* snapshot;
     switch (input.op) {
       case "status":
         return yield* status(generation);
@@ -272,14 +267,17 @@ const make = Effect.gen(function* () {
       case "revoke":
       case "lock":
       case "preferences":
-        return { ...(yield* send(input, generation, VoiceStatus)), tandem: linked };
+        return { ...(yield* send(input, generation, VoiceStatus)), tandem: linked() };
       case "tandem": {
         const state = yield* status(generation);
         if (!state.live) return yield* offline();
-        yield* secrets
-          .set(marker, new TextEncoder().encode(account))
-          .pipe(Effect.mapError(offline));
-        linked = true;
+        yield* secrets.set(marker, new TextEncoder().encode(owner)).pipe(Effect.mapError(offline));
+        const after = yield* snapshot.pipe(Effect.option);
+        if (Option.isNone(after) || after.value.generation !== generation) {
+          yield* secrets.remove(marker).pipe(Effect.ignore);
+          return yield* refused();
+        }
+        linkedAccount = owner;
         return { ...state, tandem: true };
       }
       case "upload":
@@ -322,7 +320,7 @@ const make = Effect.gen(function* () {
         generation,
         VoiceStatus,
       );
-      return { ...result, tandem: linked };
+      return { ...result, tandem: linked() };
     }
     return yield* send({ op: "transcribe", thread, key, size, sha256 }, generation, VoiceJobs);
   });
@@ -374,26 +372,21 @@ const make = Effect.gen(function* () {
       command.op === "lockAttachment" ? command.reference : undefined,
     );
   });
-  const agent = Effect.fn("VoiceStudio.agent")(function* (
-    thread: string,
-    providerSession: string,
-    command: AgentCommand,
-  ) {
-    if (!agents.includes(providerSession) || ("thread" in command && command.thread !== thread))
-      return yield* refused();
-    const generation = yield* snapshot;
+  const agent = Effect.fn("VoiceStudio.agent")(function* (thread: string, command: AgentCommand) {
+    if ("thread" in command && command.thread !== thread) return yield* refused();
+    const { generation } = yield* snapshot;
     if (command.op === "status") return yield* status(generation);
     if (command.op === "transcribe" || command.op === "lockAttachment")
       return yield* fromAttachment(command, generation);
     if (command.op === "lock")
-      return { ...(yield* send(command, generation, VoiceStatus)), tandem: linked };
+      return { ...(yield* send(command, generation, VoiceStatus)), tandem: linked() };
     return yield* send(command, generation, VoiceJobs);
   });
   const speak = (text: string) =>
     Stream.unwrap(
       Effect.gen(function* () {
-        if (!linked) return yield* refused();
-        const generation = yield* snapshot;
+        const { generation, account: speaker } = yield* snapshot;
+        if (!linked() || speaker !== linkedAccount) return yield* refused();
         const response = yield* post({ op: "speak", text }, generation, true);
         if (response.headers["x-audio-sample-rate"] !== "24000") return yield* offline();
         let tail: Uint8Array = new Uint8Array();
@@ -401,7 +394,7 @@ const make = Effect.gen(function* () {
           Stream.mapError(offline),
           Stream.mapEffect((bytes) =>
             Effect.gen(function* () {
-              if (!linked || (yield* snapshot) !== generation) return yield* refused();
+              if (!linked() || (yield* snapshot).generation !== generation) return yield* refused();
               const joined = new Uint8Array(tail.length + bytes.length);
               joined.set(tail);
               joined.set(bytes, tail.length);
@@ -420,8 +413,13 @@ const make = Effect.gen(function* () {
     execute,
     agent,
     media,
-    available: (session) => allowedVoiceSession(pilot, account, session.sessionId, session.subject),
-    linked: () => linked,
+    bound,
+    availabilityChanges: (session) =>
+      humanOwner(session)
+        ? SubscriptionRef.changes(current).pipe(Stream.map(active), Stream.changes)
+        : Stream.empty,
+    available: (session) => humanOwner(session) && bound(),
+    linked,
     speak,
   });
 });
