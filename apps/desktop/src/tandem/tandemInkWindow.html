@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="__locale__">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; style-src 'unsafe-inline'"
+    />
+    <style>
+      body {
+        margin: 0;
+        overflow: hidden;
+        user-select: none;
+        font:
+          600 15px/1.35 "Segoe UI",
+          sans-serif;
+      }
+      svg,
+      #ink {
+        position: absolute;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+      }
+      .badge,
+      button,
+      #agent {
+        position: absolute;
+        left: 0;
+        top: 0;
+      }
+      .badge,
+      button {
+        background: #172338;
+        color: white;
+        border: 1px solid #ffffff80;
+        box-shadow: 0 2px 6px #0003;
+      }
+      .badge {
+        padding: 6px 11px;
+        border-radius: 10px;
+        white-space: pre-wrap;
+        overflow-wrap: anywhere;
+        width: max-content;
+      }
+      button {
+        width: 22px;
+        height: 22px;
+        padding: 0;
+        font: 18px/18px sans-serif;
+        border-radius: 50%;
+        cursor: pointer;
+      }
+      button:hover {
+        background: #34496c;
+      }
+      #agent {
+        pointer-events: none;
+      }
+      #agent svg {
+        overflow: visible;
+        width: 32px;
+        height: 32px;
+      }
+      #agent span {
+        position: absolute;
+        left: 18px;
+        top: 21px;
+        border-radius: 9px;
+        padding: 3px 9px;
+        background: #172338;
+        color: white;
+        font-size: 12px;
+        border: 1.5px solid var(--accent);
+      }
+      @media (prefers-reduced-motion: no-preference) {
+        .enter {
+          animation: appear 160ms ease-out;
+        }
+      }
+      @keyframes appear {
+        from {
+          opacity: 0;
+        }
+        to {
+          opacity: 1;
+        }
+      }
+    </style>
+  </head>
+  <body data-view="ink">
+    <div id="ink"><svg id="vectors"></svg></div>
+    <div id="agent" hidden>
+      <svg stroke="white" stroke-width="1.8" stroke-linejoin="round" fill="var(--accent)">
+        <path id="arrow" d="M 0 0 L 22 12 L 12 14 L 7 23 Z" />
+        <circle id="orb" r="9" />
+        <path
+          id="reticle"
+          d="M-15 0H-6 M6 0H15 M0 -15V-6 M0 6V15"
+          stroke="var(--accent)"
+          stroke-width="3"
+        /></svg
+      ><span>Tandem</span>
+    </div>
+    <button hidden>×</button>
+  </body>
+</html>

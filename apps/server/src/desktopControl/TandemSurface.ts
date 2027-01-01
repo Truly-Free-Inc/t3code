@@ -29,7 +29,13 @@ import * as Stream from "effect/Stream";
 
 import * as ServerConfig from "../config.ts";
 import { writeAllToFileDescriptor } from "../resourceTelemetry/DesktopTelemetryReceiver.ts";
-import type { HelperStep, MacHelper, PillEvent, StopReason } from "./DesktopControl.ts";
+import type {
+  HelperActOutput,
+  HelperStep,
+  MacHelper,
+  PillEvent,
+  StopReason,
+} from "./DesktopControl.ts";
 import * as TandemLocalHearing from "./TandemLocalHearing.ts";
 
 // Decode rather than spreading helper input into spans. Unknown fields must never reach traces.
@@ -156,7 +162,10 @@ const pillEventOf = (event: TandemSurfaceEvent): PillEvent | undefined => {
   }
 };
 const cardEventOf = (event: TandemSurfaceEvent): TandemSessionHelperEvent | undefined =>
-  event.event === "card-shown" || event.event === "card-target" || event.event === "clear-overlays"
+  event.event === "card-shown" ||
+  event.event === "card-target" ||
+  event.event === "clear-overlays" ||
+  event.event === "ink-visibility"
     ? event
     : undefined;
 const defined = <A>(value: A | undefined): value is A => value !== undefined;
@@ -166,7 +175,11 @@ const usesKeyboard = (step: HelperStep) =>
   step.kind === "press" ||
   (step.kind === "hold" && step.button === undefined);
 const usesPointer = (step: HelperStep) =>
-  step.kind !== "ink" && ("at" in step || "points" in step || "from" in step);
+  step.kind === "move" ||
+  step.kind === "click" ||
+  step.kind === "scroll" ||
+  step.kind === "drag" ||
+  (step.kind === "hold" && step.button !== undefined);
 
 /** The helper with its pill, cards and voice in `surface` while the live session is on. */
 export const drawnBy = Effect.fn("TandemSurface.drawnBy")(function* (
@@ -211,7 +224,10 @@ export const drawnBy = Effect.fn("TandemSurface.drawnBy")(function* (
     op: "pointer-passthrough" | "keyboard-passthrough",
     act: Effect.Effect<A, E, R>,
   ) => {
-    const pass = (on: boolean) => choose(ask({ op, on }), Effect.void).pipe(Effect.ignore);
+    const pass = (on: boolean) =>
+      (op === "pointer-passthrough" ? ask({ op, on }) : choose(ask({ op, on }), Effect.void)).pipe(
+        Effect.ignore,
+      );
     return Effect.acquireUseRelease(
       pass(true),
       () => act,
@@ -219,9 +235,90 @@ export const drawnBy = Effect.fn("TandemSurface.drawnBy")(function* (
     );
   };
 
+  const supportedInk = new Set([
+    "circle",
+    "rect",
+    "highlight",
+    "arrow",
+    "line",
+    "point",
+    "label",
+    "text",
+    "callout",
+  ]);
+  let nextMark = 1;
+  let hasInk = false;
+  yield* surface.events.pipe(
+    Stream.runForEach((event) =>
+      Effect.sync(() => {
+        if (event.event === "ink-visibility") hasInk = event.visible;
+      }),
+    ),
+    Effect.forkScoped,
+  );
+
+  const native: MacHelper["Service"]["act"] = (steps, generation, allowed) => {
+    const act = helper.act(steps, generation, allowed);
+    const typed = steps.some(usesKeyboard) ? passing("keyboard-passthrough", act) : act;
+    return steps.some(usesPointer) ? passing("pointer-passthrough", typed) : typed;
+  };
+
+  // Keep contiguous input in one native batch. The helper releases all held keys at its end.
+  const act = Effect.fn("TandemSurface.act")(function* (
+    steps: readonly HelperStep[],
+    generation: number,
+    allowed?: Effect.Effect<boolean>,
+  ) {
+    if (!steps.some((step) => step.kind === "ink" || step.kind === "clear"))
+      return yield* native(steps, generation, allowed);
+    const results: Array<HelperActOutput["results"][number]> = [];
+    let postedAt: number | undefined;
+    for (let i = 0; i < steps.length;) {
+      const step = steps[i]!;
+      if (step.kind !== "ink" && step.kind !== "clear") {
+        const start = i;
+        let held = false;
+        while (i < steps.length) {
+          const kind = steps[i]!.kind;
+          if (kind === "ink" || kind === "clear") break;
+          if (kind === "hold" || kind === "release") held = kind === "hold";
+          i++;
+        }
+        if (held && i < steps.length)
+          return yield* unavailable("Release held keys and buttons before drawing on Windows.");
+        const output = yield* native(steps.slice(start, i), generation, allowed);
+        postedAt ??= output.postedAt;
+        results.push(...output.results);
+        if (
+          output.stopped ||
+          output.results.length !== i - start ||
+          output.results.some((r) => r.status === "failed")
+        )
+          return { results, postedAt, stopped: output.stopped };
+        continue;
+      }
+      if (allowed && !(yield* allowed)) return { results, postedAt, stopped: "cancelled" as const };
+      if (step.kind === "clear") {
+        yield* ask({ op: "ink-clear", id: step.id, name: step.name });
+        results.push({ status: "done" });
+      } else {
+        if (!supportedInk.has(step.shape)) {
+          results.push({ status: "failed", detail: "This annotation is unavailable on Windows." });
+          break;
+        }
+        const id = nextMark++;
+        yield* ask({ op: "ink", mark: { ...step, id } });
+        hasInk = true;
+        results.push({ status: "done", detail: id });
+      }
+      i++;
+    }
+    return { results, postedAt };
+  });
+
   // The server forgets its call and cards with the helper, whoever ended it.
   yield* (helper.gone ?? helper.exits).pipe(
-    Stream.runForEach(() => choose(ask({ op: "helper-gone" }), Effect.void).pipe(Effect.ignore)),
+    Stream.runForEach(() => ask({ op: "helper-gone" }).pipe(Effect.ignore)),
     Effect.forkScoped,
   );
 
@@ -279,11 +376,14 @@ export const drawnBy = Effect.fn("TandemSurface.drawnBy")(function* (
         Effect.map(surface.request({ op: "listening", on, sleeping }), (reply) => reply.listening),
         helper.listening(on, sleeping),
       ),
-    act: (steps, generation) => {
-      const act = helper.act(steps, generation);
-      const typed = steps.some(usesKeyboard) ? passing("keyboard-passthrough", act) : act;
-      return steps.some(usesPointer) ? passing("pointer-passthrough", typed) : typed;
-    },
+    act,
+    cursor: (style, color) => ask({ op: "cursor", style, color }),
+    info: Effect.gen(function* () {
+      const info = yield* helper.info;
+      if (!hasInk) return info;
+      const reply = yield* surface.request({ op: "ink-info" });
+      return { ...info, ink: reply.ink ?? [] };
+    }),
     // Played by the app, so that its microphone knows Tandem's own voice.
     play: (pcm, rate, first, turn) =>
       choose(
@@ -307,6 +407,7 @@ export const drawnBy = Effect.fn("TandemSurface.drawnBy")(function* (
     sessionPill: (mood) => ask({ op: "session-pill", ...mood }),
     cards: {
       show: (card) => ask({ op: "card", card }),
+      clearInk: ask({ op: "ink-clear" }),
       clear: (cardId) => ask({ op: "card-clear", cardId }),
       events: surface.events.pipe(Stream.map(cardEventOf), Stream.filter(defined)),
     },

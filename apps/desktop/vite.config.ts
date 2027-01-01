@@ -237,6 +237,9 @@ export default defineConfig({
       sourcemap: true,
       outExtensions: () => ({ js: ".cjs" }),
       entry: ["src/tandem-preload.ts"],
+      deps: {
+        alwaysBundle: (id) => id.startsWith("@t3tools/client-runtime/tandem-"),
+      },
     },
     {
       format: "cjs",

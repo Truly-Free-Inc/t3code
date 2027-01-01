@@ -1,6 +1,7 @@
 import { ipcRenderer } from "electron";
 
 import { TANDEM_WINDOW_CHANNEL } from "./ipc/channels.ts";
+import { inkView } from "./tandem/tandemInkView.ts";
 import type {
   TandemCardFace,
   TandemWindowMessage,
@@ -212,12 +213,16 @@ function readerView() {
 window.addEventListener("DOMContentLoaded", () => {
   const view = document.body.dataset["view"];
   find(`#${view}`).hidden = false;
+  const ink = view === "ink" ? inkView(send) : undefined;
   const pill = view === "pill" ? pillView() : undefined;
   const composer = view === "composer" ? composerView() : undefined;
   const cards = view === "cards" ? cardsView() : undefined;
   const reader = view === "reader" ? readerView() : undefined;
   ipcRenderer.on(TANDEM_WINDOW_CHANNEL, (_event, update: TandemWindowUpdate) => {
     switch (update.view) {
+      case "ink":
+      case "agent":
+        return ink?.(update);
       case "pill":
         return pill?.(update);
       case "composer":

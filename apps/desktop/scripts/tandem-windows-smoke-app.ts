@@ -268,6 +268,48 @@ async function main() {
   check("no cards, no window over the screen", !cards.isVisible());
 
   if (user !== undefined) {
+    const corner = { x: area.x + 100, y: area.y + 120 };
+    const close = { x: corner.x + 180, y: corner.y };
+    const edge = { x: corner.x + 90, y: corner.y };
+    const inside = { x: edge.x, y: edge.y + 40 };
+    const at = Electron.screen.dipToScreenPoint(corner);
+    const end = Electron.screen.dipToScreenPoint({ ...close, y: close.y + 80 });
+    check(
+      "Windows accepts ink",
+      tandem.handle({
+        op: "ink",
+        mark: {
+          id: 1,
+          shape: "highlight",
+          points: [at],
+          width: end.x - at.x,
+          height: end.y - at.y,
+        },
+      }).ok,
+    );
+    await shoot("ink");
+    user.moveTo(inside);
+    check("the highlight passes clicks through", user.windowAt(inside) === handleOf(theirs));
+    user.moveTo(edge);
+    await shoot("ink-hover");
+    check("its stroke is click-through", user.windowAt(edge) === handleOf(theirs));
+    user.moveTo(close);
+    await until(
+      "only the close button takes clicks",
+      () => user.windowAt(close) !== handleOf(theirs),
+    );
+    user.button(true);
+    user.button(false);
+    await until(
+      "the mark was dismissed",
+      () => tandem.handle({ op: "ink-info" }).ink?.length === 0,
+    );
+    tandem.handle({ op: "pointer-passthrough", on: true });
+    user.moveTo(inside);
+    await shoot("agent-cursor");
+    check("the agent indicator passes clicks through", user.windowAt(inside) === handleOf(theirs));
+    tandem.handle({ op: "pointer-passthrough", on: false });
+
     const drop = { x: area.x + 150, y: area.y + 300 };
     user.moveTo(middleOf({ ...pill.getBounds(), height: 36 }));
     await sleep(100);

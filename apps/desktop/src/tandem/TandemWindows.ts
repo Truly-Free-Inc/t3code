@@ -21,6 +21,7 @@ import { msg } from "gt-i18n";
 import { m } from "../i18n/messages.ts";
 import { openTandemCallSocket } from "./TandemCallSocket.ts";
 import { TandemCardsWindow } from "./TandemCardsWindow.ts";
+import { TandemInkWindow } from "./TandemInkWindow.ts";
 import { TandemKeyboard } from "./TandemKeyboard.ts";
 import type { TandemVoiceFailure } from "./TandemVoiceMessages.ts";
 import { TandemVoiceWindow } from "./TandemVoiceWindow.ts";
@@ -92,6 +93,7 @@ export class TandemWindows {
   private keysAreAgents = false;
   /** What gets the keyboard back when the agent is done with it. */
   private typing: TandemWindow | undefined;
+  private readonly ink: TandemInkWindow;
   private readonly voice: TandemVoiceWindow;
   private readonly microphone: TandemMicrophone;
   private readonly setTrayAction: SetTrayAction | undefined;
@@ -117,6 +119,9 @@ export class TandemWindows {
     this.create = create;
     this.preload = preloads.view;
     this.emit = emit;
+    this.ink = new TandemInkWindow(create, preloads.view, (visible) =>
+      emit({ event: "ink-visibility", visible }),
+    );
     this.voice = new TandemVoiceWindow(
       create,
       preloads.voice,
@@ -175,14 +180,34 @@ export class TandemWindows {
       this.read(op.title, op.text);
       return DONE;
     }
+    switch (op.op) {
+      case "ink":
+      case "ink-clear":
+        this.ink.change(op);
+        return DONE;
+      case "ink-info":
+        return { ok: true, ink: this.ink.marks };
+      case "cursor":
+        this.ink.configure(op.style, op.color);
+        return DONE;
+      case "helper-gone":
+        this.ink.destroy();
+        this.cards?.clearAll();
+        if (this.on) this.microphone.helperGone();
+        return DONE;
+      case "pointer-passthrough":
+        this.pointerIsAgents = op.on;
+        this.cards?.passThrough(op.on);
+        for (const page of [this.pill, this.composer, this.reader?.page]) {
+          page?.window.setIgnoreMouseEvents(op.on);
+        }
+        this.ink.pointer(op.on);
+        return DONE;
+    }
     if (!this.on || this.cards === undefined) {
       return { ok: false, error: m(msg("Tandem's live session is off.")) };
     }
     switch (op.op) {
-      case "helper-gone":
-        this.cards.clearAll();
-        this.microphone.helperGone();
-        return DONE;
       case "session-pill":
         this.update({ asking: op.asking });
         return DONE;
@@ -227,13 +252,6 @@ export class TandemWindows {
       case "launcher":
         this.compose();
         return DONE;
-      case "pointer-passthrough":
-        this.pointerIsAgents = op.on;
-        this.cards.passThrough(op.on);
-        for (const page of [this.pill, this.composer, this.reader?.page]) {
-          page?.window.setIgnoreMouseEvents(op.on);
-        }
-        return DONE;
       case "keyboard-passthrough":
         this.lendKeyboard(op.on);
         return DONE;
@@ -273,6 +291,7 @@ export class TandemWindows {
   }
 
   private end() {
+    this.ink.destroy();
     if (!this.on && this.pill === undefined) return;
     this.on = false;
     this.setHidden(false);
