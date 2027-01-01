@@ -2271,6 +2271,10 @@ export function createServerEnvironmentAtoms<R, E>(
       label: "environment-data:server:studio:figcraft-session",
       tag: WS_METHODS.studioFigcraftSession,
     }),
+    voiceStudio: createEnvironmentRpcCommand(runtime, {
+      label: "environment-command:voice-studio",
+      tag: WS_METHODS.voiceStudio,
+    }),
     getStudioPackCredits: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:studio:pack-credits",
       tag: WS_METHODS.studioPackCredits,

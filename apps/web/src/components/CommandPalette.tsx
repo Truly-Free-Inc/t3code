@@ -1,3 +1,4 @@
+import { setNotificationCenter } from "~/state/notifications";
 import { STUDIO_APPS } from "@t3tools/contracts/studio";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
@@ -2535,6 +2536,15 @@ function OpenCommandPaletteDialog(props: {
     });
   }
 
+  actionItems.push({
+    kind: "action",
+    value: "action:notifications",
+    searchTerms: ["notifications", "inbox", "alerts"],
+    title: gt`Open notifications`,
+    icon: <BellIcon className={ITEM_ICON_CLASS} />,
+    shortcutCommand: "notifications.open",
+    run: async () => setNotificationCenter(true),
+  });
   actionItems.push({
     kind: "action",
     value: "action:settings",

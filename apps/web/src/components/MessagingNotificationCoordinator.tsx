@@ -1,3 +1,4 @@
+import { recordNotification } from "~/state/notifications";
 import { isPingFeatureOn } from "@t3tools/client-runtime/ping-features";
 import type { PingStateEntries } from "@t3tools/contracts/pingState";
 import {
@@ -360,13 +361,21 @@ export function startMessagingNotifications(
     }
   };
 
-  const present = (key: string, message: TeamRelayChatMessage) => {
+  const present = (environmentId: EnvironmentId, key: string, message: TeamRelayChatMessage) => {
     const current = overview;
     if (current === null) return;
     const previous = pending.get(key);
     const count = (previous?.count ?? 0) + 1;
     // One notification per conversation: a burst replaces it with the newest and a count.
     previous?.notification?.close();
+    if (key.startsWith("g:"))
+      recordNotification(registry, environmentId, {
+        id: message.id,
+        kind: "Ping",
+        title: messagingNotificationContent(current, key, message, 1).title,
+        target: key,
+        at: message.createdAt * 1000,
+      });
     const notification = showPingNotice(
       {
         ...messagingNotificationContent(current, key, message, count),
@@ -414,7 +423,7 @@ export function startMessagingNotifications(
       arrived.set(event.message.id, event.message.createdAt);
       arrivedSinceCount.set(event.key, arrived);
     }
-    if (decision.alert && isNew) present(event.key, event.message);
+    if (decision.alert && isNew) present(environmentId, event.key, event.message);
   };
 
   const decideWaiting = () => {

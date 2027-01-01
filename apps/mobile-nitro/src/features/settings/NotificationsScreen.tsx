@@ -1,3 +1,4 @@
+import { NotificationInbox } from "./NotificationInbox.tsx";
 import { useAtomValue } from "@effect/atom-react";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { msg } from "gt-i18n";
@@ -291,6 +292,7 @@ export function NotificationsScreen() {
 
   return (
     <SettingsPage>
+      <NotificationInbox />
       <GroupedSection title={m(msg("Agent activity"))}>
         <ToggleRow
           title={m(msg("Device Notifications"))}

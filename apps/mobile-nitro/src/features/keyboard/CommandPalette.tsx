@@ -120,6 +120,7 @@ const ACTION_ICONS: Readonly<Record<string, string>> = {
   newTask: "square.and.pencil",
   newThread: "square.and.pencil",
   addProject: "folder.badge.plus",
+  notifications: "bell.badge",
   settings: "gearshape",
   appearance: "paintbrush",
   toggleBoringSidebar: "folder",
@@ -419,6 +420,13 @@ function OpenCommandPaletteContent() {
         title: m(msg("Add project")),
         searchTerms: ["folder", "clone", "repository", "git"],
         run: () => openTabDetail("Chats", "AddProject"),
+      },
+      {
+        key: "notifications",
+        kind: "action",
+        title: m(msg("Open notifications")),
+        searchTerms: ["inbox", "alerts"],
+        run: () => openAppLink({ kind: "settings", screen: { name: "Notifications" } }),
       },
       {
         key: "settings",

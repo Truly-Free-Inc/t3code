@@ -1,3 +1,4 @@
+import { VoiceStudio } from "../threads/VoiceStudio";
 import { ReadAloudSection } from "./ReadAloudSection";
 import { type M, msg, useGT, useMessages, type Msg } from "gt-react-native";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
@@ -501,6 +502,9 @@ export function SettingsVoiceAdvancedRouteScreen() {
             );
           })}
         </SettingsSection>
+        {environments.map((env) => (
+          <VoiceStudio key={env.environmentId} environmentId={env.environmentId} name={env.label} />
+        ))}
         <ReadAloudSection />
       </ScrollView>
     </SettingsScreen>

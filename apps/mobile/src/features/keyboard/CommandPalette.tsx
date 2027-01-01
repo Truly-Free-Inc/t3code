@@ -105,6 +105,7 @@ const ACTION_ICONS: Record<string, AppSymbolName> = {
   newTask: "square.and.pencil",
   newThread: "square.and.pencil",
   addProject: "folder.badge.plus",
+  notifications: "bell.badge",
   settings: "gearshape",
   appearance: "paintbrush",
   toggleBoringSidebar: "folder",
@@ -356,6 +357,13 @@ export function CommandPalette(props: {
         title: gt`Add project`,
         searchTerms: ["folder", "clone", "repository", "git"],
         run: () => navigation.navigate("AddProject"),
+      },
+      {
+        key: "notifications",
+        kind: "action",
+        title: gt`Open notifications`,
+        searchTerms: ["inbox", "alerts"],
+        run: () => openSettings(navigation, "SettingsNotifications"),
       },
       {
         key: "settings",

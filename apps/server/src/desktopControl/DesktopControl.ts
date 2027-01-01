@@ -1,3 +1,4 @@
+import { VoiceStudio } from "../voiceStudio.ts";
 import { CommandId, MessageId, type RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
   DesktopCommandError,
@@ -1308,7 +1309,10 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
   // What tandem_speak_reply already answered for a caller's key, until the pill's session ends.
   const spokenReplies = yield* Ref.make(new Map<string, TandemSpeakReplyResult>());
   const tandemVoice = yield* TandemVoice.TandemVoice;
+  const studio = yield* Effect.serviceOption(VoiceStudio);
   const replyVoice = yield* makeReplyVoice({
+    studio: Option.getOrUndefined(studio),
+    enabled: tandemVoice.enabled,
     signal: (turn, intent) => helper.replies?.signal?.(turn, intent) ?? Effect.void,
     speaker: tandemVoice.speaker,
     kokoro: tandemVoice.kokoro,

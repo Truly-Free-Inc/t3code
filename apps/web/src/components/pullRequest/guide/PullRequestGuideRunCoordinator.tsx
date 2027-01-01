@@ -1,3 +1,5 @@
+import { encodeReviewTarget } from "@t3tools/client-runtime/state/notifications";
+import { recordNotification } from "~/state/notifications";
 import { msg } from "gt-react";
 import type { AnyRouter } from "@tanstack/react-router";
 import type { PullRequestReviewGuideResult } from "@t3tools/contracts/pullRequestReviewGuide";
@@ -99,6 +101,13 @@ function watchGuideRun(
       watch.title ??
       observedPullRequestTitle(registry, watch.environmentId, watch.reference) ??
       `${watch.reference.repository} #${watch.reference.number}`;
+    recordNotification(registry, watch.environmentId, {
+      id: runKey + ":" + watch.since,
+      kind: "Review",
+      title: title + " · " + body,
+      target: encodeReviewTarget(watch.reference),
+      at: Date.now(),
+    });
     const open = () => {
       useGuideRunStore.getState().showPageDetailTab(runKey, "guide");
       void router.navigate({

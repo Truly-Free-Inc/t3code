@@ -1,3 +1,5 @@
+import { primaryEnvironmentIdAtom } from "~/state/primaryEnvironment";
+import { recordNotification } from "~/state/notifications";
 import { useAtomValue } from "@effect/atom-react";
 import { AVAILABLE_CONNECTION_STATE } from "@t3tools/client-runtime/connection";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
@@ -325,6 +327,15 @@ export function showUpdateEverythingResult(
 ): void {
   const view = getUpdateEverythingToastView(result, appVersion, m);
   if (!view) return;
+  const environmentId = appAtomRegistry.get(primaryEnvironmentIdAtom);
+  if (environmentId)
+    recordNotification(appAtomRegistry, environmentId, {
+      id: "desktop:" + Date.now(),
+      kind: "Update",
+      title: view.title,
+      target: "desktop",
+      at: Date.now(),
+    });
   toastManager.add(
     stackedThreadToast({
       type: view.type,
@@ -486,6 +497,15 @@ export function startDesktopUpdateLaunchNotice(m: M = mSource): () => void {
         notifiedNotAppliedVersion === notAppliedVersion
       )
         return;
+      const environmentId = appAtomRegistry.get(primaryEnvironmentIdAtom);
+      if (environmentId)
+        recordNotification(appAtomRegistry, environmentId, {
+          id: "not-applied:" + notAppliedVersion,
+          kind: "Update",
+          title: m(msg("Update did not apply")),
+          target: "desktop",
+          at: Date.now(),
+        });
       notifiedNotAppliedVersion = notAppliedVersion;
       toastManager.add(
         stackedThreadToast({

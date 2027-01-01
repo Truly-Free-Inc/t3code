@@ -515,6 +515,7 @@ const THREAD_ONLY = new Set<unknown>([
   McpInvocationContext.hiddenWithoutBackgroundWait,
   McpInvocationContext.botThreadsOnly,
   McpInvocationContext.rootThreadsOnly,
+  McpInvocationContext.voiceOwnerOnly,
   McpInvocationContext.ownerThreadsOnly,
   McpInvocationContext.ownerThreadsWhilePingFilesOn,
   McpInvocationContext.ownerThreadsWhilePingAdminOn,

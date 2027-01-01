@@ -50,6 +50,7 @@ public final class T3HardwareKeyboardManager {
       commands.append(command)
     }
 
+    add("notifications", "y", [.command, .shift], "Notifications")
     add("commandPalette", "k", .command, "Command Palette")
     add("newTask", "n", .command, "New Thread")
     add("focusSearch", "f", .command, "Find")
