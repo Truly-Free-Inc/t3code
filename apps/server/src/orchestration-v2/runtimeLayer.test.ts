@@ -138,6 +138,8 @@ import * as CommandReceiptStore from "./CommandReceiptStore.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 import * as DelegatedTaskQuestionReactor from "./DelegatedTaskQuestionReactor.ts";
+import { makeLazyProviderAdapter } from "@t3tools/provider-core/server/lazyAdapter";
+import { ProviderAdapterRegistryV2 } from "./ProviderAdapterRegistry.ts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import { CodexProviderCapabilities } from "./Adapters/CodexAdapterSupport.ts";
 
@@ -6133,6 +6135,22 @@ const layerRepliesLost = Layer.effect(
 
 let pingState: "unbound" | "connected" = "unbound";
 const layerTandemBubblesTest = TandemBubbles.layer.pipe(
+  Layer.provide(
+    Layer.effect(
+      ProviderAdapterRegistryV2,
+      Effect.gen(function* () {
+        const adapter = yield* makeLazyProviderAdapter({
+          ...orchestrationAdapter,
+          loadModule: () => Promise.resolve(orchestrationAdapter),
+          create: Effect.succeed,
+        });
+        return {
+          get: () => Effect.succeed(adapter),
+          list: () => Effect.succeed([adapter.instanceId]),
+        };
+      }),
+    ),
+  ),
   Layer.provide(
     Layer.succeed(TeamRelay.TeamRelay, {
       status: Effect.sync(() => ({

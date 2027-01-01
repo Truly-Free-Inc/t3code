@@ -44,6 +44,7 @@ const failOnDefect = Effect.catchDefect((cause) =>
 export interface LazyProviderAdapterOptions<Module, E, R> {
   readonly instanceId: ProviderInstanceId;
   readonly driver: ProviderDriverKind;
+  readonly supportsImageInput?: boolean | undefined;
   readonly checksVersionAtHandshake?: boolean;
   readonly requiresInstallationWhileRunning?: boolean;
   readonly viewedIdlePolicy?: NonNullable<ProviderAdapter["Service"]["viewedIdlePolicy"]>;
@@ -123,6 +124,9 @@ export const makeLazyProviderAdapter = Effect.fn("ProviderAdapter.makeLazy")(fun
     instanceId: options.instanceId,
     preload,
     driver: options.driver,
+    ...(options.supportsImageInput === undefined
+      ? {}
+      : { supportsImageInput: options.supportsImageInput }),
     ...(options.checksVersionAtHandshake === undefined
       ? {}
       : { checksVersionAtHandshake: options.checksVersionAtHandshake }),
