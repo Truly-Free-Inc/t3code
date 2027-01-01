@@ -20,6 +20,7 @@ import { SharedTooltipProvider } from "../../ui/shared-tooltip";
 import { useTeamRelayChatEnvironmentId } from "../teamRelayAvailability";
 import { channelTitle } from "../teamRelayChat.logic";
 import { PingHuddleIncomingCall } from "./PingHuddleIncomingCall";
+import { TeamRelayPhotosProvider } from "../TeamRelayPhotosProvider";
 import { PingHuddlePanel } from "./PingHuddlePanel";
 import { PingHuddleScreenPicker } from "./PingHuddleScreenPicker";
 import { PingHuddleScreenViewer } from "./PingHuddleScreenViewer";
@@ -67,7 +68,7 @@ function Huddles({ environmentId }: { readonly environmentId: EnvironmentId }) {
   const isFloatingFallback = call !== null && !isPoppedOut && sidebarSlot === null;
 
   return (
-    <>
+    <TeamRelayPhotosProvider environmentId={environmentId} overview={overview}>
       {call ? (
         <>
           <HuddleSound />
@@ -181,7 +182,7 @@ function Huddles({ environmentId }: { readonly environmentId: EnvironmentId }) {
         : null}
 
       <PingHuddleScreenPicker />
-    </>
+    </TeamRelayPhotosProvider>
   );
 }
 
