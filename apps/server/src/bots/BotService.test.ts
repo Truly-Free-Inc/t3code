@@ -20,7 +20,11 @@ import {
   type OrchestrationV2RuntimeRequest,
   type OrchestrationV2ServerCommand,
 } from "@t3tools/contracts/orchestrationV2";
-import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import * as EffectOutbox from "../orchestration-v2/EffectOutbox.ts";
+import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
+import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import { CodexProviderCapabilities } from "../orchestration-v2/Adapters/CodexAdapterSupport.ts";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -2947,8 +2951,55 @@ it.layer(SqlitePersistence.layerMemory)("BotService", (it) => {
             assert.deepStrictEqual(first.modelSelection, codexModel);
             assert.isTrue(first.stopBackgroundWork);
             assert.include(first.text, "Run web then mobile tests");
-            assert.strictEqual(
-              first.notification?.summary,
+            const instanceId = codex;
+            const modelSelection = codexModel;
+            const adapter = {
+              instanceId,
+              driver: ProviderDriverKind.make("codex"),
+              getCapabilities: () => Effect.succeed(CodexProviderCapabilities),
+              planSelectionTransition: () =>
+                Effect.succeed({ type: "apply_on_next_turn" as const }),
+              openSession: () => Effect.die("No provider process needed for answers"),
+            } as ProviderAdapter.ProviderAdapter["Service"];
+
+            yield* Effect.gen(function* () {
+              const orchestrator = yield* Orchestrator.OrchestratorV2;
+              yield* orchestrator.dispatch({
+                type: "thread.create",
+                commandId: CommandId.make(`create:${threadId}`),
+                threadId,
+                projectId: ProjectId.make("project:bot-answer"),
+                title: "Bot",
+                modelSelection,
+                runtimeMode: "approval-required",
+                interactionMode: "default",
+                branch: null,
+                worktreePath: null,
+                createdBy: "user",
+                creationSource: "server",
+              });
+
+              yield* orchestrator.dispatch(first);
+            }).pipe(
+              Effect.provide(
+                Layer.fresh(
+                  Layer.mergeAll(
+                    ProjectionStore.layer.pipe(
+                      Layer.provide(NodeCrypto.layerDigest),
+                      Layer.provide(SqlitePersistence.layerMemory),
+                    ),
+                    EffectOutbox.layer.pipe(Layer.provide(SqlitePersistence.layerMemory)),
+                    ProviderReplayHarness.layerWithRegistry(
+                      { name: "bot-failover" },
+                      ProviderAdapterRegistry.layerFromAdapters([adapter]),
+                      { databaseLayer: SqlitePersistence.layerMemory, runEffectWorker: false },
+                    ),
+                  ),
+                ),
+              ),
+            );
+            assert.include(
+              yield* Ref.get(world.notices),
               `Switched from ${claude} to ${codex}: usage limit until ${formatResetTime(Date.parse(resetAt))}.`,
             );
             const audit = yield* auditRows(bot.id);

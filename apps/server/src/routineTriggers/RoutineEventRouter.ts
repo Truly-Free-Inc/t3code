@@ -82,13 +82,34 @@ export const layer = Layer.effect(
           ).pipe(Effect.provideService(SqlClient.SqlClient, sql));
           continue;
         }
-        const result = yield* scheduled.triggerEvent({
-          taskId: task.id,
-          eventId: input.eventId,
-          payload: input.payload,
-          context: input.context,
-        });
-        if (result._tag === "skipped")
+        const result = yield* scheduled
+          .triggerEvent({
+            taskId: task.id,
+            eventId: input.eventId,
+            payload: input.payload,
+            context: input.context,
+          })
+          .pipe(
+            Effect.catchCause((cause) => {
+              recent.forget(task.id, input.fingerprint);
+              return Effect.logWarning("routine event start failed", {
+                taskId: task.id,
+                cause,
+              }).pipe(
+                Effect.andThen(
+                  recordTriggerSkip({
+                    taskId: task.id,
+                    botId: input.botId,
+                    triggerType: input.triggerType,
+                    at: DateTime.formatIso(DateTime.makeUnsafe(now)),
+                    reason: "start_failed",
+                  }).pipe(Effect.provideService(SqlClient.SqlClient, sql), Effect.ignore),
+                ),
+                Effect.as(null),
+              );
+            }),
+          );
+        if (result?._tag === "skipped")
           yield* Effect.logInfo("routine event not run", {
             taskId: task.id,
             reason: result.reason,

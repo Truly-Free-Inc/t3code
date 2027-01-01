@@ -1,7 +1,7 @@
 /**
  * Typed routine outputs (docs/bots.md, "Routines and operations"): after a run completes, the host
  * posts its final answer where the routine declared. The run's model never posts these itself.
- * Each output posts at most once per run; routine_output_delivery is the marker and the record.
+ * A restarted host retries interrupted posts. The remote service may have accepted a lost reply.
  */
 import type { ScheduledTaskOutput } from "@t3tools/contracts/scheduledTask";
 import * as Cause from "effect/Cause";
@@ -55,14 +55,16 @@ export interface OutputTargetFns {
 export class RoutineOutputTargets extends Context.Service<
   RoutineOutputTargets,
   {
+    readonly startedAt: string;
     readonly get: () => OutputTargetFns;
     readonly register: (fns: OutputTargetFns) => Effect.Effect<void>;
   }
 >()("t3/routineTriggers/RoutineOutputs/RoutineOutputTargets") {}
 
-export const makeOutputTargets = () => {
+export const makeOutputTargets = (startedAt = "1970-01-01T00:00:00.000Z") => {
   let current: OutputTargetFns = {};
   return RoutineOutputTargets.of({
+    startedAt,
     get: () => current,
     register: Effect.fn("RoutineOutputTargets.register")((fns: OutputTargetFns) =>
       Effect.sync(() => void (current = { ...current, ...fns })),
@@ -71,7 +73,10 @@ export const makeOutputTargets = () => {
 };
 
 /** One registry per server, shared by the routine runner and the adapters that post. */
-export const layer = Layer.sync(RoutineOutputTargets, makeOutputTargets);
+export const layer = Layer.effect(
+  RoutineOutputTargets,
+  DateTime.now.pipe(Effect.map((now) => makeOutputTargets(DateTime.formatIso(now)))),
+);
 
 const decodeContext = Schema.decodeUnknownOption(RoutineTriggerContextJson);
 
@@ -173,7 +178,9 @@ export const performRoutineOutputs = Effect.fn("RoutineOutputs.perform")(functio
       INSERT INTO routine_output_delivery
         (message_id, output_index, task_id, output_type, outcome, error, at)
       VALUES (${input.messageId}, ${index}, ${input.taskId}, ${output.type}, 'posting', NULL, ${at})
-      ON CONFLICT (message_id, output_index) DO NOTHING
+      ON CONFLICT (message_id, output_index) DO UPDATE SET at = excluded.at
+      WHERE routine_output_delivery.outcome = 'posting'
+        AND routine_output_delivery.at < ${targets.startedAt}
       RETURNING output_index
     `;
     if (claimed.length === 0) continue;

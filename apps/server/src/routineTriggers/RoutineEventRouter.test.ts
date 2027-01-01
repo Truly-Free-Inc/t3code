@@ -37,6 +37,8 @@ const withRouter = (
     triggerEvent: (input) =>
       Effect.sync(() => {
         triggered.push({ taskId: input.taskId, eventId: input.eventId, context: input.context });
+        if (input.taskId === "fails-once" && triggered.length === 1)
+          throw new Error("start failed");
         return { _tag: "started" as const, threadId: null };
       }),
   });
@@ -53,6 +55,21 @@ const withRouter = (
     ),
   );
 };
+
+it.effect("continues after a failed start and accepts its redelivery", () =>
+  withRouter(
+    ["fails-once", "next"].map((id) => task(id, { type: "slack_mention", botId: "bot-1" })),
+    ({ router, triggered }) =>
+      Effect.gen(function* () {
+        yield* router.slackMessage("bot-1", message);
+        yield* router.slackMessage("bot-1", message);
+        assert.deepEqual(
+          triggered.map((t) => t.taskId),
+          ["fails-once", "next", "fails-once"],
+        );
+      }),
+  ),
+);
 
 it.effect("runs each matching Slack routine of that bot once, aimed at the message's thread", () =>
   withRouter(
