@@ -34,9 +34,18 @@ export const VoiceDesignInput = Schema.Struct({
   text: VoiceScript,
   key,
   seed: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 2147483645 })),
-  takes: Schema.Literals([2, 3]),
+  takes: Schema.Literals([2, 3, 4]),
 });
-export const VoiceCloneInput = Schema.Struct({ text: VoiceScript, key, profile: id });
+export const deliveryFields = {
+  speed: Schema.optional(Schema.Number.check(Schema.isBetween({ minimum: 0.5, maximum: 2 }))),
+  style: Schema.optional(Schema.Literals(["natural", "soft", "bright"])),
+};
+export const VoiceCloneInput = Schema.Struct({
+  ...deliveryFields,
+  text: VoiceScript,
+  key,
+  profile: id,
+});
 export const VoiceLockInput = Schema.Struct({ ...lock, source: Schema.Struct({ take: id }) });
 export const VoiceAttachmentInput = Schema.Struct({
   attachment: Schema.String,
@@ -51,13 +60,76 @@ const VoiceProfile = Schema.Struct({
 });
 export type VoiceProfile = typeof VoiceProfile.Type;
 
+const speaker = Schema.Union([VoicePreset, id]);
+export const VoiceCue = Schema.Struct({
+  start: Schema.Number,
+  end: Schema.Number,
+  text: VoiceScript,
+  chapter: Schema.optional(Schema.String),
+  speaker: Schema.optional(Schema.String),
+});
+export type VoiceCue = typeof VoiceCue.Type;
+export const VoiceLine = Schema.Struct({
+  voice: speaker,
+  text: VoiceScript,
+  chapter: Schema.String,
+  speaker: Schema.String,
+});
+export type VoiceLine = typeof VoiceLine.Type;
+export const VoiceBookInput = Schema.Struct({
+  key,
+  pauseMs: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+  lines: Schema.Array(VoiceLine).check(Schema.isMinLength(1)),
+});
+export const VoiceCleanup = Schema.Struct({
+  op: Schema.Literal("cleanup"),
+  mode: Schema.Literals(["denoise", "enhance"]),
+});
+export const VoiceStems = Schema.Struct({
+  op: Schema.Literal("separateStems"),
+  split: Schema.Literals(["vocals", "four"]),
+});
+export const VoiceDub = Schema.Struct({
+  op: Schema.Literal("dub"),
+  target: language,
+  voice: Schema.Union([speaker, Schema.Literal("auto")]),
+  preview: Schema.Boolean,
+  consent: Schema.optional(Schema.Literal(true)),
+  segments: Schema.optional(
+    Schema.Array(Schema.Struct({ start: Schema.Number, end: Schema.Number, text: VoiceScript })),
+  ),
+});
+export const VoiceTranscribe = Schema.Struct({
+  op: Schema.Literal("transcribe"),
+  engine: Schema.optional(Schema.Literals(["whisper", "parakeet"])),
+});
+export const VoiceMedia = Schema.Union([VoiceCleanup, VoiceStems, VoiceDub, VoiceTranscribe]);
+export type VoiceMedia = typeof VoiceMedia.Type;
+export const VoiceAsset = Schema.Literals([
+  "manifest",
+  "original",
+  "drums",
+  "bass",
+  "other",
+  "accompaniment",
+]);
+export type VoiceAsset = typeof VoiceAsset.Type;
 export const VoiceCommand = Schema.Union([
+  Schema.Struct({ op: Schema.Literal("renderScript"), thread, ...VoiceBookInput.fields }),
+  Schema.Struct({
+    op: Schema.Literal("processAttachment"),
+    thread,
+    key,
+    attachment: Schema.String,
+    workflow: VoiceMedia,
+  }),
   Schema.Struct({ op: Schema.Literal("design"), thread, ...VoiceDesignInput.fields }),
   Schema.Struct({ op: Schema.Literal("clone"), thread, ...VoiceCloneInput.fields }),
   Schema.Struct({ op: Schema.Literal("lock"), thread, ...VoiceLockInput.fields }),
   Schema.Struct({ op: Schema.Literal("lockAttachment"), thread, ...VoiceAttachmentInput.fields }),
   Schema.Struct({ op: Schema.Literal("attachments"), thread }),
   Schema.Struct({ op: Schema.Literal("inspectProfile"), id }),
+  Schema.Struct({ op: Schema.Literal("inspectTake"), thread, id }),
   Schema.Struct({ op: Schema.Literal("selectProfile"), id, version: Schema.Int }),
   Schema.Struct({ op: Schema.Literal("revoke"), id }),
   Schema.Struct({ op: Schema.Literal("status") }),
@@ -68,6 +140,7 @@ export const VoiceCommand = Schema.Union([
   Schema.Struct({ op: Schema.Literal("list"), thread }),
   Schema.Struct({
     op: Schema.Literal("generate"),
+    ...deliveryFields,
     thread,
     key,
     voice: VoicePreset,
@@ -75,6 +148,7 @@ export const VoiceCommand = Schema.Union([
   }),
   Schema.Struct({
     op: Schema.Literal("upload"),
+    workflow: Schema.optional(VoiceMedia),
     thread,
     key,
     reference: Schema.optional(UploadedReference),
@@ -82,6 +156,7 @@ export const VoiceCommand = Schema.Union([
   }),
   Schema.Struct({
     op: Schema.Literal("download"),
+    asset: Schema.optional(VoiceAsset),
     thread,
     id,
     offset: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 50 * 1024 * 1024 })),
@@ -91,7 +166,18 @@ export const VoiceCommand = Schema.Union([
 export type VoiceCommand = typeof VoiceCommand.Type;
 export const VoiceJob = Schema.Struct({
   id,
-  kind: Schema.Literals(["generate", "transcribe", "design", "clone"]),
+  kind: Schema.Literals([
+    "generate",
+    "transcribe",
+    "design",
+    "clone",
+    "renderScript",
+    "cleanup",
+    "separateStems",
+    "translation",
+    "dub",
+  ]),
+  assets: Schema.optional(Schema.Array(Schema.Struct({ name: VoiceAsset, size: Schema.Int }))),
   engine: Schema.optional(Schema.NullOr(Schema.String)),
   take: Schema.optional(Schema.NullOr(Schema.Int)),
   seed: Schema.optional(Schema.NullOr(Schema.Int)),
@@ -108,13 +194,17 @@ export const VoiceStatus = Schema.Struct({
   version: Schema.Int,
   live: Schema.Boolean,
   release: Schema.String,
+  workflows: Schema.optional(Schema.Array(Schema.String)),
   designEngines: Schema.optional(Schema.Array(DesignEngine)),
   cloneEngines: Schema.optional(Schema.Array(CloneEngine)),
   profiles: Schema.optional(Schema.Array(VoiceProfile)),
   selected: Schema.optional(Schema.NullOr(id)),
   voices: Schema.Array(VoicePreset),
 });
-export const VoiceJobs = Schema.Struct({ jobs: Schema.Array(VoiceJob) });
+export const VoiceJobs = Schema.Struct({
+  jobs: Schema.Array(VoiceJob),
+  submitted: Schema.optional(Schema.Array(id)),
+});
 export const VoiceAgentResult = Schema.Union([
   Schema.Struct({ ...VoiceStatus.fields, tandem: Schema.Boolean }),
   VoiceJobs,

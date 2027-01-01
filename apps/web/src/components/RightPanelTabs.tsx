@@ -127,7 +127,7 @@ import { isElementOfAnyWindow, useOwnerWindow } from "~/lib/ownerWindow";
 import { surfaceShortcutKey } from "~/lib/surfaceShortcutKey";
 import { textDirection } from "~/textDirection";
 import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
-import { studioApp } from "@t3tools/contracts/studio";
+import { studioPane } from "@t3tools/contracts/studio";
 import { useShallow } from "zustand/react/shallow";
 import { studioTabOwnerTitle } from "./studio/studioSharing";
 import { studioTabAppId, useStudioStore } from "./studio/studioStore";
@@ -1370,7 +1370,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
     props.surfaces
       .filter((surface) => surface.kind === "studio")
       .map((surface, index) => {
-        const name = studioApp(studioTabAppIds[index]!).name;
+        const name = studioPane(studioTabAppIds[index]!).name;
         // A tab shared from another thread names its owner.
         const owner = surface.owner ? studioTabOwnerTitle(surface.owner) : null;
         return [surface.id, owner === null ? name : `${name} · ${owner}`];

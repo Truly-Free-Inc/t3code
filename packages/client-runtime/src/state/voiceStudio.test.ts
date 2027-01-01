@@ -95,3 +95,95 @@ it("carries refinements losslessly and uses an explicitly selected profile for s
     text: "hello",
   });
 });
+
+it("keeps a line's cast and chapter together across reordering and preview", async () => {
+  const calls: unknown[] = [];
+  const studio = voiceSession(
+    async (input) => {
+      calls.push(input);
+      return { jobs: [] };
+    },
+    () => null,
+    "owned",
+  );
+  studio.addLine("af_heart");
+  studio.changeLine(0, { speaker: "A", chapter: "Opening", text: "Hello" });
+  studio.addLine("am_michael");
+  studio.changeLine(1, { speaker: "B", chapter: "Closing", text: "Goodbye" });
+  studio.moveLine(1, -1);
+  await studio.render("key", 0);
+  expect(calls).toEqual([
+    {
+      op: "renderScript",
+      thread: "owned",
+      pauseMs: 350,
+      key: "key",
+      lines: [{ speaker: "B", chapter: "Closing", text: "Goodbye", voice: "am_michael" }],
+    },
+  ]);
+  studio.configure({ mode: "dub", segments: [{ start: 0, end: 1, text: "Hola" }], auto: true });
+  studio.editCue(0, "Buenos días");
+  expect(studio.workflow("af_heart", true)).not.toHaveProperty("segments");
+  expect(studio.workflow("af_heart", false, true)).toMatchObject({
+    op: "dub",
+    consent: true,
+    segments: [{ start: 0, end: 1, text: "Buenos días" }],
+  });
+});
+
+it("reuses source cues for translation and keeps edits for the final render", () => {
+  const studio = voiceSession(
+    async () => ({ jobs: [] }),
+    () => null,
+    "thread",
+  );
+  const timing = { start: 0, end: 0.75 };
+  studio.sendToDub([{ ...timing, text: "Hello" }]);
+  studio.configure({ segments: [{ ...timing, text: "Hola" }] });
+  expect(studio.workflow("af_heart", true)).toMatchObject({
+    op: "dub",
+    segments: [{ ...timing, text: "Hello" }],
+  });
+  expect(studio.workflow("af_heart")).toMatchObject({
+    op: "dub",
+    segments: [{ ...timing, text: "Hola" }],
+  });
+});
+
+it("only retries the submitted recording while its source is still selected", async () => {
+  const job = {
+    kind: "cleanup",
+    state: "failed",
+    voice: null,
+    size: 0,
+    created: 0,
+    expires: 1,
+    release: "v1",
+  } as const;
+  const uploads: string[] = [];
+  const studio = voiceSession(
+    async (input) => {
+      if (input.op === "upload") {
+        uploads.push(input.key);
+        return { ticket: "ticket" };
+      }
+      return {
+        jobs: [
+          { ...job, id: "local" },
+          { ...job, id: "other-device" },
+        ],
+      };
+    },
+    () => "https://relay.example",
+    "thread",
+    async () => new Response("local"),
+  );
+  const source = async () => new ArrayBuffer(4);
+  await studio.upload("first", await source(), { op: "cleanup", mode: "enhance" });
+  expect(studio.canRetry("local")).toBe(true);
+  expect(studio.canRetry("other-device")).toBe(false);
+  await studio.retry("local", "second", source);
+  studio.replaceSource();
+  await studio.retry("local", "third", source);
+  expect(uploads).toEqual(["first", "second"]);
+});

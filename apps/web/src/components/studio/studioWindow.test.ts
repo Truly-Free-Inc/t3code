@@ -66,3 +66,12 @@ describe("studio windows", () => {
     expect(pruneStudioWindowSessions(sessions, 3)).toBe(sessions);
   });
 });
+
+it("keeps native Voice Studio out of the downloadable app catalog", () => {
+  const url = new URL(
+    studioWindowHref({ environmentId, windowId, appId: "voicestudio" }),
+    "http://localhost",
+  );
+  expect(parseStudioWindowSearch(Object.fromEntries(url.searchParams))?.app).toBe("voicestudio");
+  expect(STUDIO_APPS.map((app) => app.id)).not.toContain("voicestudio");
+});

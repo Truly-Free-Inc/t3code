@@ -163,7 +163,7 @@ export function decodeThreadSurface(surface: object): ThreadSurface | null {
 }
 
 const RIGHT_PANEL_STORAGE_KEY = "t3code:right-panel-state:v2";
-const RIGHT_PANEL_STORAGE_VERSION = 19;
+const RIGHT_PANEL_STORAGE_VERSION = 20;
 
 export const PULL_REQUESTS_PANEL_REF = scopeThreadRef(
   EnvironmentId.make("pull-requests-panel"),
@@ -991,6 +991,14 @@ export function migratePersistedRightPanelState(persistedState: unknown): {
                           ...(typeof environmentId === "string" ? { environmentId } : {}),
                         }),
                       ];
+                    }
+                    if (surface.kind === "voiceStudio") {
+                      const migrated: StudioSurface = {
+                        id: `studio:voice:${threadKey}`,
+                        kind: "studio",
+                      };
+                      renamedSurfaceIds.set(surface.id, migrated.id);
+                      return [migrated];
                     }
                     if (surface.kind === "studio") {
                       if (isStudioSurfaceId(surface.id)) {

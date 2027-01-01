@@ -1248,3 +1248,20 @@ describe("rightPanelStore", () => {
     ]);
   });
 });
+
+it("restores a selected legacy voice panel as a Studio tab", () => {
+  const state = migratePersistedRightPanelState({
+    byThreadKey: {
+      "env-1:thread-A": {
+        isOpen: true,
+        activeSurfaceId: "voiceStudio",
+        surfaces: [{ id: "voiceStudio", kind: "voiceStudio" }],
+      },
+    },
+  });
+  const id = "studio:voice:env-1:thread-A";
+  expect(state.byThreadKey["env-1:thread-A"]).toMatchObject({
+    activeSurfaceId: id,
+    surfaces: [{ kind: "studio", id }],
+  });
+});
