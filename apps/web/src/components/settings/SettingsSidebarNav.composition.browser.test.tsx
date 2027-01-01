@@ -17,6 +17,7 @@ function setup(items: ReadonlyArray<SettingsSearchItem> = [THEME_ITEM]) {
 vi.mock("./useAvailableSettingsSearchItems", () => ({
   useAvailableSettingsSearchItems: () => settingsSearch.items,
   useHasSecretProvidersEnvironment: () => false,
+  useHasVoiceStudio: () => false,
   useHasTandemEnabledEnvironment: () => false,
   useHasTeamRelayEnvironment: () => false,
 }));

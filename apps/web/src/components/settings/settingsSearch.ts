@@ -26,6 +26,7 @@ export type SettingsPath =
   | "/settings/projects"
   | "/settings/general"
   | "/settings/diagnostics"
+  | "/settings/voice-studio"
   | "/settings/voice"
   | "/settings/appearance"
   | "/settings/chat"
@@ -109,6 +110,7 @@ export interface SettingsSearchAvailability {
   readonly hasPeerLinkHost?: boolean;
   readonly hasFastWorktreeCheckoutEnvironment?: boolean;
   readonly hasDesktopControlEnvironment?: boolean;
+  readonly hasVoiceStudio?: boolean;
   readonly hasTandemEnabledEnvironment?: boolean;
   readonly hasTandemTelemetryEnvironment?: boolean;
   readonly hasDeleteOldToolCallsEnvironment?: boolean;
@@ -148,6 +150,7 @@ export const SETTINGS_SECTION_LABELS: Readonly<Record<SettingsPath, string | Msg
   "/settings/maintenance": msg("Maintenance"),
   "/settings/labs": msg("Labs"),
   "/settings/about": msg("About"),
+  "/settings/voice-studio": msg("Voice Studio"),
   "/settings/voice": msg("Voice"),
   "/settings/archived": msg({
     context: "noun, settings page of archived threads",
@@ -180,6 +183,7 @@ const ALL_SETTINGS_NAV_GROUPS: ReadonlyArray<SettingsNavGroup> = [
       "/settings/diffs",
       "/settings/keybindings",
       "/settings/voice",
+      "/settings/voice-studio",
       "/settings/snap-shot",
     ],
   },
@@ -798,6 +802,13 @@ const SETTINGS_ROWS = [
     scope: "environment",
     tandemEnabledOnly: true,
     searchTerms: [msg("tandem answers on screen ink label arrow pill reply readable")],
+  },
+  {
+    id: "voice-studio-default",
+    title: msg("Voice Studio"),
+    to: "/settings/voice-studio",
+    scope: "environment",
+    searchTerms: [msg("speech transcription default voice Tandem")],
   },
   {
     id: "tandem-voice-replies",
@@ -2568,6 +2579,7 @@ const SETTINGS_CATEGORY_SCOPES: Readonly<Record<SettingsPath, SettingsSearchScop
   "/settings/diagnostics": "environment",
   "/settings/projects": "project",
   "/settings/general": null,
+  "/settings/voice-studio": "environment",
   "/settings/voice": null,
   "/settings/appearance": null,
   "/settings/chat": null,
@@ -2733,6 +2745,7 @@ export function filterAvailableSettingsSearchItems(
       (!item.hiddenOnly || availability.hiddenSettingsVisible === true) &&
       (!item.agentFeedbackOnly || availability.hasAgentFeedbackEnvironment === true) &&
       (!item.desktopControlOnly || availability.hasDesktopControlEnvironment === true) &&
+      (item.to !== "/settings/voice-studio" || availability.hasVoiceStudio === true) &&
       (!item.tandemEnabledOnly || availability.hasTandemEnabledEnvironment === true) &&
       (!item.tandemTelemetryOnly || availability.hasTandemTelemetryEnvironment === true) &&
       (!item.textGeneratorsOnly || availability.hasTextGeneratorsEnvironment === true) &&

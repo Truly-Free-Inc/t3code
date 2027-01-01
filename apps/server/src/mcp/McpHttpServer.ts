@@ -1,3 +1,4 @@
+import * as VoiceTools from "./toolkits/voiceStudio/tools.ts";
 import { DesktopControlError } from "@t3tools/contracts/desktopControl";
 import { TandemReadScreenResult, TandemToolError } from "@t3tools/contracts/tandemCoreTools";
 import type { ExtensionTool } from "@t3tools/extension-api/server";
@@ -2498,6 +2499,7 @@ export const layerTools = Layer.mergeAll(
   layerPullRequestsToolkit,
   layerIssuesToolkit,
   layerDeviceToolkit,
+  servedToolkitRegistration(VoiceTools.toolkit, VoiceTools.layer),
   layerStudioToolkit,
   layerDesignCatalogToolkit,
   layerHtmlToolkit,

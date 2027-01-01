@@ -191,6 +191,7 @@
     "./state/auth": "./src/state/auth.ts",
     "./state/studioAutomation": "./src/state/studioAutomation.ts",
     "./state/asset-image-cache-key": "./src/state/assetImageCacheKey.ts",
+    "./state/voice-studio": "./src/state/voiceStudio.ts",
     "./state/assets": "./src/state/assets.ts",
     "./state/attachments": "./src/state/attachments.ts",
     "./state/attachment-uploads": "./src/state/attachmentUploads.ts",

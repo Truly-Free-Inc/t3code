@@ -225,3 +225,30 @@ it.effect("does not fall back when Orpheus is stopped before its first sound", (
     expect([played, spoken, events]).toEqual([[], [], []]);
   }),
 );
+
+it.effect("requires opt-in and never falls back or records speech in the linked path", () =>
+  Effect.gen(function* () {
+    const events: Parameters<typeof TandemTelemetry.layerTest>[0] = [];
+    const played: number[] = [];
+    let streams = 0;
+    const reply = yield* makeReplyVoice({
+      studio: {
+        linked: () => true,
+        speak: () => (++streams === 1 ? Stream.make(piece(4)) : Stream.empty),
+      },
+      enabled: Effect.succeed(false),
+      speaker: () => Effect.die("unexpected local fallback"),
+      kokoro: () => Stream.die("unexpected local fallback"),
+      orpheus: () => Stream.die("unexpected local fallback"),
+      play: (pcm) => Effect.sync(() => void played.push(pcm[0]!)),
+      speak: () => Effect.die("unexpected local fallback"),
+    }).pipe(Effect.provide(TandemTelemetry.layerTest(events)));
+    expect((yield* reply.say("Private.", false)).spoken).toBe(false);
+    expect(streams).toBe(0);
+    expect((yield* reply.say("Private.", true)).spoken).toBe(true);
+    yield* reply.idle;
+    expect((yield* reply.say("Offline.", true)).spoken).toBe(false);
+    expect(played).toEqual([4]);
+    expect(events).toEqual([]);
+  }),
+);

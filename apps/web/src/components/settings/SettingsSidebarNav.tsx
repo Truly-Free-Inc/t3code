@@ -76,6 +76,7 @@ import {
 import {
   useAvailableSettingsSearchItems,
   useHasSecretProvidersEnvironment,
+  useHasVoiceStudio,
   useHasTandemEnabledEnvironment,
 } from "./useAvailableSettingsSearchItems";
 import { handleSettingsSectionKeyDown } from "./settingsSectionNavigation";
@@ -114,6 +115,7 @@ const SETTINGS_SECTION_ICONS: Readonly<
   "/settings/ping": MessageCircleIcon,
   "/settings/general": Settings2Icon,
   "/settings/diagnostics": WrenchIcon,
+  "/settings/voice-studio": MicIcon,
   "/settings/voice": MicIcon,
   "/settings/appearance": PaletteIcon,
   "/settings/chat": MessageSquareTextIcon,
@@ -173,6 +175,7 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
   const [scrollActiveResult, setScrollActiveResult] = useState(true);
   const mcpIssues = useAtomValue(mcpFailuresByEnvironmentAtom);
   const searchableItems = useAvailableSettingsSearchItems();
+  const hasVoiceStudio = useHasVoiceStudio();
   const navGroups = settingsNavGroups(
     useHasSecretProvidersEnvironment(),
     useHasTandemEnabledEnvironment(),
@@ -554,6 +557,7 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
                       <div role="group" aria-labelledby={`settings-nav-group-${index}`}>
                         <SidebarMenu>
                           {group.paths.map((to) => {
+                            if (to === "/settings/voice-studio" && !hasVoiceStudio) return null;
                             const Icon = SETTINGS_SECTION_ICONS[to];
                             const isActive = activePath === to || activePath.startsWith(`${to}/`);
                             return (

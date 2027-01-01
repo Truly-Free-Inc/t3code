@@ -1,3 +1,4 @@
+import * as VoiceStudio from "./voiceStudio.ts";
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
 import * as DatabaseMigrationProgress from "./persistence/DatabaseMigrationProgress.ts";
 import * as Random from "effect/Random";
@@ -1205,6 +1206,7 @@ const layerMakeRoutes = Layer.mergeAll(
     layerWorkUpdateTokenRoute,
     layerAddonRoute,
     ServerHttp.layerAssetRoute,
+    VoiceStudio.mediaRoute,
     ServerHttp.layerAttachmentUploadRoute,
     PingFilesHttp.layerPingFileUploadRoute,
     PingFilesHttp.layerPingFileDownloadRoute,
@@ -1759,6 +1761,7 @@ export const layerApplication = Layer.unwrap(
           TandemTaskLedger.layer,
           TandemSession.layer,
           ClickFinder.layer,
+          VoiceStudio.layer,
           TruSphereVoiceClient.layer,
         ),
       ),

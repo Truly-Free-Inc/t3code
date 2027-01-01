@@ -301,6 +301,21 @@ export const ownerThreadsOnly = (): boolean => {
   return scope === undefined || (scope.thread !== undefined && !scope.capabilities.has("bot"));
 };
 
+export const voiceOwnerOnly = (): boolean => {
+  const fiber = Fiber.getCurrent();
+  const scope = fiber && Context.getOrUndefined(fiber.context, McpInvocationContext);
+  return (
+    !!scope?.thread &&
+    ownerThreadsOnly() &&
+    !scope.thread.subagent &&
+    !scope.client &&
+    !!process.env.VOICE_STUDIO_ACCOUNT &&
+    (process.env.VOICE_STUDIO_AGENT_SESSIONS ?? "")
+      .split(",")
+      .includes(scope.thread.providerSessionId)
+  );
+};
+
 /** `ownerThreadsOnly`, while Ping files is on. Discovery only: PingFiles and PingPins refuse too. */
 export const ownerThreadsWhilePingFilesOn = (): boolean => {
   const fiber = Fiber.getCurrent();

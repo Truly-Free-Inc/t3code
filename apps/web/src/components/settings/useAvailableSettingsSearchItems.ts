@@ -39,6 +39,12 @@ export function useHasTandemEnabledEnvironment() {
   );
 }
 
+export function useHasVoiceStudio() {
+  return useEnvironments().environments.some(
+    (env) => env.serverConfig?.environment.capabilities.voiceStudio === 1,
+  );
+}
+
 export function useAvailableSettingsSearchItems() {
   const { environments } = useEnvironments();
   // Explicit booleans keep flags out of the filter cache so environment updates do not rebuild the list.
@@ -132,6 +138,7 @@ export function useAvailableSettingsSearchItems() {
     hasPeerLinkHost,
     hasFastWorktreeCheckoutEnvironment,
     hasDesktopControlEnvironment,
+    hasVoiceStudio: useHasVoiceStudio(),
     hasTandemEnabledEnvironment,
     hasTandemTelemetryEnvironment,
     hasDeleteOldToolCallsEnvironment,

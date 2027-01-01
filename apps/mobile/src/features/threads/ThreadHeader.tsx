@@ -1,3 +1,5 @@
+import { Modal } from "react-native";
+import { VoiceStudio } from "./VoiceStudio";
 import { useGT, useMessages } from "gt-react-native";
 import { useAtomValue } from "@effect/atom-react";
 import { useState } from "react";
@@ -82,8 +84,16 @@ export function ThreadHeader(props: {
   const menu = thread && threadTitleActions(thread, now);
   const snoozeKey = thread && menu?.snooze ? `${environmentId}:${thread.id}` : null;
   if (customFor !== null && customFor !== snoozeKey) setCustomFor(null);
+  const [voiceThread, showVoice] = useState<string | null>(null);
   const titleMenu: AppBarMenuItem[] = [];
   if (thread && menu && serverConfig) {
+    if (serverConfig.environment.capabilities.voiceStudio === 1)
+      titleMenu.push({
+        id: "voice-studio",
+        title: gt`Voice Studio`,
+        icon: "waveform",
+        onPress: () => showVoice(thread.id),
+      });
     const pin = menu.pin;
     titleMenu.push({
       id: pin,
@@ -206,6 +216,23 @@ export function ThreadHeader(props: {
       hideBottomBorder
     />
   );
+  if (
+    thread &&
+    voiceThread === thread.id &&
+    serverConfig?.environment.capabilities.voiceStudio === 1
+  )
+    return (
+      <>
+        {bar}
+        <Modal visible presentationStyle="pageSheet" onRequestClose={() => showVoice(null)}>
+          <VoiceStudio
+            environmentId={environmentId}
+            thread={ThreadId.make(thread.id)}
+            onClose={() => showVoice(null)}
+          />
+        </Modal>
+      </>
+    );
   if (!thread || !customFor || customFor !== snoozeKey) return bar;
   return (
     <>
