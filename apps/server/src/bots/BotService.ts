@@ -2091,24 +2091,39 @@ const make = Effect.gen(function* () {
     const summary = failoverNotice({ fromName, toName, limit });
     const originalText =
       records.messages.find((message) => message.id === run.userMessageId)?.text ?? "";
-    yield* engine.dispatch({
-      type: "message.dispatch",
-      commandId: CommandId.make(`bot-failover:${run.id}`),
-      messageId: MessageId.make(`bot-failover:${run.id}`),
+    yield* engine
+      .dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make(`bot-failover:${run.id}`),
+        messageId: MessageId.make(`bot-failover:${run.id}`),
+        threadId,
+        text: failoverContinuationText({ fromName, toName, limit, originalText }),
+        attachments: [],
+        modelSelection: decision.to,
+        stopBackgroundWork: true,
+        dispatchMode: { type: "start_immediately" },
+        createdBy: "agent",
+        creationSource: "server",
+      })
+      .pipe(
+        Effect.onError(() =>
+          writeThreadNotice({
+            threadId,
+            runId,
+            signal: "bot-failover",
+            title: "Provider switch failed",
+            message: `Could not continue the turn on ${toName} after ${fromName} failed.`,
+            level: "error",
+          }).pipe(Effect.ignore),
+        ),
+      );
+    yield* writeThreadNotice({
       threadId,
-      text: failoverContinuationText({ fromName, toName, limit, originalText }),
-      attachments: [],
-      modelSelection: decision.to,
-      stopBackgroundWork: true,
-      notification: {
-        source: { kind: "system" },
-        outcome: "updated",
-        summary,
-        detail: summary,
-      },
-      dispatchMode: { type: "start_immediately" },
-      createdBy: "agent",
-      creationSource: "server",
+      runId,
+      signal: "bot-failover",
+      title: "Provider switched",
+      message: summary,
+      level: "info",
     });
     yield* audit({
       botId: bot.id,

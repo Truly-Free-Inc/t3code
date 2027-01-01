@@ -1008,3 +1008,24 @@ it.effect(
       }),
     ),
 );
+
+it.effect("releases a failed event start for redelivery", () =>
+  withService(
+    ({ service, sql }) =>
+      Effect.gen(function* () {
+        const { task } = yield* service.upsert(
+          yield* webhookTaskInput({ schedule: { type: "slack_mention", botId: "bot-1" } }),
+        );
+        const event = {
+          taskId: task.id,
+          eventId: "slack:C1:1.1",
+          payload: { text: "hello" },
+          context: { hops: 0 },
+        };
+        yield* service.triggerEvent(event).pipe(Effect.exit);
+        assert.lengthOf(yield* sql`SELECT * FROM routine_trigger_context`, 0);
+        assert.equal((yield* service.triggerEvent(event))._tag, "started");
+      }),
+    { failLaunches: { remaining: 1 } },
+  ),
+);

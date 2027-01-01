@@ -1843,7 +1843,11 @@ export const layer = Layer.effect(
         readonly dispatched: Ref.Ref<boolean>;
       },
       slot?: DateTime.DateTime,
-      event?: { readonly eventId: string; readonly prompt: string },
+      event?: {
+        readonly dispatched: Ref.Ref<boolean>;
+        readonly eventId: string;
+        readonly prompt: string;
+      },
     ) {
       // Read before reserving: nothing between the reservation and its release may fail.
       const startedAt = yield* localNow;
@@ -2250,19 +2254,20 @@ export const layer = Layer.effect(
 
         // A lost reply can hide a committed command. Check on the writer so a reader
         // failure cannot strand an immediate delivery's replay key without a retry window.
+        const delivery = webhook ?? event;
         const [receipt] =
-          webhook !== undefined && dispatch._tag === "Failure"
+          delivery !== undefined && dispatch._tag === "Failure"
             ? yield* sql<{ aggregate_id: ThreadId }>`
                 SELECT aggregate_id FROM orchestration_command_receipts
                 WHERE command_id = ${commandId} AND status = 'accepted'
-              `.pipe(Effect.onError(() => Ref.set(webhook.dispatched, true)))
+              `.pipe(Effect.onError(() => Ref.set(delivery.dispatched, true)))
             : [];
         const result =
           receipt === undefined
             ? dispatch
             : Exit.succeed({ threadId: receipt.aggregate_id, queued: false });
         const runSucceeded = result._tag === "Success";
-        if (webhook !== undefined && runSucceeded) yield* Ref.set(webhook.dispatched, true);
+        if (delivery !== undefined && runSucceeded) yield* Ref.set(delivery.dispatched, true);
         const completedAt = yield* localNow;
         const lastRunStatus = runSucceeded ? ("succeeded" as const) : ("failed" as const);
         const lastRunError = runSucceeded ? null : dispatchErrorMessage(result.cause);
@@ -3303,8 +3308,6 @@ export const layer = Layer.effect(
         return skipped("The routine's trigger is not an event.");
       if (!task.enabled) return skipped("The routine is paused.");
       const fireKey = `${task.id}:event:${input.eventId}`;
-      if (!(yield* saveTriggerContext(`scheduled-task-message:${fireKey}`, task.id, input.context)))
-        return skipped("The routine already ran for this event.");
       const frameId = Buffer.from(
         yield* random
           .randomBytes(6)
@@ -3325,16 +3328,35 @@ export const layer = Layer.effect(
         },
         frameId,
       );
+      const key = `scheduled-task-message:${fireKey}`;
+      const dispatched = yield* Ref.make(false);
+      if (!(yield* saveTriggerContext(key, task.id, input.context)))
+        return skipped("The routine already ran for this event.");
       const result = yield* runTask(task, "manual", undefined, undefined, {
         eventId: input.eventId,
         prompt,
+        dispatched,
       }).pipe(
+        Effect.ensuring(
+          Ref.get(dispatched).pipe(
+            Effect.flatMap((started) =>
+              started
+                ? Effect.void
+                : sql`DELETE FROM routine_trigger_context WHERE run_key = ${key}`.pipe(
+                    Effect.orDie,
+                  ),
+            ),
+          ),
+        ),
         Effect.mapError((cause) =>
           isScheduledTaskError(cause)
             ? cause
             : taskError("Could not run the routine.", { taskId: task.id, cause }),
         ),
       );
+      if (result.dispatchFailed)
+        return yield* taskError("The routine failed to start.", { taskId: task.id });
+      if (result.threadId === null) return skipped("The routine did not start.");
       return { _tag: "started" as const, threadId: result.threadId };
     });
 

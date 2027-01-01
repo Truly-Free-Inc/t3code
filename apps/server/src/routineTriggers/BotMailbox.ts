@@ -257,6 +257,7 @@ export const makeGmailSource = (
         ),
       )
       .pipe(Effect.mapError(() => fail("unreachable", "Gmail is unreachable.")));
+    if (response.status === 404 && path.startsWith("messages/")) return record({});
     if (response.status === 404 && path.startsWith("history"))
       return yield* fail("cursor_expired", "Gmail no longer has that history.");
     if (response.status !== 200)
@@ -298,7 +299,7 @@ export const makeGmailSource = (
         const message = yield* get(
           `messages/${encodeURIComponent(id)}?format=metadata&metadataHeaders=From&metadataHeaders=Subject&metadataHeaders=Auto-Submitted&metadataHeaders=List-Id&metadataHeaders=Precedence`,
         );
-        messages.push(mailboxMessageOf(message, config.mailbox));
+        if (message.id !== undefined) messages.push(mailboxMessageOf(message, config.mailbox));
       }
       return { messages, cursor: next };
     }),
