@@ -1,9 +1,4 @@
-/**
- * Where the live session's cards sit near the cursor, for a client that draws them. A card stays
- * where it appeared: it moves only out from under the pointer, once, or to the display the user
- * moved to. The Mac's helper has its own copy (native/desktop-control/TandemCards.swift), which also
- * keeps cards beside windows and controls. Top-left origins, in one unit throughout.
- */
+/** Card geometry in global, top-left display coordinates. */
 export interface Spot {
   readonly x: number;
   readonly y: number;
@@ -20,8 +15,7 @@ export interface PlacedTandemCard {
   readonly size: Size;
   /** Where it is; null before it first appears. */
   readonly rect: Rect | null;
-  /** It got out of the pointer's way once, so now it stays put for the user to close. */
-  readonly movedAside: boolean;
+  readonly target?: Spot;
   /** Once placed, stays pinned where it appeared instead of chasing the cursor or dodging hover. */
   readonly pinned?: boolean;
 }
@@ -119,25 +113,22 @@ export function placeTandemCards(
   const taken = [...avoiding, ...kept.flatMap(({ rect }) => (rect === null ? [] : [rect]))];
   return kept.map((card) => {
     if (card.rect !== null) return card;
-    const rect = besideCursor(card.size, cursor, room, taken);
+    const rect = besideCursor(card.size, card.target ?? cursor, room, taken);
     taken.push(rect);
     return { ...card, rect };
   });
 }
 
-/** The card the pointer is on moves out of its way the first time; after that it can be closed. */
-export function tandemCardUnderPointer(
-  cards: ReadonlyArray<PlacedTandemCard>,
+/** A pinned answer owns its position. New cues use their own target, then the pointer. */
+export function cardPlacementPoint(
+  pinned: Rect | null,
+  target: Rect | undefined,
   cursor: Spot,
-): { readonly id: string; readonly todo: "move" | "offer-close" } | null {
-  const card = cards.find(({ rect }) => rect !== null && rectContains(rect, cursor));
-  if (card === undefined) return null;
-  return { id: card.id, todo: card.pinned === true || card.movedAside ? "offer-close" : "move" };
+): Spot {
+  const rect = pinned ?? target;
+  return rect === undefined ? cursor : { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 };
 }
 
-/** Takes a card's place away, so the next placing finds it another one. */
-export const moveTandemCardAside = (
-  cards: ReadonlyArray<PlacedTandemCard>,
-  id: string,
-): ReadonlyArray<PlacedTandemCard> =>
-  cards.map((card) => (card.id === id ? { ...card, rect: null, movedAside: true } : card));
+export function tandemCardUnderPointer(cards: ReadonlyArray<PlacedTandemCard>, cursor: Spot) {
+  return cards.find(({ rect }) => rect !== null && rectContains(rect, cursor))?.id ?? null;
+}

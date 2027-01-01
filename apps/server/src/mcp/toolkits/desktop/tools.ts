@@ -252,7 +252,7 @@ const TandemUpdateTaskTool = Tool.make("tandem_update_task", {
 
 const TandemShowAnswerTool = Tool.make("tandem_show_answer", {
   description:
-    "Show an answer longer than 100 characters in a scrollable reader card on the user's Mac, up to 16,000 characters. Do not use it for short replies such as 'Done.'; reply in words, and use desktop_act to draw marks on the screen. Returns whether the card is shown and its id; pass that id, or the same idempotencyKey, to update it in place. It puts a card on screen, and empty text dismisses it.",
+    "Show a long, structured or copyable answer in a scrollable reader card on the user's Mac, up to 16,000 characters. Do not use it for short replies such as 'Done.'; reply in words, and use desktop_act to draw marks on the screen. Returns whether the card is shown and its id; pass that id, or the same idempotencyKey, to update it in place. It puts a card on screen, and empty text dismisses it.",
   parameters: TandemShowInput,
   success: TandemShowResult,
   failure,

@@ -87,8 +87,6 @@ private final class PlacedCard {
   var side: Int?
   /// Where a card about nothing on screen sits.
   var spot: CGRect?
-  /// It got out of the pointer's way once, so now it stays put for the user to close.
-  var movedAside = false
   /// Shown reports still to send, with the approval version each is for.
   var unreported: Int??
   /// Dragged by the user, so its place is theirs.
@@ -121,7 +119,7 @@ final class TandemCards {
   /// How long after the last movement a scrolled card is still read every frame.
   private static let settle: TimeInterval = 0.4
   /// Longer than Chromium takes between two positions.
-  fileprivate static let webSettle: TimeInterval = 0.6
+  static let webSettle: TimeInterval = 0.6
 
   private var cards: [PlacedCard] = []
   private let notices = WindowNotices()
@@ -268,7 +266,6 @@ final class TandemCards {
     card.round += 1
     card.found = false
     card.released = false
-    card.movedAside = false
     card.side = nil
     card.spot = nil
     card.state = .visible
@@ -327,7 +324,7 @@ final class TandemCards {
   // MARK: Looking at targets
 
   /// Looks at every target once, off the main thread.
-  private func look() {
+  func look() {
     let following = cards.filter { $0.windowId != nil && !$0.released && ![.closed, .crashed].contains($0.state) }
     let inkRevision = inkEngine.windowIDs.isEmpty ? nil : inkEngine.revision
     guard !following.isEmpty || inkRevision != nil else { return }
@@ -337,11 +334,13 @@ final class TandemCards {
     }
     looking = true
     let asked = following.map { (card: $0, round: $0.round, look: reader(of: $0)) }
+    let readInk = inkRevision == nil ? nil : inkEngine.reader()
     reading.async { [weak self] in
       let windows = listedWindows()
-      if let inkRevision {
+      if let inkRevision, let readInk {
+        let apply = readInk(windows)
         DispatchQueue.main.async {
-          if inkRevision == inkEngine.revision { inkEngine.observe(windows) }
+          if inkRevision == inkEngine.revision { apply() }
         }
       }
       let answers = asked.map { ($0.card, $0.round, $0.look(windows)) }
@@ -703,18 +702,13 @@ final class TandemCards {
     settle(card)
   }
 
-  /// The pointer came onto a card: a non-pinned cursor card moves out of its way once; any other
-  /// stays put and offers to close.
   private func pointerMoved(to point: CGPoint) {
     guard !cards.isEmpty, !pointer.isHeld else { return hideCloseButton() }
     if closing != nil, closeButton.contains(point) { return }
     guard let card = cards.first(where: { !$0.surface.takesMouse && $0.surface.windowNumber > 0 && $0.surface.frame.contains(point) })
     else { return hideCloseButton() }
-    if card.windowId == nil && !card.movedAside && !card.isPinnedInPlace {
-      card.movedAside = true
-      return checkWork(after: 0, placing: card.id)
-    }
-    if card.approval || closing == card.id { return }
+    if card.approval { return hideCloseButton() }
+    if closing == card.id { return }
     closing = card.id
     closeButton.show(over: card.surface.frame)
   }

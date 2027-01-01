@@ -230,7 +230,10 @@ export const make = Effect.fn("TandemCards.make")(function* (input: {
     ),
     clearDismissible: (cardIds) =>
       cardIds?.length
-        ? clearWhere(({ id }) => cardIds.includes(id), cardIds.includes(INK.id))
+        ? clearWhere(
+            ({ id, kind }) => kind !== "approval" && cardIds.includes(id),
+            cardIds.includes(INK.id),
+          )
         : clearWhere(({ kind }, covered) => !covered && kind !== "approval", true),
   };
   yield* session.attachCards?.(sessionCards) ?? Effect.void;
@@ -431,7 +434,16 @@ export const make = Effect.fn("TandemCards.make")(function* (input: {
       yield* input.reader(placed);
     }),
     /** The user moved on, so what was said about the subject before goes. */
-    subjectChanged: clearWhere(({ kind }) => kind === "answer" || kind === "notice"),
+    subjectChanged: Effect.gen(function* () {
+      const { bubbles } = yield* session.board;
+      const working = new Set(bubbles.filter(isWorking).map(({ id }) => id));
+      yield* clearWhere(
+        ({ kind, bubbleId }) =>
+          (kind === "answer" || kind === "notice") &&
+          (bubbleId === undefined || !working.has(bubbleId)),
+        true,
+      );
+    }),
     /** Reads what a thread's batch acted on from the helper's results. */
     acted: Effect.fn("TandemCards.acted")(function* (
       threadId: ThreadId,
