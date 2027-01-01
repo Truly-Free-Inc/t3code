@@ -237,6 +237,25 @@ const none = <A>(queue: Queue.Dequeue<A>, before = 0) =>
     assert.strictEqual(yield* Queue.size(queue), before);
   });
 
+it.effect("reports ink alone on hello and drops it when the helper dismisses the last mark", () =>
+  Effect.gen(function* () {
+    const { session, joins, line } = yield* makeSession;
+    const events = yield* Queue.unbounded<{ event: "ink-visibility"; visible: boolean }>();
+    yield* attachCards(session, { events: Stream.fromQueue(events), clearInk: Effect.void });
+    yield* Queue.offer(events, { event: "ink-visibility", visible: true });
+    yield* Effect.yieldNow;
+    const hello = yield* joins("c1");
+    assert.deepStrictEqual("hello" in hello && hello.hello.type === "hello" && hello.hello.cards, [
+      { id: "desktop-ink", kind: "notice", text: "Desktop highlights and annotations" },
+    ]);
+    yield* Queue.offer(events, { event: "ink-visibility", visible: false });
+    assert.deepStrictEqual(yield* line("frame"), {
+      callId: "c1",
+      frame: { type: "cards", cards: [] },
+    });
+  }).pipe(Effect.scoped),
+);
+
 it.effect("sends cards on hello and only changed snapshots through a call decision", () =>
   Effect.gen(function* () {
     const { session, joins, line, hears, decides } = yield* makeSession;

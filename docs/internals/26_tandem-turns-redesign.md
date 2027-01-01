@@ -67,9 +67,10 @@ out of the way and not covering what they are doing. Nothing needs the pill for 
   bounds; `tandem_read_screen` returns elements with frames. macOS only.
 - **Holo locate** answers with a point, not a box (`ClickFinder.ts`): a spot to sit beside, padded
   to a small box. An element from `tandem_read_screen` gives a real frame.
-- **Ink does not follow windows.** A mark stores only a display and screen points (`Mark`), and no
-  file in `native/desktop-control` observes window moves (no `AXObserver`), so a card stays where it
-  was drawn when its window moves.
+- **Ink follows windows on macOS.** Vector marks share the card watcher and follow wheel deltas
+  without Accessibility access. Apps can consume or scale those deltas. Raster strokes stay on their
+  display. Protocol 1 represents visible ink as one notice, so clearing the screen also removes ink
+  without sending the drawings or their text to the orchestrator.
 - **Full-screen apps.** The pill, the status panel and the reader card join every space including
   full-screen ones (`.canJoinAllSpaces, .fullScreenAuxiliary`). The ink panels set no collection
   behaviour, so whether callouts show over a full-screen app is unconfirmed.

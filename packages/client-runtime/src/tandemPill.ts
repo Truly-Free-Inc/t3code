@@ -30,7 +30,6 @@ export interface TandemPillFace {
   readonly mic: "open" | "waiting" | "crossed";
   readonly words: string | Msg;
   readonly dimmed: boolean;
-  readonly asking: boolean;
   readonly hearing: boolean;
   readonly onCall: boolean;
 }
@@ -54,7 +53,6 @@ export function tandemPillFace(state: TandemPillState): TandemPillFace {
               : msg("Listening")
             : msg({ context: "the microphone is off" })`Off`,
     dimmed: !busy && !listening,
-    asking,
     hearing: listening && !sleeping && state.hearing,
     onCall: listening && state.onCall,
   };

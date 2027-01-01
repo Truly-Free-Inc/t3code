@@ -29,8 +29,6 @@ final class KeyPanel: NSPanel {
 /// Seen against anything the glass sits on, light or dark.
 let hairline = NSColor.gray.withAlphaComponent(0.4)
 
-enum Rim { case plain, outlined, focused, listening, asking, error }
-
 /// The pill with the optional answer card under it. Empty space between them lets clicks through.
 final class PillStack: NSView {
   override var isFlipped: Bool { true }
@@ -137,10 +135,9 @@ final class PillBackground: NSView {
       case .outlined: hairline
       case .focused: truhubBlue.withAlphaComponent(0.42)
       case .listening: truhubBlue.withAlphaComponent(0.55)
-      case .asking: srgb(0xFFC857)
       case .error: srgb(0xFF6B6B, 0.45)
       }
-    focusRim.lineWidth = rim == .asking ? 2 : 1.25
+    focusRim.lineWidth = 1.25
     focusRim.strokeColor = stroke?.cgColor
     CATransaction.commit()
   }
@@ -1364,7 +1361,7 @@ final class Launcher: NSObject, NSTextViewDelegate {
     mic.style = session.map { $0.mic == .open } ?? listening ? .accent : .quiet
     mic.toolTip = asleep ? "Wake Tandem" : listening ? "Stop voice listening" : "Start voice listening"
     send.toolTip = working ? "Stop current step and steer (↩)" : "Send (↩, ⇧↩ newline)"
-    background.rim = failed ? .error : session != nil ? (session!.asking ? .asking : .outlined) : listening ? .listening : composing && panel.isKeyWindow ? .focused : .plain
+    background.rim = failed ? .error : session?.rim ?? (listening ? .listening : composing && panel.isKeyWindow ? .focused : .plain)
 
     var cursor = textLeft
     meter.isHidden = !showsMeter

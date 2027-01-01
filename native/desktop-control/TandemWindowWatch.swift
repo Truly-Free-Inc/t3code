@@ -33,13 +33,6 @@ func describedWindow(_ id: CGWindowID) -> ListedWindow? {
   return found.first.flatMap(listedWindow)
 }
 
-/// The frontmost ordinary window at a point, leaving out Tandem's own.
-func windowUnder(_ point: CGPoint) -> CGWindowID? {
-  listedWindows().first {
-    $0.pid != getpid() && (0..<20).contains($0.layer) && $0.alpha > 0.1 && $0.bounds.contains(point)
-  }?.id
-}
-
 private let skyLight = dlopen("/System/Library/PrivateFrameworks/SkyLight.framework/SkyLight", RTLD_NOW)
 
 private func skyLightCall<T>(_ name: String, as type: T.Type) -> T? {
