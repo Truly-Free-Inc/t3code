@@ -3,6 +3,7 @@ import { useCallback, useEffect, useState, useRef, useSyncExternalStore } from "
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { VoicePreset, VoiceJob } from "@t3tools/contracts/voiceStudio";
 import {
+  engineName,
   voiceSession,
   isActiveVoiceJob,
   presetName,
@@ -61,10 +62,8 @@ function Panel({ environmentId, thread, onClose, name }: Props) {
       platformFetch,
     ),
   );
-  const { status, jobs, busy, error, brief, edited } = useSyncExternalStore(
-    studio.subscribe,
-    studio.snapshot,
-  );
+  const { status, jobs, busy, error, brief, edited, form, attachments, formRevision } =
+    useSyncExternalStore(studio.subscribe, studio.snapshot);
   const draft = edited ?? brief;
   const [script, setScript] = useState("");
   const [transcript, setTranscript] = useState("");
@@ -224,7 +223,7 @@ function Panel({ environmentId, thread, onClose, name }: Props) {
   async function open(job: VoiceJob) {
     const bytes = await studio.download(job);
     setAdded(false);
-    if (job.kind === "generate") {
+    if (job.kind !== "transcribe") {
       const audio = await preview(bytes, "speech.wav");
       if (!alive.current) {
         audio.dispose();
@@ -236,6 +235,38 @@ function Panel({ environmentId, thread, onClose, name }: Props) {
       setReview({ job });
     }
   }
+  const confirmProfile = (title: string, message: string, remove = false) =>
+    confirmAlert({ title, message, confirmTitle: title, destructive: remove });
+  const designing = form.mode === "design";
+  const cloning = form.mode === "clone";
+  const canLock = !!form.name.trim() && !loading && !busy && !!studio.cloneEngine();
+  const lock = async (
+    input: { take: string } | { attachment: string } | { bytes: ArrayBuffer },
+  ) => {
+    if (
+      await confirmProfile(
+        m(msg("Lock as reference")),
+        m(
+          msg(
+            "I have permission to reuse this voice. Keep the encrypted reference until I delete it?",
+          ),
+        ),
+      )
+    ) {
+      await studio.lock(randomUUID(), input);
+      if ("bytes" in input) setSource(undefined);
+    }
+  };
+  const designField = (
+    key: "description" | "language" | "accent" | "refinement" | "name" | "transcript",
+    title: string,
+  ) => (
+    <View key={key + formRevision} layout={{ gap: 8 }}>
+      {label(title)}
+      {field(form[key], (value) => studio.configure({ [key]: value }))}
+    </View>
+  );
+
   const content = (
     <View layout={{ gap: 10, padding: 12 }}>
       {label(m(msg("Voice Studio")) + (name ? " · " + name : ""))}
@@ -253,14 +284,72 @@ function Panel({ environmentId, thread, onClose, name }: Props) {
           key={v}
           label={presetName(v)}
           disabled={busy || !!edited}
-          tone={voice === v ? "primary" : "secondary"}
-          onPress={() =>
-            thread
-              ? setOverride(v)
-              : void studio.run({ op: "preferences", version: status.version, voice: v })
-          }
+          tone={!studio.choice() && voice === v ? "primary" : "secondary"}
+          onPress={() => {
+            if (thread) {
+              studio.choose(null);
+              setOverride(v);
+            } else void studio.run({ op: "preferences", version: status.version, voice: v });
+          }}
         />
       ))}
+      {status?.profiles?.map((profile) => (
+        <View key={profile.id} layout={{ gap: 8 }}>
+          <Button
+            label={profile.name + " · " + engineName(profile.engine)}
+            tone={studio.choice() === profile.id ? "primary" : "secondary"}
+            disabled={busy || !!edited}
+            onPress={() =>
+              thread
+                ? studio.choose(profile.id)
+                : void studio.run({ op: "selectProfile", id: profile.id, version: status.version })
+            }
+          />
+          {thread && status.designEngines?.length ? (
+            <Button
+              label={m(msg("Refine"))}
+              tone="text"
+              disabled={busy || recording}
+              onPress={() => void studio.run({ op: "inspectProfile", id: profile.id })}
+            />
+          ) : null}
+          {profile.live && thread ? (
+            <Button
+              label={
+                status.selected === profile.id && status.tandem
+                  ? m(msg("Disconnect Tandem"))
+                  : m(msg("Use in Tandem"))
+              }
+              disabled={busy}
+              onPress={() =>
+                status.selected === profile.id && status.tandem
+                  ? void studio.run({ op: "tandem", enabled: false })
+                  : void studio.enableTandem(profile.id)
+              }
+            />
+          ) : null}
+          {!thread ? (
+            <Button
+              label={m(msg("Delete reference"))}
+              tone="danger"
+              disabled={busy}
+              onPress={() =>
+                void perform(async () => {
+                  if (
+                    await confirmProfile(
+                      m(msg("Delete reference")),
+                      m(msg("Delete this reference and cancel its pending clones?")),
+                      true,
+                    )
+                  )
+                    await studio.run({ op: "revoke", id: profile.id });
+                })
+              }
+            />
+          ) : null}
+        </View>
+      ))}
+
       {!thread ? (
         <>
           <Button
@@ -273,7 +362,7 @@ function Panel({ environmentId, thread, onClose, name }: Props) {
             onPress={() => void studio.run({ op: "tandem", enabled: !!status && !status.tandem })}
           />
           {label(m(msg("Tandem sends reply text to mini-2. Live audio is never saved.")))}
-          {draft && draft.voice === status?.voice ? (
+          {!status?.selected && draft && draft.voice === status?.voice ? (
             <View key={draft.voice + ":" + draft.version} layout={{ gap: 10 }}>
               <FieldRow
                 label={m(msg("Voice description"))}
@@ -303,7 +392,7 @@ function Panel({ environmentId, thread, onClose, name }: Props) {
               {label(
                 m(
                   msg(
-                    "Private notes for future voice design. Saving them leaves preset speech and Tandem unchanged. Clear all fields and save to erase them.",
+                    "Design starts from these private notes. Saving them leaves preset speech and Tandem unchanged. Clear all fields and save to erase them.",
                   ),
                 ),
               )}
@@ -317,51 +406,152 @@ function Panel({ environmentId, thread, onClose, name }: Props) {
         </>
       ) : voice ? (
         <>
-          {label(m(msg("Speech script")))}
-          {field("", setScript)}
-          <Button
-            label={m(msg("Generate speech"))}
-            disabled={busy || loading || !script.trim() || script.length > 2000}
-            onPress={() =>
-              void studio.run({ op: "generate", key: randomUUID(), thread, text: script, voice })
-            }
-          />
-          {label(m(msg("WAV, M4A or WebM · 25 MB · 10 minutes")))}
-          <Button
-            label={m(msg("Choose audio"))}
-            disabled={recording || loading}
-            onPress={() => void perform(pick)}
-          />
-          <Button
-            label={recording ? m(msg("Stop recording")) : m(msg("Record"))}
-            disabled={loading}
-            onPress={() => void perform(record)}
-          />
-          {source && !recording ? (
+          {status?.designEngines?.length || status?.cloneEngines?.length ? (
+            <View layout={{ flexDirection: "row", gap: 6 }}>
+              <Button
+                label={m(msg("Speak"))}
+                tone={form.mode === "speak" ? "primary" : "secondary"}
+                disabled={busy || recording}
+                onPress={() => void studio.mode("speak")}
+              />
+              {status.designEngines?.length ? (
+                <Button
+                  label={m(msg("Design"))}
+                  tone={designing ? "primary" : "secondary"}
+                  disabled={busy || recording}
+                  onPress={() => void studio.mode("design")}
+                />
+              ) : null}
+              {status.cloneEngines?.length ? (
+                <Button
+                  label={m(msg("Clone"))}
+                  tone={cloning ? "primary" : "secondary"}
+                  disabled={busy || recording}
+                  onPress={() => void studio.mode("clone")}
+                />
+              ) : null}
+            </View>
+          ) : null}
+          {designing
+            ? status?.designEngines?.map((engine) => (
+                <Button
+                  key={engine}
+                  label={engineName(engine)}
+                  tone={studio.engine() === engine ? "primary" : "secondary"}
+                  onPress={() => studio.configure({ engine })}
+                />
+              ))
+            : null}
+          {designing || cloning ? (
             <>
-              {play(source.audio.uri)}
+              {designField("description", m(msg("Voice description")))}
+              {designing ? designField("refinement", m(msg("Refinement"))) : null}
+              {designField("language", m(msg("Language")))}
+              {designField("accent", m(msg("Accent")))}
+              {designing ? (
+                <View layout={{ flexDirection: "row", gap: 6 }}>
+                  {([2, 3] as const).map((takes) => (
+                    <Button
+                      key={takes}
+                      label={String(takes) + " " + m(msg("takes"))}
+                      tone={takes === form.takes ? "primary" : "secondary"}
+                      onPress={() => studio.configure({ takes })}
+                    />
+                  ))}
+                </View>
+              ) : null}
+            </>
+          ) : null}
+          {!cloning ? (
+            <>
+              {label(m(msg("Speech script")))}
+              {field(script, setScript)}
               <Button
-                label={m(msg("Transcribe"))}
-                disabled={loading}
-                onPress={() =>
-                  void perform(async () => {
-                    await studio.upload(randomUUID(), source.bytes);
-                    setSource(undefined);
-                  })
-                }
+                label={designing ? m(msg("Generate takes")) : m(msg("Generate speech"))}
+                disabled={busy || loading || !script.trim() || script.length > 2000}
+                onPress={() => void studio.submit(randomUUID(), script, voice)}
+              />
+            </>
+          ) : null}
+          {(designing || cloning) && status?.cloneEngines?.length ? (
+            <>
+              {label(
+                m(
+                  msg(
+                    "Use a clip up to 30 seconds long. Locked voices stay private until you delete them.",
+                  ),
+                ),
+              )}
+              {designField("name", m(msg("Voice name")))}
+              {status.cloneEngines.map((cloneEngine) => (
+                <Button
+                  key={cloneEngine}
+                  label={engineName(cloneEngine)}
+                  tone={studio.cloneEngine() === cloneEngine ? "primary" : "secondary"}
+                  onPress={() => studio.configure({ cloneEngine })}
+                />
+              ))}
+              {cloning ? (
+                <>
+                  {designField("transcript", m(msg("Reference transcript")))}
+                  {attachments.map((file) => (
+                    <Button
+                      key={file.id}
+                      label={m(msg("Lock attachment")) + " · " + file.name}
+                      disabled={!canLock || !form.transcript.trim()}
+                      onPress={() => void perform(() => lock({ attachment: file.id }))}
+                    />
+                  ))}
+                </>
+              ) : null}
+            </>
+          ) : null}
+          {!designing ? (
+            <>
+              {label(m(msg("WAV, M4A or WebM · 25 MB · 10 minutes")))}
+              <Button
+                label={m(msg("Choose audio"))}
+                disabled={recording || loading}
+                onPress={() => void perform(pick)}
               />
               <Button
-                label={m(msg("Discard"))}
+                label={recording ? m(msg("Stop recording")) : m(msg("Record"))}
                 disabled={loading}
-                onPress={() => setSource(undefined)}
+                onPress={() => void perform(record)}
               />
+              {source && !recording ? (
+                <>
+                  {play(source.audio.uri)}
+                  <Button
+                    label={cloning ? m(msg("Lock as reference")) : m(msg("Transcribe"))}
+                    disabled={loading || (cloning && (!canLock || !form.transcript.trim()))}
+                    onPress={() =>
+                      void perform(async () => {
+                        if (cloning) return lock({ bytes: source.bytes });
+                        await studio.upload(randomUUID(), source.bytes);
+                        setSource(undefined);
+                      })
+                    }
+                  />
+                  <Button
+                    label={m(msg("Discard"))}
+                    disabled={loading}
+                    onPress={() => setSource(undefined)}
+                  />
+                </>
+              ) : null}
             </>
           ) : null}
           {label(m(msg("Jobs & history")))}
           {jobs.map((job) => (
             <View key={job.id} layout={{ gap: 10, padding: 12 }}>
               {label(
-                (job.voice ? presetName(job.voice) : m(msg("Transcript"))) +
+                (job.take ? m(msg("Take")) + " " + job.take + " · " : "") +
+                  (job.engine
+                    ? engineName(job.engine)
+                    : job.voice
+                      ? presetName(job.voice)
+                      : m(msg("Transcript"))) +
                   " · " +
                   job.state +
                   " · " +
@@ -372,6 +562,16 @@ function Panel({ environmentId, thread, onClose, name }: Props) {
                   label={m(msg("Review"))}
                   disabled={loading}
                   onPress={() => void perform(() => open(job))}
+                />
+              ) : null}
+              {designing &&
+              job.kind === "design" &&
+              job.state === "succeeded" &&
+              studio.cloneEngine() ? (
+                <Button
+                  disabled={!canLock}
+                  label={m(msg("Lock as reference"))}
+                  onPress={() => void perform(() => lock({ take: job.id }))}
                 />
               ) : null}
               {review?.job.id === job.id ? (

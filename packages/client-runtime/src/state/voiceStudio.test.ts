@@ -83,3 +83,15 @@ it("keeps the full private brief in settings and out of thread requests", async 
   expect(settings.snapshot().brief).toMatchObject({ ...brief, version: 3, description: refined });
   expect(settings.snapshot().edited).toBeUndefined();
 });
+
+it("carries refinements losslessly and uses an explicitly selected profile for synthesis", async () => {
+  const { designText, speechCommand } = await import("./voiceStudio.ts");
+  expect(designText("Warm, friendly.  ", "10% brisker")).toBe("Warm, friendly.  \n10% brisker");
+  expect(speechCommand("thread", "key", "hello", "af_heart", "profile")).toEqual({
+    op: "clone",
+    thread: "thread",
+    profile: "profile",
+    key: "key",
+    text: "hello",
+  });
+});
