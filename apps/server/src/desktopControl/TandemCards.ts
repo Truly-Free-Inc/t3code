@@ -31,6 +31,7 @@ import type * as TandemSession from "./TandemSession.ts";
 export interface CardSurface {
   readonly show: (card: TandemCard) => Effect.Effect<void, DesktopControlUnavailableError>;
   readonly clear: (cardId: string) => Effect.Effect<void, DesktopControlUnavailableError>;
+  readonly clearInk?: Effect.Effect<void, DesktopControlUnavailableError>;
   readonly events: Stream.Stream<TandemSessionHelperEvent>;
 }
 
@@ -73,6 +74,13 @@ export interface ReaderInput {
 
 const CURSOR: TandemAnchor = { kind: "cursor" };
 const NOTICE = "notice";
+// Protocol 1 can name the whole ink layer as a notice. Its contents never leave the desktop.
+const INK: TandemCard = {
+  id: "desktop-ink",
+  kind: "notice",
+  text: "Desktop highlights and annotations",
+  anchor: CURSOR,
+};
 /** The helper has one reader, so its events carry this id. */
 const READER = "reader";
 
@@ -154,6 +162,10 @@ export const make = Effect.fn("TandemCards.make")(function* (input: {
       const [id] = yield* Ref.get(dirty);
       if (id === undefined) return;
       yield* Ref.update(dirty, (all) => new Set([...all].filter((one) => one !== id)));
+      if (id === INK.id) {
+        yield* (surface.clearInk ?? Effect.void).pipe(Effect.ignore);
+        continue;
+      }
       const card = yield* cardById(id);
       yield* (card === undefined ? surface.clear(id) : surface.show(card)).pipe(Effect.ignore);
     }
@@ -189,11 +201,13 @@ export const make = Effect.fn("TandemCards.make")(function* (input: {
   });
   const clearWhere = Effect.fn("TandemCards.clearWhere")(function* (
     matches: (card: TandemCard, covered: boolean) => boolean,
+    clearInk = false,
   ) {
     const removed = yield* SubscriptionRef.modifySome(cards, (all) => {
-      const ids: Array<string> = [];
+      // A batch may still be drawing when the user asks. Clear even before its first event arrives.
+      const ids: Array<string> = clearInk && surface.clearInk !== undefined ? [INK.id] : [];
       for (const { card, covered } of all.values()) {
-        if (matches(card, covered)) ids.push(card.id);
+        if (card.id !== INK.id && matches(card, covered)) ids.push(card.id);
       }
       if (ids.length === 0) return [ids, Option.none()];
       const left = new Map(all);
@@ -215,9 +229,9 @@ export const make = Effect.fn("TandemCards.make")(function* (input: {
       Stream.changesWith(sameCards),
     ),
     clearDismissible: (cardIds) =>
-      cardIds !== undefined && cardIds.length > 0
-        ? clearWhere(({ id }) => cardIds.includes(id))
-        : clearWhere(({ kind }, covered) => !covered && kind !== "approval"),
+      cardIds?.length
+        ? clearWhere(({ id }) => cardIds.includes(id), cardIds.includes(INK.id))
+        : clearWhere(({ kind }, covered) => !covered && kind !== "approval", true),
   };
   yield* session.attachCards?.(sessionCards) ?? Effect.void;
 
@@ -370,9 +384,18 @@ export const make = Effect.fn("TandemCards.make")(function* (input: {
     if (input.shown !== undefined) yield* input.shown(approval.id, event.approvalVersion);
   });
   yield* surface.events.pipe(
-    Stream.runForEach((event) =>
-      event.event === "card-target" ? onTarget(event) : onShown(event),
-    ),
+    Stream.runForEach((event) => {
+      if (event.event === "clear-overlays") return sessionCards.clearDismissible();
+      if (event.event === "ink-visibility") {
+        if (!event.visible) return Effect.asVoid(forget(INK.id));
+        return SubscriptionRef.update(cards, (all) =>
+          all.has(INK.id)
+            ? all
+            : new Map(all).set(INK.id, { card: INK, covered: false, otherAccount: false }),
+        );
+      }
+      return event.event === "card-target" ? onTarget(event) : onShown(event);
+    }),
     Effect.forkScoped,
   );
 

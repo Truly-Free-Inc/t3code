@@ -148,7 +148,10 @@ final class TandemCards {
     pointerHover.addObserver { [weak self] in self?.pointerMoved(to: $0) }
     let center = NSWorkspace.shared.notificationCenter
     for name in [NSWorkspace.activeSpaceDidChangeNotification, NSWorkspace.didActivateApplicationNotification] {
-      center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+      center.addObserver(forName: name, object: nil, queue: .main) { [weak self] notification in
+        if let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication {
+          inkEngine.activated(app.processIdentifier)
+        }
         self?.look()
         self?.checkWork(after: 0.1)
       }
@@ -285,9 +288,9 @@ final class TandemCards {
     if card.windowId == nil { checkWork(after: 0, placing: card.id) } else { look() }
   }
 
-  /// Follows what is anchored and nothing else: no timer runs without a card beside a window.
-  private func watch() {
-    let ids = Set(cards.filter { !$0.released }.compactMap(\.windowId))
+  /// Cards and ink share one set of WindowServer notices and one idle check for occlusion.
+  func watch() {
+    let ids = inkEngine.windowIDs.union(cards.filter { !$0.released }.compactMap(\.windowId))
     notices.watch(ids)
     if ids.isEmpty {
       timer?.invalidate()
@@ -300,7 +303,7 @@ final class TandemCards {
       RunLoop.main.add(every, forMode: .common)
       timer = every
     }
-    let needsMonitor = cards.contains { !$0.released && ($0.windowId != nil || !$0.isPinnedInPlace) }
+    let needsMonitor = !ids.isEmpty || cards.contains { !$0.released && !$0.isPinnedInPlace }
     if !needsMonitor {
       monitor.map(NSEvent.removeMonitor)
       monitor = nil
@@ -311,6 +314,7 @@ final class TandemCards {
         guard let self else { return }
         switch event.type {
         case .scrollWheel:
+          inkEngine.scrolled(event)
           self.scrolled(at: pointer.userLocation)
           self.readEveryFrame()
         case .leftMouseDragged: self.readEveryFrame()
@@ -325,7 +329,8 @@ final class TandemCards {
   /// Looks at every target once, off the main thread.
   private func look() {
     let following = cards.filter { $0.windowId != nil && !$0.released && ![.closed, .crashed].contains($0.state) }
-    guard !following.isEmpty else { return }
+    let inkRevision = inkEngine.windowIDs.isEmpty ? nil : inkEngine.revision
+    guard !following.isEmpty || inkRevision != nil else { return }
     if looking {
       lookAgain = true
       return
@@ -334,6 +339,11 @@ final class TandemCards {
     let asked = following.map { (card: $0, round: $0.round, look: reader(of: $0)) }
     reading.async { [weak self] in
       let windows = listedWindows()
+      if let inkRevision {
+        DispatchQueue.main.async {
+          if inkRevision == inkEngine.revision { inkEngine.observe(windows) }
+        }
+      }
       let answers = asked.map { ($0.card, $0.round, $0.look(windows)) }
       let app = answers.map { NSRunningApplication(processIdentifier: $0.2.pid) }
       DispatchQueue.main.async {
@@ -444,11 +454,13 @@ final class TandemCards {
   /// WindowServer says a watched window moved or changed.
   func windowChanged(_ id: CGWindowID, moved: Bool) {
     let following = cards.filter { $0.windowId == id && $0.found && !$0.released }
-    guard !following.isEmpty else { return }
+    let ink = inkEngine.windowIDs.contains(id)
+    guard !following.isEmpty || ink else { return }
     guard moved, let window = describedWindow(id) else {
       look()
       return readEveryFrame()
     }
+    if ink { inkEngine.moved(window) }
     for card in following {
       card.window = window.bounds
       card.windowMoved = CACurrentMediaTime()

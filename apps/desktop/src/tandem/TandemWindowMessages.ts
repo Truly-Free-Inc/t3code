@@ -11,7 +11,6 @@ export interface TandemCardFace {
     readonly text: string;
     readonly look: "heading" | "body" | "note";
   }>;
-  readonly asking: boolean;
 }
 
 /** From the main process to a Tandem window. Words arrive translated. */
@@ -22,7 +21,6 @@ export type TandemWindowUpdate =
       readonly mic: "open" | "waiting" | "crossed";
       readonly words: string;
       readonly dimmed: boolean;
-      readonly asking: boolean;
       readonly hearing: boolean;
       readonly onCall: boolean;
       readonly stopLabel: string;

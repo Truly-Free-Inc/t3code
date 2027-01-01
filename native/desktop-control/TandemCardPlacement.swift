@@ -161,3 +161,28 @@ func isCovered(_ target: CGRect, of window: CGWindowID, by windows: [ListedWindo
 func isScrolledAway(_ target: CGRect, from view: CGRect) -> Bool {
   target.width <= 1 || target.height <= 1 || !view.contains(CGPoint(x: target.midX, y: target.midY))
 }
+
+/// The frontmost ordinary window at a point, leaving out Tandem's own.
+func windowUnder(_ point: CGPoint, in windows: [ListedWindow], own: pid_t) -> ListedWindow? {
+  windows.first {
+    $0.pid != own && (0..<20).contains($0.layer) && $0.alpha > 0.1 && $0.bounds.contains(point)
+  }
+}
+
+struct InkAnchor {
+  let window: ListedWindow
+  let point: CGPoint
+
+  func moved(to next: ListedWindow, scroll: CGPoint = .zero) -> InkAnchor? {
+    guard window.id == next.id, window.pid == next.pid else { return nil }
+    let target = CGPoint(
+      x: point.x + next.bounds.minX - window.bounds.minX + scroll.x,
+      y: point.y + next.bounds.minY - window.bounds.minY + scroll.y)
+    guard next.bounds.contains(target) else { return nil }
+    return InkAnchor(window: next, point: target)
+  }
+
+  func visible(in windows: [ListedWindow], own: pid_t) -> Bool {
+    windowUnder(point, in: windows, own: own)?.id == window.id
+  }
+}

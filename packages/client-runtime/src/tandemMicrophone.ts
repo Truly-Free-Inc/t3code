@@ -144,6 +144,13 @@ export class TandemMicrophone {
     else this.start();
   }
 
+  /** Hiding also cancels capture during the second Control press, before listening starts. */
+  mute() {
+    if (this.isLocked) this.afterLock = "off";
+    if (this.talk === "armed") this.letGo();
+    if (this.on) this.stop();
+  }
+
   listen(on: boolean, sleeping = false) {
     if (this.isLocked) {
       if (this.afterLock !== "off")
@@ -366,8 +373,9 @@ export class TandemMicrophone {
 
   private stop() {
     this.shut();
-    this.ports.chime("end");
     this.report();
+    // Silencing the reply also stops queued sounds, so play the end chime afterwards.
+    this.ports.chime("end");
   }
 
   private open() {

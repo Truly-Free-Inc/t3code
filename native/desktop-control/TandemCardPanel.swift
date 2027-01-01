@@ -82,7 +82,7 @@ final class TandemCardPanel: TandemSurface {
       return label
     }
     size = CGSize(width: width + pad.width * 2, height: y - 5 + pad.height)
-    card.rim = content.approval == nil ? .outlined : .asking
+    card.rim = .outlined
     move(to: CGRect(origin: frame.origin, size: size))
     card.needsLayout = true
     card.layoutSubtreeIfNeeded()

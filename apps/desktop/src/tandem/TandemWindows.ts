@@ -4,6 +4,7 @@ import {
   TANDEM_PILL_SIZE,
   tandemPillFace,
   tandemPillFrame,
+  tandemPillNeedsAttention,
   type TandemPillPlace,
   type TandemPillState,
 } from "@t3tools/client-runtime/tandem-pill";
@@ -30,6 +31,8 @@ const COMPOSER = { width: 429, height: 44, padding: 18 } as const;
 const READER = { width: 460, minHeight: 140, maxHeight: 420, chrome: 40 + 4, margin: 20 } as const;
 const READER_CARD = "reader";
 const DOUBLE_CLICK_MS = 500;
+
+type SetTrayAction = (show: (() => void) | undefined) => void;
 
 const OFF: TandemPillState = {
   listening: false,
@@ -73,6 +76,7 @@ export class TandemWindows {
   private composer: TandemWindow | undefined;
   private cards: TandemCardsWindow | undefined;
   private reader: { readonly page: TandemWindow; text: string; placed: boolean } | undefined;
+  private hiddenByUser = false;
   private state = OFF;
   private place: TandemPillPlace | null = null;
   /** The display the pill is on. */
@@ -90,6 +94,7 @@ export class TandemWindows {
   private typing: TandemWindow | undefined;
   private readonly voice: TandemVoiceWindow;
   private readonly microphone: TandemMicrophone;
+  private readonly setTrayAction: SetTrayAction | undefined;
   private readonly onDisplays = () => {
     this.movePill();
     this.cards?.settle();
@@ -105,7 +110,9 @@ export class TandemWindows {
     create: CreateTandemWindow,
     preloads: { readonly view: string; readonly voice: string },
     emit: (event: TandemSurfaceEvent) => void,
+    setTrayAction?: SetTrayAction,
   ) {
+    this.setTrayAction = setTrayAction;
     this.platform = platform;
     this.create = create;
     this.preload = preloads.view;
@@ -137,6 +144,7 @@ export class TandemWindows {
           anchor: { kind: "cursor" },
         }),
       changed: (face) => {
+        if (this.state.listening && !face.listening) this.voice.hush("stop");
         if (this.on) this.update(face);
       },
     });
@@ -203,7 +211,10 @@ export class TandemWindows {
         this.microphone.localWords(op.stream, op.text, op.done, op.audioMs);
         return DONE;
       case "play":
-        this.voice.play(op.pcm, op.rate, op.first, op.turn);
+        // A first chunk can still be in flight when the user mutes. Previews while off have no turn.
+        if (op.turn === undefined || this.microphone.isOn) {
+          this.voice.play(op.pcm, op.rate, op.first, op.turn);
+        }
         return DONE;
       case "reply-end":
         this.voice.endReply(op.turn, op.cut);
@@ -259,6 +270,7 @@ export class TandemWindows {
   private end() {
     if (!this.on && this.pill === undefined) return;
     this.on = false;
+    this.setHidden(false);
     this.microphone.end();
     this.voice.destroy();
     Electron.screen.removeListener("display-added", this.onDisplays);
@@ -291,6 +303,9 @@ export class TandemWindows {
       onMessage,
       onGone,
     );
+    if (view === "pill") {
+      page.window.webContents.on("context-menu", () => this.pillMenu(page));
+    }
     if (takesKeyboard) this.keyboard?.watch(page.window);
     if (this.pointerIsAgents) page.window.setIgnoreMouseEvents(true);
     return page;
@@ -328,8 +343,48 @@ export class TandemWindows {
 
   // The pill.
 
+  private pillMenu(page: TandemWindow) {
+    Electron.Menu.buildFromTemplate([
+      {
+        label: m(msg("Hide Tandem")),
+        click: () => {
+          if (this.pill !== page || this.composing) return;
+          if (!this.microphone.isOn) this.voice.hush("stop");
+          this.microphone.mute();
+          this.setHidden(true);
+          page.hide();
+        },
+      },
+      {
+        label: m(msg("Clear On-Screen Overlays")),
+        click: () => {
+          if (this.pill !== page) return;
+          this.cards?.clear("problem");
+          this.emit({ event: "clear-overlays" });
+        },
+      },
+    ]).popup({ window: page.window });
+  }
+
+  private setHidden(hidden: boolean) {
+    if (this.hiddenByUser === hidden) return;
+    this.hiddenByUser = hidden;
+    this.setTrayAction?.(hidden ? this.restorePill : undefined);
+  }
+
+  private readonly restorePill = () => {
+    if (!this.hiddenByUser) return;
+    this.setHidden(false);
+    this.showPill();
+  };
+
   private update(change: Partial<TandemPillState>) {
-    this.state = { ...this.state, ...change };
+    const before = this.state;
+    this.state = { ...before, ...change };
+    if (this.hiddenByUser) {
+      if (!tandemPillNeedsAttention(before, this.state)) return;
+      this.setHidden(false);
+    }
     if (this.composing) this.drawPill();
     else this.showPill();
   }
@@ -451,6 +506,7 @@ export class TandemWindows {
 
   private compose() {
     if (!this.on) return;
+    this.setHidden(false);
     this.composer ??= this.openComposer();
     const page = this.composer;
     this.keyboard?.remember();

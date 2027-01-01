@@ -275,6 +275,7 @@ export type TandemTargetState = typeof TandemTargetState.Type;
 /** Server to helper, on its request lane. `cancel-act` must be read while an `act` runs. */
 export const TandemSessionHelperOp = Schema.Union([
   Schema.Struct({ op: Schema.Literal("card"), card: TandemCard }),
+  Schema.Struct({ op: Schema.Literal("ink-clear") }),
   Schema.Struct({ op: Schema.Literal("card-clear"), cardId: Schema.String }),
   Schema.Struct({ op: Schema.Literal("cancel-act"), reason: Schema.String }),
 ]);
@@ -294,6 +295,8 @@ export const TandemReplyOver = Schema.Struct({
 export type TandemReplyOver = typeof TandemReplyOver.Type;
 
 export const TandemSessionHelperEvent = Schema.Union([
+  Schema.Struct({ event: Schema.Literal("clear-overlays") }),
+  Schema.Struct({ event: Schema.Literal("ink-visibility"), visible: Schema.Boolean }),
   /** A card, or a new version of an approval, is on screen. */
   Schema.Struct({
     event: Schema.Literal("card-shown"),
@@ -310,3 +313,29 @@ export const TandemSessionHelperEvent = Schema.Union([
   }),
 ]);
 export type TandemSessionHelperEvent = typeof TandemSessionHelperEvent.Type;
+
+/** Local diagnosis. Neither evidence nor the repair brief has a free-text field. */
+export const TandemHealthAnomaly = Schema.Literals([
+  "helper-crash",
+  "helper-loop",
+  "microphone-rebuild",
+  "dropped-buffers",
+  "duplicate-launch",
+  "repeat-reply",
+  "ignore-only",
+  "call-drop",
+]);
+export const TandemHealthReport = Schema.Struct({
+  anomalies: Schema.Array(TandemHealthAnomaly),
+  bubbleExits: Schema.Int,
+});
+export type TandemHealthReport = typeof TandemHealthReport.Type;
+export const TandemSelfDiagnoseInput = Schema.Struct({
+  repair: Schema.optionalKey(Schema.Boolean),
+});
+export const TandemSelfDiagnoseResult = Schema.Struct({
+  report: TandemHealthReport,
+  breaker: Schema.Literals(["ready", "running", "cooldown", "halted"]),
+  failures: Schema.Int,
+  launched: Schema.Boolean,
+});

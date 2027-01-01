@@ -527,6 +527,7 @@ const THREAD_ONLY = new Set<unknown>([
   McpInvocationContext.ownerThreadsWhileTandemRoutinesOn,
   McpInvocationContext.ownerThreadsWithTandemActor,
   McpInvocationContext.ownerThreadsWhileTandemLiveSessionOn,
+  McpInvocationContext.tandemRepairOwner,
   McpInvocationContext.ownerThreadsWhileProblemReportsOn,
   McpInvocationContext.threadsWhileStudioOn,
   McpInvocationContext.threadsWhileDesignCatalogOn,

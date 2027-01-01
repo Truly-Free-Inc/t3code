@@ -40,6 +40,27 @@ it.effect("gives the fallback current cards and carries out its targeted clear",
   }).pipe(Effect.scoped),
 );
 
+it.effect.each([{}, { cardIds: [] }])(
+  "clears ink alone through the fallback with %o",
+  (selection) =>
+    Effect.gen(function* () {
+      const { session, decide, packet } = yield* makeSession();
+      const cleared = yield* Queue.unbounded<void>();
+      const cards = yield* attachCards(session, {
+        events: Stream.make({ event: "ink-visibility", visible: true }),
+        clearInk: Queue.offer(cleared, undefined).pipe(Effect.asVoid),
+      });
+      yield* Effect.yieldNow;
+      yield* session.hear(said("clear the screen", true));
+      assert.deepStrictEqual((yield* packet)?.cards, [
+        { id: "desktop-ink", kind: "notice", text: "Desktop highlights and annotations" },
+      ]);
+      yield* decide({ actions: [{ kind: "clear_cards", ...selection }] });
+      yield* Queue.take(cleared);
+      assert.deepStrictEqual(yield* cards.visible, []);
+    }).pipe(Effect.scoped),
+);
+
 it.effect.each([
   { choice: "addition" as const, restart: false },
   { choice: "conflict" as const, restart: true },

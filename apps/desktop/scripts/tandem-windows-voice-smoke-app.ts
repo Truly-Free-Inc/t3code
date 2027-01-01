@@ -212,7 +212,18 @@ async function main() {
   );
   tandem.handle({ op: "listening", on: true, sleeping: false });
 
+  tandem.handle({ op: "play", pcm: piece, rate: 24_000, first: true, turn: 4 });
   tandem.handle({ op: "call", line: { microphone: "off" } });
+  await until("mic off interrupts the current reply", () =>
+    events.some(
+      (event) => event.event === "reply-over" && event.turn === 4 && event.cut === "stop",
+    ),
+  );
+  tandem.handle({ op: "play", pcm: piece, rate: 24_000, first: true, turn: 5 });
+  tandem.handle({ op: "reply-end", turn: 5, cut: true });
+  await until("a late reply is acknowledged without starting", () =>
+    events.some((event) => event.event === "reply-over" && event.turn === 5 && !event.cut),
+  );
   await quiet("off, nothing is sent", first);
   check("the call knows the microphone closed", micFrames(first).at(-1) === "closed");
 

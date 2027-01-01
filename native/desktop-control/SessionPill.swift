@@ -20,6 +20,8 @@ struct SessionPillState: Equatable {
   var toGoogle = false
   var status = ""
 
+  var rim: Rim { failed ? .error : .outlined }
+
   var mark: Mark {
     if working || asking { return .stop }
     if sleeping { return .moon }
@@ -52,5 +54,20 @@ struct HearingGate {
   mutating func hears(_ level: Double, at now: TimeInterval) -> Bool {
     if level > Self.loud { lastLoud = now }
     return now - lastLoud < Self.hold
+  }
+}
+
+enum Rim { case plain, outlined, focused, listening, error }
+
+struct PillVisibility {
+  var hiddenByUser = false
+
+  // A status refresh within the same turn must not undo Hide Tandem.
+  mutating func activityChanged(from previous: Bool, to current: Bool) {
+    if current && !previous { hiddenByUser = false }
+  }
+
+  func shouldRestore(_ state: SessionPillState, sessionVoice: Bool, composing: Bool, hasAnswer: Bool) -> Bool {
+    !hiddenByUser && (composing || state.working || state.listening || sessionVoice || hasAnswer)
   }
 }

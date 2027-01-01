@@ -57,11 +57,13 @@ const makeCards = Effect.gen(function* () {
   const news: Array<string> = [];
   const seen: Array<string> = [];
   const declined = yield* Queue.unbounded<string>();
+  const inkClears = yield* Queue.unbounded<void>();
   const cards = yield* TandemCards.make({
     surface: {
       show: (card) => Queue.offer(sent, card).pipe(Effect.asVoid),
       clear: (cleared) => Queue.offer(sent, { cleared }).pipe(Effect.asVoid),
       events: Stream.fromQueue(events),
+      clearInk: Queue.offer(inkClears, undefined).pipe(Effect.asVoid),
     },
     session: {
       on: Effect.succeed(true),
@@ -82,7 +84,19 @@ const makeCards = Effect.gen(function* () {
       at: 1,
       ...(version === undefined ? {} : { approvalVersion: version }),
     });
-  return { cards, sent, board, news, seen, declined, target, shown, next: Queue.take(sent) };
+  return {
+    cards,
+    sent,
+    inkClears,
+    events,
+    board,
+    news,
+    seen,
+    declined,
+    target,
+    shown,
+    next: Queue.take(sent),
+  };
 });
 
 const pressedSend = {
@@ -109,9 +123,31 @@ it.effect("reports only changes to the words and identities of cards, including 
   }).pipe(Effect.scoped),
 );
 
+it.effect("keeps ink through targeted clears and subject changes and clears it by its own id", () =>
+  Effect.gen(function* () {
+    const { cards, events, inkClears, next } = yield* makeCards;
+    yield* Queue.offer(events, { event: "ink-visibility", visible: true });
+    yield* cards.notice("Ready");
+    yield* next;
+    yield* cards.clearDismissible(["notice"]);
+    yield* next;
+    yield* cards.subjectChanged;
+    assert.deepStrictEqual(
+      (yield* cards.forCall).map(({ id }) => id),
+      ["desktop-ink"],
+    );
+    assert.strictEqual(yield* Queue.size(inkClears), 0);
+    yield* cards.accountChanged;
+    assert.deepStrictEqual(yield* cards.forCall, []);
+    yield* cards.clearDismissible(["desktop-ink"]);
+    yield* Queue.take(inkClears);
+    assert.deepStrictEqual(yield* cards.visible, []);
+  }).pipe(Effect.scoped),
+);
+
 it.effect("clears exact ids or all dismissible cards while preserving a pending approval", () =>
   Effect.gen(function* () {
-    const { cards, board, next } = yield* makeCards;
+    const { cards, board, next, inkClears, events } = yield* makeCards;
     yield* SubscriptionRef.set(board, boardOf(2, [bubble({ ...ready, approval: APPROVAL })]));
     yield* next;
     yield* cards.answer("Ready", THREAD);
@@ -135,6 +171,7 @@ it.effect("clears exact ids or all dismissible cards while preserving a pending 
     );
     yield* Queue.take(changes);
     yield* cards.clearDismissible([]);
+    yield* Queue.take(inkClears);
     assert.deepStrictEqual(yield* Queue.take(changes), yield* cards.visible);
     assert.deepStrictEqual(yield* next, { cleared: "notice" });
     for (const cleared of ["status", "transcript", "board", "answer"]) {
@@ -143,6 +180,15 @@ it.effect("clears exact ids or all dismissible cards while preserving a pending 
     assert.deepStrictEqual(yield* cards.visible, [
       { id: "approval:b1", kind: "approval", bubbleId: "b1", text: "" },
     ]);
+    yield* cards.notice("Dismiss from the pill");
+    yield* next;
+    yield* Queue.offer(events, { event: "clear-overlays" });
+    yield* Queue.take(inkClears);
+    assert.deepStrictEqual(yield* next, { cleared: "notice" });
+    assert.deepStrictEqual(
+      (yield* cards.visible).map(({ id }) => id),
+      ["approval:b1"],
+    );
     yield* cards.clearDismissible(["approval:b1"]);
     assert.deepStrictEqual(yield* next, { cleared: "approval:b1" });
     assert.deepStrictEqual(yield* cards.visible, []);
