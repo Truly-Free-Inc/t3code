@@ -11,10 +11,12 @@ import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
 import {
+  VoiceBrief,
   VoiceError,
   VoiceStatus,
   VoiceJobs,
   type VoiceCommand,
+  type VoiceAgentResult,
   type VoiceResult,
 } from "@t3tools/contracts/voiceStudio";
 import * as Config from "effect/Config";
@@ -77,7 +79,7 @@ export class VoiceStudio extends Context.Service<
       thread: string,
       providerSession: string,
       command: AgentCommand,
-    ) => Effect.Effect<VoiceResult, VoiceError>;
+    ) => Effect.Effect<VoiceAgentResult, VoiceError>;
     media: (
       request: Request.HttpServerRequest,
     ) => Effect.Effect<Uint8Array, VoiceError, SessionStore>;
@@ -199,7 +201,10 @@ const make = Effect.gen(function* () {
     if (!allowedVoiceSession(pilot, account, session.sessionId, session.subject))
       return yield* refused();
     if (
-      (input.op === "preferences" || input.op === "tandem") &&
+      (input.op === "preferences" ||
+        input.op === "tandem" ||
+        input.op === "saveBrief" ||
+        input.op === "readBrief") &&
       !session.scopes.includes(AuthSettingsWriteScope)
     )
       return yield* refused();
@@ -212,6 +217,9 @@ const make = Effect.gen(function* () {
     switch (input.op) {
       case "status":
         return yield* status(generation);
+      case "readBrief":
+      case "saveBrief":
+        return yield* send(input, generation, VoiceBrief);
       case "preferences":
         return { ...(yield* send(input, generation, VoiceStatus)), tandem: linked };
       case "tandem": {

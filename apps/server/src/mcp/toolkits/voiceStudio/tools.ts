@@ -3,7 +3,7 @@ import {
   VoiceError,
   VoicePreset,
   VoiceScript,
-  VoiceResult,
+  VoiceAgentResult,
   VoiceStatus,
 } from "@t3tools/contracts/voiceStudio";
 import * as Effect from "effect/Effect";
@@ -29,7 +29,7 @@ const catalog = Schema.Struct({
   live: Schema.Boolean,
 });
 const presets = Schema.Struct({ presets: Schema.Array(VoicePreset), selected: VoicePreset });
-const resultSchema = Schema.Union([VoiceResult, catalog, presets]);
+const resultSchema = Schema.Union([VoiceAgentResult, catalog, presets]);
 const make = <Name extends string, F extends Schema.Top>(
   name: Name,
   description: string,

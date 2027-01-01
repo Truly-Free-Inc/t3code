@@ -61,7 +61,11 @@ function Panel({ environmentId, thread, onClose, name }: Props) {
       platformFetch,
     ),
   );
-  const { status, jobs, busy, error } = useSyncExternalStore(studio.subscribe, studio.snapshot);
+  const { status, jobs, busy, error, brief, edited } = useSyncExternalStore(
+    studio.subscribe,
+    studio.snapshot,
+  );
+  const draft = edited ?? brief;
   const [script, setScript] = useState("");
   const [transcript, setTranscript] = useState("");
   const [override, setOverride] = useState<VoicePreset>();
@@ -241,14 +245,14 @@ function Panel({ environmentId, thread, onClose, name }: Props) {
       {notice ? label(notice) : null}
       <Button
         label={m(msg("Refresh"))}
-        disabled={busy || loading}
+        disabled={busy || loading || !!edited}
         onPress={() => void studio.run({ op: "status" })}
       />
       {status?.voices.map((v) => (
         <Button
           key={v}
           label={presetName(v)}
-          disabled={busy}
+          disabled={busy || !!edited}
           tone={voice === v ? "primary" : "secondary"}
           onPress={() =>
             thread
@@ -269,6 +273,47 @@ function Panel({ environmentId, thread, onClose, name }: Props) {
             onPress={() => void studio.run({ op: "tandem", enabled: !!status && !status.tandem })}
           />
           {label(m(msg("Tandem sends reply text to mini-2. Live audio is never saved.")))}
+          {draft && draft.voice === status?.voice ? (
+            <View key={draft.voice + ":" + draft.version} layout={{ gap: 10 }}>
+              <FieldRow
+                label={m(msg("Voice description"))}
+                defaultValue={draft.description}
+                multiline={true}
+                maxLength={16384}
+                disabled={busy}
+                onChange={(value) => studio.editBrief("description", value)}
+              />
+              <FieldRow
+                label={m(msg("Language"))}
+                defaultValue={draft.language}
+                multiline={false}
+                maxLength={256}
+                disabled={busy}
+                onChange={(value) => studio.editBrief("language", value)}
+              />
+              <FieldRow
+                label={m(msg("Accent"))}
+                defaultValue={draft.accent}
+                multiline={false}
+                maxLength={1024}
+                disabled={busy}
+                onChange={(value) => studio.editBrief("accent", value)}
+              />
+
+              {label(
+                m(
+                  msg(
+                    "Private notes for future voice design. Saving them leaves preset speech and Tandem unchanged. Clear all fields and save to erase them.",
+                  ),
+                ),
+              )}
+              <Button
+                label={m(msg("Save description"))}
+                disabled={!edited || busy}
+                onPress={() => void studio.run({ ...draft, op: "saveBrief" })}
+              />
+            </View>
+          ) : null}
         </>
       ) : voice ? (
         <>

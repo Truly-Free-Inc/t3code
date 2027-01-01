@@ -1,5 +1,6 @@
 import { mSource, msg } from "gt-i18n";
 import type {
+  VoiceBrief,
   VoiceCommand,
   VoiceJob,
   VoiceResult,
@@ -10,6 +11,8 @@ import { resolveAssetUrl } from "./assets.ts";
 type Status = Extract<VoiceResult, { release: string }>;
 export type VoiceState = {
   status?: Status | undefined;
+  brief?: VoiceBrief | undefined;
+  edited?: VoiceBrief | undefined;
   jobs: readonly VoiceJob[];
   busy: boolean;
   error?: string | undefined;
@@ -43,13 +46,20 @@ export function voiceSession(
       const result = await request(input);
       if (revision !== version) return;
       if ("jobs" in result) update({ jobs: result.jobs });
-      if ("voice" in result) update({ status: result });
-      else if ("tandem" in result && state.status)
+      if ("description" in result) update({ brief: result, edited: undefined });
+      else if ("voice" in result) {
+        update({ status: result });
+        if (!thread && (input.op === "status" || input.op === "preferences")) {
+          await run({ op: "readBrief", voice: result.voice });
+        }
+      } else if ("tandem" in result && state.status)
         update({ status: { ...state.status, tandem: result.tandem } });
       if (input.op === "status" && thread) await run({ op: "list", thread });
     } catch (error) {
       if (revision === version)
         update({
+          brief: undefined,
+          edited: undefined,
           status: undefined,
           jobs: [],
           error: error instanceof Error ? error.message : mSource(msg("Voice Studio unavailable")),
@@ -86,6 +96,10 @@ export function voiceSession(
   }
   return {
     run,
+    editBrief(field: "description" | "language" | "accent", value: string) {
+      const brief = state.edited ?? state.brief;
+      if (brief) update({ edited: { ...brief, [field]: value } });
+    },
     snapshot: () => state,
     subscribe: (notify: () => void) => {
       listeners.add(notify);

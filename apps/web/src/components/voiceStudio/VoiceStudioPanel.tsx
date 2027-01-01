@@ -47,7 +47,11 @@ function Connected({ environmentId, threadRef, base }: Props & { base: string })
       threadRef?.threadId,
     ),
   );
-  const { status, busy, jobs, error } = useSyncExternalStore(studio.subscribe, studio.snapshot);
+  const { status, busy, jobs, error, brief, edited } = useSyncExternalStore(
+    studio.subscribe,
+    studio.snapshot,
+  );
+  const draft = edited ?? brief;
   const [override, setOverride] = useState<VoicePreset>();
   const voice = override ?? status?.voice;
   return (
@@ -60,7 +64,7 @@ function Connected({ environmentId, threadRef, base }: Props & { base: string })
         <Button
           variant="outline"
           size="sm"
-          disabled={busy}
+          disabled={busy || !!edited}
           onClick={() => void studio.run({ op: "status" })}
         >
           {busy ? gt`Updating…` : gt`Refresh`}
@@ -83,7 +87,7 @@ function Connected({ environmentId, threadRef, base }: Props & { base: string })
                   key={v}
                   aria-pressed={voice === v}
                   variant={voice === v ? "default" : "outline"}
-                  disabled={busy}
+                  disabled={busy || !!edited}
                   onClick={() =>
                     threadRef
                       ? setOverride(v)
@@ -119,6 +123,47 @@ function Connected({ environmentId, threadRef, base }: Props & { base: string })
                   ? gt`Tandem sends reply text to mini-2 through TruSphere. Audio is never saved. Automatic replies and Gemini Live stay unchanged.`
                   : gt`Live speech has not been approved for this release.`}
               </p>
+              {draft && draft.voice === status.voice ? (
+                <fieldset className="grid gap-3 border-t pt-3" disabled={busy}>
+                  <label className="grid gap-1.5">
+                    <strong>{gt`Voice description`}</strong>
+                    <Textarea
+                      className="min-h-28"
+                      maxLength={16384}
+                      value={draft.description}
+                      placeholder={gt`Warm, grounded, conversational. Crisp diction and an unhurried pace.`}
+                      onChange={(event) =>
+                        studio.editBrief("description", event.currentTarget.value)
+                      }
+                    />
+                  </label>
+                  <label className="grid gap-1.5">
+                    {gt`Language`}
+                    <Textarea
+                      rows={1}
+                      maxLength={256}
+                      value={draft.language}
+                      placeholder={gt`English`}
+                      onChange={(event) => studio.editBrief("language", event.currentTarget.value)}
+                    />
+                  </label>
+                  <label className="grid gap-1.5">
+                    {gt`Accent`}
+                    <Textarea
+                      rows={1}
+                      maxLength={1024}
+                      value={draft.accent}
+                      placeholder={gt`General American`}
+                      onChange={(event) => studio.editBrief("accent", event.currentTarget.value)}
+                    />
+                  </label>
+                  <p className="text-muted-foreground text-xs">{gt`Private notes for future voice design. Saving them leaves preset speech and Tandem unchanged. Clear all fields and save to erase them.`}</p>
+                  <Button
+                    disabled={!edited || busy}
+                    onClick={() => void studio.run({ ...draft, op: "saveBrief" })}
+                  >{gt`Save description`}</Button>
+                </fieldset>
+              ) : null}
               <p className="text-muted-foreground text-xs">
                 {gt`Release`} {status.release.slice(0, 12)}
               </p>
