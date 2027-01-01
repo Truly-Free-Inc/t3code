@@ -384,6 +384,7 @@ import * as TeamRelayPeople from "./teamRelay/TeamRelayPeople.ts";
 import * as PingHuddle from "./teamRelay/ping/PingHuddle.ts";
 import * as PingLinkPreviews from "./teamRelay/ping/PingLinkPreviews.ts";
 import * as PingWebhooks from "./teamRelay/ping/PingWebhooks.ts";
+import { makeNotificationFeed } from "./NotificationFeed.ts";
 import * as PingInbox from "./teamRelay/ping/PingInbox.ts";
 import * as PingState from "./teamRelay/ping/PingState.ts";
 import * as PingSummaries from "./teamRelay/ping/PingSummaries.ts";
@@ -3761,6 +3762,7 @@ const layerWsRpc = (
         const deviceService = yield* DeviceService.DeviceService;
         const orchestrationEngine = yield* Orchestrator.OrchestratorV2;
         const random = yield* SecureRandom.SecureRandom;
+        const notifications = yield* makeNotificationFeed;
         const inboxPages = yield* PingInbox.make(
           teamRelayChat,
           pingState,
@@ -4044,7 +4046,8 @@ const layerWsRpc = (
                     : Effect.succeed(event),
                 ),
               ),
-          [WS_METHODS.teamRelayChatAction]: (action) => teamRelayChat.act(action),
+          [WS_METHODS.teamRelayChatAction]: (action) =>
+            teamRelayChat.act(action).pipe(Effect.tap(() => notifications.onChatAction(action))),
           [WS_METHODS.teamRelayThreadSharing]: (input) =>
             Effect.all(
               [
@@ -4070,8 +4073,24 @@ const layerWsRpc = (
           [WS_METHODS.teamRelayPingState]: () => pingState.changes,
           [WS_METHODS.teamRelayPingStateUpdate]: (input) => pingState.update(input),
           [WS_METHODS.teamRelayHuddles]: () => pingHuddle.huddles,
-          [WS_METHODS.teamRelayHuddleJoin]: (input) => pingHuddle.join(input),
-          [WS_METHODS.teamRelayHuddleAction]: (input) => pingHuddle.act(input),
+          [WS_METHODS.teamRelayHuddleJoin]: (input) =>
+            pingHuddle
+              .join(input)
+              .pipe(
+                Stream.tap((event) =>
+                  event._tag === "joined"
+                    ? notifications.onHuddle(event.huddle.huddleId)
+                    : Effect.void,
+                ),
+              ),
+          [WS_METHODS.teamRelayHuddleAction]: (input) =>
+            pingHuddle
+              .act(input)
+              .pipe(
+                Effect.tap(() =>
+                  input._tag === "decline" ? notifications.onHuddle(input.huddleId) : Effect.void,
+                ),
+              ),
           [WS_METHODS.teamRelayPingLinkPreview]: (input) => pingLinkPreviews.preview(input),
           [WS_METHODS.teamRelayPingLinkPreviewImage]: (input) => pingLinkPreviews.image(input),
           [WS_METHODS.teamRelayPingLinkPreviewsHide]: (input) => pingLinkPreviews.hide(input),
@@ -4086,6 +4105,8 @@ const layerWsRpc = (
           [WS_METHODS.teamRelayPingFileDownloadUrl]: (input) => pingFiles.createDownloadUrl(input),
           [WS_METHODS.teamRelayPingFileShare]: (input) => pingFiles.shareFile(input),
           [WS_METHODS.teamRelayPingWebhooks]: (input) => pingWebhooks.manage(input),
+          [WS_METHODS.notifications]: notifications.changes,
+          [WS_METHODS.updateNotifications]: notifications.update,
           [WS_METHODS.teamRelayPingInbox]: (input) => inboxPages.changes(input),
           [WS_METHODS.teamRelayPingInboxOlder]: ({ subscriptionId }) =>
             inboxPages.older(subscriptionId),

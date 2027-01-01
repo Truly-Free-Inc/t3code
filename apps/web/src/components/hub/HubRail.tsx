@@ -1,7 +1,9 @@
 import { useAtomValue } from "@effect/atom-react";
 import { useLocation, useNavigate, useRouter } from "@tanstack/react-router";
 import { useGT } from "gt-react";
-import { SettingsIcon, createLucideIcon, type LucideIcon } from "lucide-react";
+import { notifications, setNotificationCenter, useNotificationCenter } from "~/state/notifications";
+import { NotificationCenter } from "./NotificationCenter";
+import { BellIcon, SettingsIcon, createLucideIcon, type LucideIcon } from "lucide-react";
 import type { ComponentProps, ReactNode } from "react";
 import { createPortal } from "react-dom";
 
@@ -88,7 +90,7 @@ function HubRailButton({
       className={cn(
         "group/destination relative isolate flex w-full shrink-0 cursor-pointer flex-col items-center justify-center rounded-2xl px-2 outline-hidden select-none [-webkit-app-region:no-drag]",
         "before:absolute before:inset-x-1.5 before:inset-y-1 before:-z-10 before:rounded-xl focus-visible:before:ring-2 focus-visible:before:ring-inset focus-visible:before:ring-ring motion-safe:transition-colors motion-safe:duration-150 motion-safe:before:transition-colors",
-        utility ? "h-14 gap-1" : "h-(--hub-rail-step) gap-1.5",
+        utility ? "h-14 gap-1 px-0.5" : "h-(--hub-rail-step) gap-1.5",
         active
           ? "font-semibold text-sidebar-foreground [--hub-icon-detail:var(--sidebar)] forced-colors:before:outline-2 forced-colors:before:-outline-offset-2"
           : "font-medium text-sidebar-muted-foreground hover:text-sidebar-foreground hover:before:bg-sidebar-foreground/6 active:before:bg-sidebar-foreground/10",
@@ -221,6 +223,30 @@ export function HubSectionSwitcher(props: SidebarModeSwitcherProps) {
   return slot === null ? null : createPortal(<HubRailSections {...props} />, slot);
 }
 
+function HubNotifications() {
+  const gt = useGT();
+  const open = useNotificationCenter((state) => state.open);
+  const count = useAtomValue(notifications.count);
+  return (
+    <>
+      <HubRailButton
+        active={open}
+        utility
+        icon={BellIcon}
+        label={gt`Notifications`}
+        onClick={() => setNotificationCenter(!open)}
+        badge={
+          count > 0 ? (
+            <span className="rounded-full bg-hub-rail-accent px-1 text-2xs font-semibold text-background">
+              {count > 99 ? "99+" : count}
+            </span>
+          ) : null
+        }
+      />
+      <NotificationCenter />
+    </>
+  );
+}
 function HubRailSettings() {
   const gt = useGT();
   const navigate = useNavigate();
@@ -279,7 +305,8 @@ export function HubRail() {
         aria-label={gt`Workspace section`}
         className="min-h-0 flex-1 self-stretch overflow-y-auto overscroll-contain [scrollbar-width:none]"
       />
-      <div className="relative grid h-16 w-full shrink-0 place-items-center before:absolute before:inset-x-4 before:top-0 before:h-px before:bg-sidebar-foreground/12">
+      <div className="relative grid py-1 w-full shrink-0 place-items-center before:absolute before:inset-x-4 before:top-0 before:h-px before:bg-sidebar-foreground/12">
+        <HubNotifications />
         <HubRailSettings />
       </div>
     </nav>

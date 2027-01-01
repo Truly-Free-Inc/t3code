@@ -21,6 +21,25 @@ vi.mock(import("./Sidebar"), () => ({ default: (() => null) as never }));
 
 import { AppSidebarLayout } from "./AppSidebarLayout";
 
+it("opens notifications above Settings, switches to history and closes with Escape", async () => {
+  await page.viewport(1100, 720);
+  await using screen = await render(
+    <AppSidebarLayout>
+      <div />
+    </AppSidebarLayout>,
+  );
+  const bell = screen.getByRole("button", { name: "Notifications" });
+  const settings = screen.getByRole("button", { name: "Settings" });
+  expect(bell.element().getBoundingClientRect().bottom).toBeLessThanOrEqual(
+    settings.element().getBoundingClientRect().top,
+  );
+  await bell.click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("button", { name: "All", exact: true }).click();
+  await expect.element(dialog.getByText("No notifications yet")).toBeVisible();
+  await userEvent.keyboard("{Escape}");
+  await expect.element(dialog).not.toBeInTheDocument();
+});
 describe("sidebar toggle shortcut", () => {
   it("leaves Mod+B to the Messaging composer and a focused terminal", async () => {
     await page.viewport(1280, 800);

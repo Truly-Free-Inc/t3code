@@ -1,3 +1,5 @@
+import { inbox } from "../../state/notifications";
+import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { reconcilePhoneAlarms } from "./pingPhoneAlarms";
 import { isPingFeatureOn } from "@t3tools/client-runtime/ping-features";
 import {
@@ -38,6 +40,7 @@ async function ensureAndroidMessagingChannel(): Promise<void> {
 }
 
 async function scheduleLocalMessagingNotification(input: {
+  readonly registry: AtomRegistry.AtomRegistry;
   /** False once the person signed out, which can happen while this waits. */
   readonly stillWatching: () => boolean;
   readonly environmentId: EnvironmentId;
@@ -56,6 +59,27 @@ async function scheduleLocalMessagingNotification(input: {
     resolve,
   });
   if (!input.stillWatching()) return;
+  if (
+    input.conversationKey.startsWith("g:") &&
+    input.registry.get(inbox.update.permissionAtom(input.environmentId))
+  ) {
+    void runAtomCommand(
+      input.registry,
+      inbox.update,
+      {
+        environmentId: input.environmentId,
+        input: {
+          action: "record",
+          kind: "Ping",
+          title: title.slice(0, 512),
+          id: input.message.id,
+          at: input.message.createdAt * 1000,
+          target: input.conversationKey,
+        },
+      },
+      { reportFailure: false },
+    );
+  }
   await Notifications.scheduleNotificationAsync({
     content: {
       title,
@@ -188,6 +212,7 @@ export function installMessagingNotifications(registry: AtomRegistry.AtomRegistr
       } as const;
       if (pingNotify({ overview, event, settings, now })?.alert !== true) return;
       void scheduleLocalMessagingNotification({
+        registry,
         stillWatching: () => watching?.environmentId === environmentId,
         environmentId,
         overview,

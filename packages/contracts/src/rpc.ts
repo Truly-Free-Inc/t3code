@@ -314,6 +314,7 @@ import {
   PingSummaryInput,
 } from "./pingContent.ts";
 import { PingWebhookInput, PingWebhookResult } from "./pingAdmin.ts";
+import { NotificationItem, NotificationUpdate, NotificationError } from "./notifications.ts";
 import { PingInboxPatch, PingInboxInput, PingInboxOlder } from "./pingInbox.ts";
 import { PingStateDocumentEntries, PingStateEvent, PingStateUpdate } from "./pingState.ts";
 import {
@@ -1092,6 +1093,8 @@ export const WS_METHODS = {
   teamRelayPingFileDownloadUrl: "teamRelay.pingFileDownloadUrl",
   teamRelayPingFileShare: "teamRelay.pingFileShare",
   teamRelayPingWebhooks: "teamRelay.pingWebhooks",
+  notifications: "notifications.subscribe",
+  updateNotifications: "notifications.update",
   teamRelayPingInbox: "teamRelay.pingInbox",
   teamRelayPingInboxOlder: "teamRelay.pingInboxOlder",
 
@@ -3853,6 +3856,17 @@ export const WsRpcGroup = RpcGroup.make(
   WsTeamRelayPingFileDownloadUrlRpc,
   WsTeamRelayPingFileShareRpc,
   WsTeamRelayPingWebhooksRpc,
+  Rpc.make(WS_METHODS.notifications, {
+    payload: Schema.Struct({ summary: Schema.Boolean }),
+    success: Schema.Struct({ count: Schema.Number, items: Schema.Array(NotificationItem) }),
+    stream: true,
+    error: Schema.Union([NotificationError, EnvironmentAuthorizationError]),
+  }),
+  Rpc.make(WS_METHODS.updateNotifications, {
+    payload: NotificationUpdate,
+    success: Schema.Void,
+    error: Schema.Union([NotificationError, EnvironmentAuthorizationError]),
+  }),
   WsTeamRelayPingInboxRpc,
   WsTeamRelayPingInboxOlderRpc,
   WsGuestShareCreateRpc,

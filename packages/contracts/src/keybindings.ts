@@ -63,6 +63,7 @@ const MODEL_PICKER_KEYBINDING_COMMANDS = [
 ] as const;
 
 export const STATIC_KEYBINDING_COMMANDS = [
+  "notifications.open",
   "workspace.focusNext",
   "workspace.focusPrevious",
   "sidebar.toggle",

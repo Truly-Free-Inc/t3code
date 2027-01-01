@@ -1,3 +1,5 @@
+import { useAtomValue } from "@effect/atom-react";
+import { inbox } from "../../state/notifications";
 import { useAdaptiveWorkspaceLayout } from "../layout/adaptive-workspace-context";
 import { overflowNavigationTabs } from "../layout/workspace/navigation-tab-order";
 import {
@@ -143,12 +145,6 @@ function ConfiguredSettingsRouteScreen() {
         },
         environmentsRow(gt`Environments`, Object.keys(savedConnectionsById).length),
         accessRow(gt`Sharing & access`, Object.keys(savedConnectionsById).length),
-        {
-          id: "SettingsNotifications",
-          icon: "bell.badge",
-          label: gt`Notifications`,
-          target: "SettingsNotifications",
-        },
       ]}
     />
   );
@@ -201,9 +197,22 @@ function SettingsList(props: { readonly connections: readonly SettingsListRow[] 
   const workspace = useWorkspaceTabControls();
   const query = useWorkspaceTabsSelector((state) => state.tabs.settings.query) ?? "";
   const overflowRows = useOverflowRows();
+  const count = useAtomValue(inbox.count);
+  const notifications: SettingsListRow = {
+    id: "SettingsNotifications",
+    icon: "bell.badge",
+    label: gt`Notifications`,
+    value: count ? String(count) : "",
+    valuePosition: "trailing",
+    target: "SettingsNotifications",
+  };
   const indexSections = useSettingsIndexSections();
   const sections = filterSettingsSections(
-    [{ rows: overflowRows }, { title: gt`Connections`, rows: props.connections }, ...indexSections],
+    [
+      { rows: overflowRows },
+      { title: gt`Connections`, rows: [...props.connections, notifications] },
+      ...indexSections,
+    ],
     query,
     m,
   );

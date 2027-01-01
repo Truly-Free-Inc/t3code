@@ -1,3 +1,6 @@
+import { primaryEnvironmentIdAtom } from "~/state/primaryEnvironment";
+import { appAtomRegistry } from "~/rpc/atomRegistry";
+import { recordNotification } from "~/state/notifications";
 import { Spinner } from "~/components/ui/spinner";
 import { useNavigate } from "@tanstack/react-router";
 import { useAtomValue } from "@effect/atom-react";
@@ -78,6 +81,21 @@ export function SidebarProviderUpdatePill() {
     setVisibleAfterIso(effectiveVisibleAfterIso);
   }
 
+  const environmentId = useAtomValue(primaryEnvironmentIdAtom);
+  const key = view?.key,
+    title = view?.title,
+    tone = view?.tone;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- persist each provider alert once across windows
+  useEffect(() => {
+    if (environmentId && key && title && tone !== "loading")
+      recordNotification(appAtomRegistry, environmentId, {
+        id: key,
+        title,
+        kind: "Update",
+        target: "providers",
+        at: Date.now(),
+      });
+  }, [environmentId, key, title, tone]);
   const openProviderSettings = () => {
     void navigate({ to: "/settings/providers" });
   };

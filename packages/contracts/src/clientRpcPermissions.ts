@@ -88,6 +88,8 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.teamRelayPingLinkPreviewsHide]: AuthSettingsWriteScope,
   [WS_METHODS.teamRelayPingSummary]: AuthSettingsWriteScope,
   [WS_METHODS.teamRelayPingWebhooks]: AuthAccessWriteScope,
+  [WS_METHODS.notifications]: AuthSettingsWriteScope,
+  [WS_METHODS.updateNotifications]: AuthSettingsWriteScope,
   [WS_METHODS.teamRelayPingInbox]: AuthSettingsWriteScope,
   [WS_METHODS.teamRelayPingInboxOlder]: AuthSettingsWriteScope,
   [WS_METHODS.teamRelayPingPinsSet]: AuthSettingsWriteScope,
@@ -204,6 +206,8 @@ export function clientRpcRequiredScopes(
   method: string,
   input: unknown,
 ): readonly AuthEnvironmentScope[] {
+  if (method === WS_METHODS.notifications || method === WS_METHODS.updateNotifications)
+    return [AuthSettingsWriteScope, AuthOrchestrationReadScope];
   if (method === WS_METHODS.gitPreparePullRequestThread && input !== undefined) {
     const payload = decodePrepareThread(input);
     if (payload.mode === "worktree" && payload.threadId !== undefined)
