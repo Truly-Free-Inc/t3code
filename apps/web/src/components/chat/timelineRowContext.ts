@@ -67,6 +67,7 @@ export interface TimelineRowSharedState {
   timestampFormat: TimestampFormat;
   routeThreadKey: string;
   threadRef: ScopedThreadRef | null;
+  voiceStudioEnabled?: boolean;
   readAloudEnabled: boolean;
   markdownCwd: string | undefined;
   resolvedTheme: "light" | "dark";

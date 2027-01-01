@@ -1,3 +1,4 @@
+import * as VoiceStudio from "./voiceStudio.ts";
 import {
   AcpRegistryOperationError,
   type AcpRegistryDisableProviderInput,
@@ -2404,6 +2405,7 @@ export const layerServerConfigWsRpc = (options: {
 }) =>
   ServerConfigWsRpcGroup.toLayer(
     Effect.gen(function* () {
+      const voicePilot = yield* Effect.serviceOption(VoiceStudio.VoiceStudio);
       const { currentSession, settingsClient, directFileAttachments } = options;
       const checkpointStore = yield* CheckpointStore.CheckpointStore;
       const connectionScope = yield* Effect.scope;
@@ -2541,15 +2543,26 @@ export const layerServerConfigWsRpc = (options: {
 
         return {
           environment:
-            directFileAttachments && environment.capabilities.fileAttachments !== undefined
+            Option.isSome(voicePilot) && voicePilot.value.available(currentSession)
               ? {
                   ...environment,
                   capabilities: {
                     ...environment.capabilities,
-                    fileAttachments: directFileAttachments,
+                    voiceStudio: 1 as const,
+                    ...(directFileAttachments && environment.capabilities.fileAttachments
+                      ? { fileAttachments: directFileAttachments }
+                      : {}),
                   },
                 }
-              : environment,
+              : directFileAttachments && environment.capabilities.fileAttachments !== undefined
+                ? {
+                    ...environment,
+                    capabilities: {
+                      ...environment.capabilities,
+                      fileAttachments: directFileAttachments,
+                    },
+                  }
+                : environment,
           auth,
           cwd: config.cwd,
           hostname: yield* HostProcess.Hostname,
@@ -3676,6 +3689,7 @@ const layerWsRpc = (
     layerTerminalWsRpc,
     Layer.effectContext(
       Effect.gen(function* () {
+        const voiceStudio = yield* VoiceStudio.VoiceStudio;
         const currentSessionId = currentSession.sessionId;
         const sql = yield* SqlClient.SqlClient;
         const threadManagement = yield* ThreadManagementService.ThreadManagementService;
@@ -4479,6 +4493,7 @@ const layerWsRpc = (
             ),
           [WS_METHODS.studioCreateSaveUrl]: (input) => StudioSave.issueStudioSaveUrl(input),
           // Read from disk: credits name what is installed, with or without the catalog.
+          [WS_METHODS.voiceStudio]: (input) => voiceStudio.execute(currentSession, input),
           [WS_METHODS.studioPackCredits]: (_input) =>
             Effect.map(studioPacks.credits, (packs) => ({ packs })),
           [WS_METHODS.studioAutomationConnect]: (input) => studioAutomation.connect(input),

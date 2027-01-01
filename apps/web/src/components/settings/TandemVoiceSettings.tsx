@@ -1,3 +1,4 @@
+import { Link } from "@tanstack/react-router";
 import { useAtomValue } from "@effect/atom-react";
 import {
   isTandemEnabled,
@@ -63,6 +64,12 @@ export function TandemVoiceSettings() {
 
   return (
     <>
+      {environment?.serverConfig?.environment.capabilities.voiceStudio === 1 ? (
+        <Link
+          className="text-sm underline"
+          to="/settings/voice-studio"
+        >{gt`Choose a Voice Studio default or disconnect Tandem`}</Link>
+      ) : null}
       <SettingsRow
         serverScoped
         {...searchableSetting("tandem-voice-replies")}

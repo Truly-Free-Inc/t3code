@@ -14,6 +14,11 @@ import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { lazy, Suspense, useState } from "react";
 import { LinkedThreadPane } from "./LinkedThreadPane";
 import SideThreadPane from "./SideThreadPane";
+const VoiceStudioPanel = lazy(() =>
+  import("../voiceStudio/VoiceStudioPanel").then((module) => ({
+    default: module.VoiceStudioPanel,
+  })),
+);
 import { ThreadSubagentsPanel } from "./ThreadSubagentsPanel";
 import type { ComposerImageAttachment, DraftId } from "../../composerDraftStore";
 import type { ShortcutMatchContext } from "../../keybindings";
@@ -409,6 +414,16 @@ function SelectedSurface(props: RightPanelSurfaceContentProps) {
           <ThreadPullRequestsPanel threadRef={threadRef} />
         </Suspense>
       );
+    case "voiceStudio":
+      return visible ? (
+        <Suspense fallback={null}>
+          <VoiceStudioPanel
+            key={scopedThreadKey(threadRef)}
+            environmentId={threadRef.environmentId}
+            threadRef={threadRef}
+          />
+        </Suspense>
+      ) : null;
     case "subagents":
       return <ThreadSubagentsPanel key={scopedThreadKey(threadRef)} threadRef={threadRef} />;
     case "thread":

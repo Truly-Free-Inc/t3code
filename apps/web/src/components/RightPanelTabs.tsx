@@ -1,3 +1,4 @@
+import { AudioLines } from "lucide-react";
 import { useAtomValue } from "@effect/atom-react";
 import { mSource, msg, T, useGT, useMessages } from "gt-react";
 import { contextMenuSourceOf } from "../contextMenuSource";
@@ -186,6 +187,7 @@ export interface RightPanelTabsProps {
   /** Absent where side chats are not offered. */
   onAddSideChat?: (() => void) | undefined;
   /** Absent where Studio is off (the `studio` server flag). */
+  onAddVoiceStudio?: (() => void) | undefined;
   onAddStudio?: (() => void) | undefined;
   browserAvailable: boolean;
   terminalAvailable: boolean;
@@ -384,6 +386,7 @@ function RightPanelEmptyState(props: {
   onAddSubagents?: (() => void) | undefined;
   /** Absent where side chats are not offered. */
   onAddSideChat?: (() => void) | undefined;
+  onAddVoiceStudio?: (() => void) | undefined;
   onAddStudio?: (() => void) | undefined;
   browserAvailable: boolean;
   terminalAvailable: boolean;
@@ -461,6 +464,19 @@ function RightPanelEmptyState(props: {
       disabledReason: messages(SURFACE_UNAVAILABLE_HINTS.device),
       onClick: props.onAddDevice,
     },
+    ...(props.onAddVoiceStudio
+      ? [
+          {
+            label: msg("Voice Studio"),
+            description: msg("Generate speech or transcribe audio."),
+            icon: AudioLines,
+            shortcut: "V",
+            available: true,
+            disabledReason: "",
+            onClick: props.onAddVoiceStudio,
+          },
+        ]
+      : []),
     ...(props.onAddStudio
       ? [
           {
@@ -710,6 +726,8 @@ function surfaceTitle(
       return `#${surface.number}`;
     case "pull-requests":
       return resolve(msg("Linked items"));
+    case "voiceStudio":
+      return resolve(msg("Voice Studio"));
     case "subagents":
       return resolve(msg("Subagents"));
     case "issue":
@@ -816,6 +834,8 @@ function SurfaceIcon({
       );
     case "pull-requests":
       return <PullRequestGlyph.link className="size-3 shrink-0" />;
+    case "voiceStudio":
+      return <AudioLines className="size-3.5" />;
     case "subagents":
       return (
         <>
@@ -1489,6 +1509,19 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
       disabledReason: messages(SURFACE_DISABLED_REASONS.device),
       onClick: props.onAddDevice,
     },
+    ...(props.onAddVoiceStudio
+      ? [
+          {
+            label: msg("Voice Studio"),
+            description: msg("Generate speech or transcribe audio."),
+            icon: AudioLines,
+            shortcut: "V",
+            available: true,
+            disabledReason: "",
+            onClick: props.onAddVoiceStudio,
+          },
+        ]
+      : []),
     ...(props.onAddStudio
       ? [
           {
@@ -2090,6 +2123,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
             onAddDevice={props.onAddDevice}
             onAddSubagents={props.onAddSubagents}
             onAddSideChat={props.onAddSideChat}
+            onAddVoiceStudio={props.onAddVoiceStudio}
             onAddStudio={props.onAddStudio}
             browserAvailable={props.browserAvailable}
             terminalAvailable={props.terminalAvailable}

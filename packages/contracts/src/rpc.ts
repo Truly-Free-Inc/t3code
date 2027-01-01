@@ -1,3 +1,4 @@
+import { VoiceCommand, VoiceResult, VoiceError } from "./voiceStudio.ts";
 import {
   DesktopControlUnavailableError,
   DesktopClickFinderStatus,
@@ -970,6 +971,7 @@ export const WS_METHODS = {
   homeWidgetsDelete: "homeWidgets.delete",
   studioInstallApp: "studio.installApp",
   studioCreateSaveUrl: "studio.createSaveUrl",
+  voiceStudio: "voiceStudio.command",
   studioPackCredits: "studio.packCredits",
   studioAutomationConnect: "studio.automationConnect",
   studioAutomationReport: "studio.automationReport",
@@ -3680,6 +3682,11 @@ const WsStudioCreateSaveUrlRpc = Rpc.make(WS_METHODS.studioCreateSaveUrl, {
   error: Schema.Union([StudioError, EnvironmentAuthorizationError]),
 });
 
+const WsVoiceStudioRpc = Rpc.make(WS_METHODS.voiceStudio, {
+  payload: VoiceCommand,
+  success: VoiceResult,
+  error: Schema.Union([VoiceError, EnvironmentAuthorizationError]),
+});
 const WsStudioPackCreditsRpc = Rpc.make(WS_METHODS.studioPackCredits, {
   payload: StudioPackCreditsInput,
   success: StudioPackCreditsResult,
@@ -3956,6 +3963,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsHomeWidgetsApplyEditsRpc,
   WsStudioInstallAppRpc,
   WsStudioCreateSaveUrlRpc,
+  WsVoiceStudioRpc,
   WsStudioPackCreditsRpc,
   WsStudioAutomationConnectRpc,
   WsStudioAutomationReportRpc,

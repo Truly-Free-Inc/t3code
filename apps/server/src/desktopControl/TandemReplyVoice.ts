@@ -13,6 +13,8 @@ import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
 
 import * as TandemTelemetry from "../telemetry/TandemTelemetry.ts";
+import type { VoiceStudio } from "../voiceStudio.ts";
+import { tandemSpeechText } from "./TandemVoiceText.ts";
 import type * as TandemVoice from "./TandemVoice.ts";
 
 export interface SaidAloud {
@@ -24,6 +26,8 @@ export interface SaidAloud {
 const SILENT: SaidAloud = { spoken: false };
 
 export const makeReplyVoice = Effect.fn("TandemReplyVoice.make")(function* (sink: {
+  readonly studio?: Pick<VoiceStudio["Service"], "linked" | "speak"> | undefined;
+  readonly enabled?: Effect.Effect<boolean>;
   readonly signal?: (turn: number, intent: "prepare" | "discard") => Effect.Effect<void>;
   readonly speaker: TandemVoice.TandemVoice["Service"]["speaker"];
   readonly kokoro: TandemVoice.TandemVoice["Service"]["kokoro"];
@@ -59,7 +63,7 @@ export const makeReplyVoice = Effect.fn("TandemReplyVoice.make")(function* (sink
     );
 
   const streamPcm = Effect.fn("TandemReplyVoice.streamPcm")(function* (
-    engine: "kokoro" | "orpheus",
+    engine: "kokoro" | "orpheus" | "studio",
     text: string,
     voice: string,
     audio: Stream.Stream<TandemVoice.KokoroAudio, unknown>,
@@ -85,10 +89,12 @@ export const makeReplyVoice = Effect.fn("TandemReplyVoice.make")(function* (sink
       ),
       Effect.tapError(() => Effect.sync(() => (failed = true))),
       Effect.tapError((error) =>
-        Effect.logWarning(
-          `Tandem could not read a reply with ${engine === "orpheus" ? "Orpheus" : "Kokoro"}.`,
-          { error: String(error) },
-        ),
+        engine === "studio"
+          ? Effect.void
+          : Effect.logWarning(
+              `Tandem could not read a reply with ${engine === "orpheus" ? "Orpheus" : "Kokoro"}.`,
+              { error: String(error) },
+            ),
       ),
       Effect.onInterrupt(() => Effect.sync(() => (interrupted = true))),
       Effect.ignore,
@@ -98,6 +104,11 @@ export const makeReplyVoice = Effect.fn("TandemReplyVoice.make")(function* (sink
     );
     yield* Ref.set(playing, fiber);
     const firstSoundMs = yield* Deferred.await(firstSound);
+    if (engine === "studio")
+      return {
+        said: firstSoundMs === undefined ? SILENT : { spoken: true, firstSoundMs },
+        interrupted,
+      };
     // Timings only, never what was said.
     yield* Effect.logInfo(engine === "orpheus" ? "tandem.voice.orpheus" : "tandem.voice.kokoro", {
       characters: text.length,
@@ -125,11 +136,22 @@ export const makeReplyVoice = Effect.fn("TandemReplyVoice.make")(function* (sink
     /** Names it where it plays, which then says when it is over. */
     turn?: number,
   ): Effect.fn.Return<SaidAloud> {
-    const speaker = yield* sink.speaker(aloud, choice);
-    if (speaker === null) return SILENT;
+    let speech: Effect.Effect<SaidAloud>;
+    if (choice === undefined && sink.studio?.linked()) {
+      if (!aloud && !(yield* sink.enabled ?? Effect.succeed(false))) return SILENT;
+      const spoken = tandemSpeechText(text);
+      if (!spoken) return SILENT;
+      speech = streamPcm("studio", text, "", sink.studio.speak(spoken), turn).pipe(
+        Effect.map(({ said }) => said),
+      );
+    } else {
+      const speaker = yield* sink.speaker(aloud, choice);
+      if (speaker === null) return SILENT;
+      speech = synthesize(speaker, text, turn);
+    }
     yield* stopPlaying;
     if (turn !== undefined) yield* sink.signal?.(turn, "prepare") ?? Effect.void;
-    const said = yield* synthesize(speaker, text, turn);
+    const said = yield* speech;
     if (turn !== undefined && !said.spoken) yield* sink.signal?.(turn, "discard") ?? Effect.void;
     return said;
   });

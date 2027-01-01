@@ -156,6 +156,7 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.scheduledTasksSetEnabled]: AuthOrchestrationOperateScope,
   [WS_METHODS.scheduledTasksDelete]: AuthOrchestrationOperateScope,
   [WS_METHODS.homeWidgetsDelete]: AuthOrchestrationOperateScope,
+  [WS_METHODS.voiceStudio]: AuthOrchestrationOperateScope,
   // Downloads an app build into this server's state directory.
   [WS_METHODS.studioInstallApp]: AuthOrchestrationOperateScope,
   // The URL it returns writes one workspace file.

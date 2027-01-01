@@ -1,3 +1,5 @@
+import { openVoiceScript } from "../voiceStudio/script";
+import { AudioLines } from "lucide-react";
 import { htmlRenderCitation } from "@t3tools/client-runtime/html-render-citation";
 import { ReadAloudButton, toastReadAloudError } from "./ReadAloudButton";
 import {
@@ -409,6 +411,7 @@ function AssistantMessageMeta({
 }) {
   const ctx = use(TimelineRowCtx);
   const m = useMessages();
+  const gt = useGT();
 
   return (
     <div
@@ -437,6 +440,26 @@ function AssistantMessageMeta({
           text={message.text}
           itemId={projectedItem.sourceItemId}
         />
+      ) : null}
+      {ctx.voiceStudioEnabled &&
+      ctx.threadRef &&
+      !message.streaming &&
+      message.text?.trim() &&
+      !ctx.botConversation ? (
+        <SharedTooltipTrigger
+          label={<T>Open in Voice Studio</T>}
+          render={
+            <Button
+              type="button"
+              variant="ghost-muted"
+              size="xs"
+              aria-label={gt`Open in Voice Studio`}
+              onClick={() => ctx.threadRef && openVoiceScript(ctx.threadRef, message.text)}
+            />
+          }
+        >
+          <AudioLines className="size-3" />
+        </SharedTooltipTrigger>
       ) : null}
       {!copyStreaming && message.text?.trim() && (
         <ReadAloudButton
