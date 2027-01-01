@@ -1,5 +1,9 @@
 import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
 import {
+  VoiceDesignInput,
+  VoiceCloneInput,
+  VoiceLockInput,
+  VoiceAttachmentInput,
   VoiceError,
   VoicePreset,
   VoiceScript,
@@ -53,6 +57,26 @@ const key = Schema.String.check(Schema.isPattern(/^[\w-]{1,100}$/)).annotate({
   description: "Unique request key. Reuse only to recover this submission.",
 });
 export const toolkit = Toolkit.make(
+  make(
+    "voice_design",
+    "Audition two or three seeded readings of the complete voice description. Pass language and accent separately.",
+    VoiceDesignInput,
+  ),
+  make(
+    "voice_lock_reference",
+    "Lock an audition from this thread as a private reusable reference only with explicit user permission and voice rights.",
+    VoiceLockInput,
+  ),
+  make(
+    "voice_lock_attachment",
+    "With explicit speaker consent and reuse rights, lock an audio attachment in this thread with its exact transcript.",
+    VoiceAttachmentInput,
+  ),
+  make(
+    "voice_clone",
+    "Read a script using an owned locked profile ID from voice_status.",
+    VoiceCloneInput,
+  ),
   make("voice_status", "Check Voice Studio on mini-2 and the shared default.", empty, true),
   make(
     "voice_catalog",
@@ -103,7 +127,7 @@ export const layer = Access.toLayer(
       if (!voiceOwnerOnly() || !scope.thread || Option.isNone(studio)) return yield* denied();
       const { threadId, providerSessionId } = scope.thread;
       const command = build(threadId);
-      if (command.op === "transcribe") {
+      if (command.op === "transcribe" || command.op === "lockAttachment") {
         const files = yield* threadAttachments(threadId).pipe(Effect.mapError(denied));
         if (
           !files.some(
@@ -118,6 +142,26 @@ export const layer = Access.toLayer(
       return yield* studio.value.agent(threadId, providerSessionId, command);
     });
     return {
+      voice_design: Access.audited(
+        Access.actsAsOwner("Voice Studio", (input) =>
+          invoke((thread) => ({ op: "design", thread, ...input })),
+        ),
+      ),
+      voice_lock_reference: Access.audited(
+        Access.actsAsOwner("Voice Studio", (input) =>
+          invoke((thread) => ({ op: "lock", thread, ...input })),
+        ),
+      ),
+      voice_lock_attachment: Access.audited(
+        Access.actsAsOwner("Voice Studio", (input) =>
+          invoke((thread) => ({ op: "lockAttachment", thread, ...input })),
+        ),
+      ),
+      voice_clone: Access.audited(
+        Access.actsAsOwner("Voice Studio", (input) =>
+          invoke((thread) => ({ op: "clone", thread, ...input })),
+        ),
+      ),
       voice_status: Access.audited(
         Access.actsAsOwner("Voice Studio", () => invoke(() => ({ op: "status" }))),
       ),

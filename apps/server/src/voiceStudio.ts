@@ -1,3 +1,5 @@
+import { threadAttachments } from "./mcp/toolkits/studio/attachmentImport.ts";
+import type { ThreadManagementService } from "./orchestration-v2/ThreadManagementService.ts";
 import * as ByteSize from "effect/ByteSize";
 import * as FileSystem from "effect/FileSystem";
 import { ServerConfig } from "./config.ts";
@@ -11,6 +13,8 @@ import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
 import {
+  ReferenceInfo,
+  type UploadedReference,
   VoiceBrief,
   VoiceError,
   VoiceStatus,
@@ -58,6 +62,18 @@ export function allowedVoiceSession(
   );
 }
 
+export function audioAttachments(
+  files: readonly {
+    type: string;
+    id: string;
+    name?: string | undefined;
+    mimeType?: string | undefined;
+  }[],
+) {
+  return files
+    .filter((file) => file.type === "file" && file.mimeType?.startsWith("audio/"))
+    .map((file) => ({ id: file.id, name: file.name ?? file.id }));
+}
 type Transfer = Extract<VoiceCommand, { op: "upload" | "download" }>;
 type Lease = {
   session: AuthenticatedSession;
@@ -66,15 +82,29 @@ type Lease = {
   generation: number;
 };
 export type AgentCommand =
+  | { op: "cancel"; thread: string; id: string }
   | { op: "transcribe"; thread: string; key: string; attachment: string }
-  | Extract<VoiceCommand, { op: "list" | "status" | "generate" | "cancel" | "delete" }>;
+  | Extract<
+      VoiceCommand,
+      {
+        op:
+          | "list"
+          | "status"
+          | "generate"
+          | "cancel"
+          | "design"
+          | "clone"
+          | "lock"
+          | "lockAttachment";
+      }
+    >;
 export class VoiceStudio extends Context.Service<
   VoiceStudio,
   {
     execute: (
       session: AuthenticatedSession,
       input: VoiceCommand,
-    ) => Effect.Effect<VoiceResult, VoiceError>;
+    ) => Effect.Effect<VoiceResult, VoiceError, ThreadManagementService>;
     agent: (
       thread: string,
       providerSession: string,
@@ -197,14 +227,17 @@ const make = Effect.gen(function* () {
   const execute = Effect.fn("VoiceStudio.execute")(function* (
     session: AuthenticatedSession,
     input: VoiceCommand,
-  ): Effect.fn.Return<VoiceResult, VoiceError> {
+  ): Effect.fn.Return<VoiceResult, VoiceError, ThreadManagementService> {
     if (!allowedVoiceSession(pilot, account, session.sessionId, session.subject))
       return yield* refused();
     if (
       (input.op === "preferences" ||
         input.op === "tandem" ||
         input.op === "saveBrief" ||
-        input.op === "readBrief") &&
+        input.op === "readBrief" ||
+        input.op === "selectProfile" ||
+        input.op === "revoke" ||
+        input.op === "inspectProfile") &&
       !session.scopes.includes(AuthSettingsWriteScope)
     )
       return yield* refused();
@@ -220,6 +253,24 @@ const make = Effect.gen(function* () {
       case "readBrief":
       case "saveBrief":
         return yield* send(input, generation, VoiceBrief);
+      case "attachments":
+        return {
+          attachments: audioAttachments(
+            yield* threadAttachments(input.thread).pipe(Effect.mapError(refused)),
+          ),
+        };
+      case "lockAttachment": {
+        const files = audioAttachments(
+          yield* threadAttachments(input.thread).pipe(Effect.mapError(refused)),
+        );
+        if (!files.some((file) => file.id === input.attachment)) return yield* refused();
+        return yield* fromAttachment(input, generation);
+      }
+      case "inspectProfile":
+        return yield* send(input, generation, ReferenceInfo);
+      case "selectProfile":
+      case "revoke":
+      case "lock":
       case "preferences":
         return { ...(yield* send(input, generation, VoiceStatus)), tandem: linked };
       case "tandem": {
@@ -250,6 +301,7 @@ const make = Effect.gen(function* () {
     bytes: ArrayBuffer,
     generation: number,
     verify: Effect.Effect<void, VoiceError>,
+    reference?: UploadedReference,
   ) {
     const size = bytes.byteLength;
     for (let offset = 0; offset < size; offset += partSize) {
@@ -263,6 +315,15 @@ const make = Effect.gen(function* () {
     }
     yield* verify;
     const sha256 = bytesToHex(digest(new Uint8Array(bytes)));
+    if (reference) {
+      const { name, engine, consent, ...details } = reference;
+      const result = yield* send(
+        { op: "lock", thread, name, engine, consent, source: { ...details, key, size, sha256 } },
+        generation,
+        VoiceStatus,
+      );
+      return { ...result, tandem: linked };
+    }
     return yield* send({ op: "transcribe", thread, key, size, sha256 }, generation, VoiceJobs);
   });
   const media = Effect.fn("VoiceStudio.media")(function* (request: Request.HttpServerRequest) {
@@ -289,8 +350,29 @@ const make = Effect.gen(function* () {
       Effect.mapError(offline),
     );
     if (bytes.byteLength !== size) return yield* offline();
-    yield* upload(thread, key, bytes, generation, verify);
+    yield* upload(thread, key, bytes, generation, verify, command.reference);
     return new Uint8Array();
+  });
+  const fromAttachment = Effect.fn("VoiceStudio.fromAttachment")(function* (
+    command: Extract<AgentCommand, { op: "lockAttachment" | "transcribe" }>,
+    generation: number,
+  ) {
+    const file = resolveAttachmentPathById({
+      attachmentsDir: configRoot.attachmentsDir,
+      attachmentId: command.attachment,
+    });
+    if (!file) return yield* refused();
+    const info = yield* fs.stat(file).pipe(Effect.mapError(refused));
+    if (info.size > 25 * 1024 * 1024) return yield* refused();
+    const bytes = yield* fs.readFile(file).pipe(Effect.mapError(refused));
+    return yield* upload(
+      command.thread,
+      command.key,
+      new Uint8Array(bytes).buffer,
+      generation,
+      Effect.void,
+      command.op === "lockAttachment" ? command.reference : undefined,
+    );
   });
   const agent = Effect.fn("VoiceStudio.agent")(function* (
     thread: string,
@@ -301,23 +383,10 @@ const make = Effect.gen(function* () {
       return yield* refused();
     const generation = yield* snapshot;
     if (command.op === "status") return yield* status(generation);
-    if (command.op === "transcribe") {
-      const file = resolveAttachmentPathById({
-        attachmentsDir: configRoot.attachmentsDir,
-        attachmentId: command.attachment,
-      });
-      if (!file) return yield* refused();
-      const info = yield* fs.stat(file).pipe(Effect.mapError(refused));
-      if (info.size > 25 * 1024 * 1024) return yield* refused();
-      const bytes = yield* fs.readFile(file).pipe(Effect.mapError(refused));
-      return yield* upload(
-        thread,
-        command.key,
-        new Uint8Array(bytes).buffer,
-        generation,
-        Effect.void,
-      );
-    }
+    if (command.op === "transcribe" || command.op === "lockAttachment")
+      return yield* fromAttachment(command, generation);
+    if (command.op === "lock")
+      return { ...(yield* send(command, generation, VoiceStatus)), tandem: linked };
     return yield* send(command, generation, VoiceJobs);
   });
   const speak = (text: string) =>

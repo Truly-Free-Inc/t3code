@@ -4493,7 +4493,15 @@ const layerWsRpc = (
             ),
           [WS_METHODS.studioCreateSaveUrl]: (input) => StudioSave.issueStudioSaveUrl(input),
           // Read from disk: credits name what is installed, with or without the catalog.
-          [WS_METHODS.voiceStudio]: (input) => voiceStudio.execute(currentSession, input),
+          [WS_METHODS.voiceStudio]: (input) =>
+            voiceStudio
+              .execute(currentSession, input)
+              .pipe(
+                Effect.provideService(
+                  ThreadManagementService.ThreadManagementService,
+                  threadManagement,
+                ),
+              ),
           [WS_METHODS.studioPackCredits]: (_input) =>
             Effect.map(studioPacks.credits, (packs) => ({ packs })),
           [WS_METHODS.studioAutomationConnect]: (input) => studioAutomation.connect(input),
