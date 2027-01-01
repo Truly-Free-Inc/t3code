@@ -1,3 +1,4 @@
+import * as NodeUtil from "node:util";
 import * as CodexSampleUsage from "../../usage/CodexSampleUsage.ts";
 import {
   recordCodexSteers,
@@ -2674,6 +2675,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
     checksVersionAtHandshake: adapterOptions.compatibility !== undefined,
     requiresInstallationWhileRunning: true,
     viewedIdlePolicy: adapterOptions.viewedIdlePolicy ?? codexViewedIdlePolicy,
+    supportsImageInput: true,
     getCapabilities: Effect.fn("CodexAdapter.getCapabilities")(function () {
       return Effect.succeed(CodexProviderCapabilities);
     }),
@@ -10291,6 +10293,16 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           }
         });
 
+        // A claimed bubble can still be waiting for the orchestration outbox while its successor opens.
+        const standby = new Map<
+          ThreadId,
+          {
+            input: ProviderAdapter.ProviderAdapterEnsureThreadInput;
+            thread: OrchestrationV2ProviderThread;
+            nativeId: string;
+            discard: Effect.Effect<void>;
+          }
+        >();
         const runtime: ProviderAdapter.ProviderAdapterSessionRuntime = {
           listenerLoadId: (thread) => {
             const id = thread.nativeThreadRef?.nativeId;
@@ -10368,8 +10380,38 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             }
             return false;
           }),
-          ensureThread: (threadInput) =>
-            rejectIfRetired.pipe(
+          prepareStandby: Effect.fn("CodexAdapter.prepareStandby")(function* (input) {
+            const thread = yield* runtime.ensureThread(input);
+            const nativeId = thread.nativeThreadRef?.nativeId;
+            if (nativeId == null) return Effect.void;
+            const discard = Effect.gen(function* () {
+              if (standby.get(input.threadId)?.thread !== thread) return;
+              standby.delete(input.threadId);
+              yield* unsubscribeNativeThread(nativeId).pipe(
+                Effect.timeout("5 seconds"),
+                Effect.ignore,
+              );
+            });
+            standby.set(input.threadId, { input, thread, nativeId, discard });
+            return discard;
+          }),
+          ensureThread: Effect.fn("CodexAdapter.ensureThread")(function* (threadInput) {
+            const spare = standby.get(threadInput.threadId);
+            if (spare) {
+              if (
+                !retired &&
+                !threadInput.forceNewNativeThread &&
+                !threadInput.existingProviderThread?.nativeThreadRef &&
+                modelSelectionsEqual(spare.input.modelSelection, threadInput.modelSelection) &&
+                NodeUtil.isDeepStrictEqual(spare.input.runtimePolicy, threadInput.runtimePolicy) &&
+                loadedConfig.has(spare.nativeId)
+              ) {
+                standby.delete(threadInput.threadId);
+                return spare.thread;
+              }
+              yield* spare.discard;
+            }
+            return yield* rejectIfRetired.pipe(
               Effect.andThen(ensureInitialized),
               Effect.andThen(
                 Effect.all([
@@ -10450,7 +10492,8 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                     cause,
                   }),
               ),
-            ),
+            );
+          }),
           resumeThread: Effect.fn("CodexAdapter.resumeThread")(
             function* (threadInput) {
               yield* rejectIfRetired;

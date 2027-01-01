@@ -449,7 +449,14 @@ func run(step: [String: Any]) throws -> [String: Any] {
   case "raster":
     notePosted()
     let points = (step["points"] as? [Any] ?? []).compactMap(point)
-    onMain { inkEngine.addRaster(step, points: points) }
+    if step["tool"] as? String == "selection" {
+      let action = step["action"] as? String ?? ""
+      if let failure = onMain({ inkEngine.select(action, points: points) }) {
+        return ["status": "failed", "detail": failure]
+      }
+    } else {
+      onMain { inkEngine.addRaster(step, points: points) }
+    }
   case "hold":
     let button: CGMouseButton? =
       switch step["button"] as? String {
@@ -730,7 +737,9 @@ func handle(_ line: RequestLines.Line) async {
 
 // MARK: - Main
 
+#if !HELPER_TESTS
 @main
+#endif
 struct DesktopControlHelper {
   static func main() {
     let app = NSApplication.shared

@@ -254,7 +254,39 @@ const orchestrationAdapter = {
   driver,
   getCapabilities: () => Effect.succeed(CodexProviderCapabilities),
   planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" }),
-  openSession: () => Effect.die("sessions are not used by lifecycle tests"),
+  supportsImageInput: true,
+  openSession: ({ providerSessionId, runtimePolicy }) =>
+    Effect.map(
+      DateTime.now,
+      (now) =>
+        ({
+          instanceId: modelSelection.instanceId,
+          driver,
+          providerSessionId,
+          providerSession: {
+            id: providerSessionId,
+            driver,
+            providerInstanceId: modelSelection.instanceId,
+            status: "ready",
+            cwd: runtimePolicy.cwd ?? process.cwd(),
+            model: modelSelection.model,
+            capabilities: CodexProviderCapabilities,
+            createdAt: now,
+            updatedAt: now,
+            lastError: null,
+          },
+          events: Stream.never,
+          startTurn: () => Effect.die("A standby must not start a turn"),
+          ensureThread: () => Effect.die("unexpected native thread"),
+          resumeThread: () => Effect.die("unexpected resume"),
+          steerTurn: () => Effect.die("unexpected steer"),
+          interruptTurn: () => Effect.die("unexpected interrupt"),
+          respondToRuntimeRequest: () => Effect.die("unexpected request"),
+          readThreadSnapshot: () => Effect.die("unexpected read"),
+          rollbackThread: () => Effect.die("unexpected rollback"),
+          forkThread: () => Effect.die("unexpected fork"),
+        }) satisfies ProviderAdapter.ProviderAdapterSessionRuntime,
+    ),
 } as ProviderAdapter.ProviderAdapter["Service"];
 const PROVIDER_HOME = "/homes/codex";
 const providerInstance = {
@@ -267,7 +299,14 @@ const providerInstance = {
   },
   displayName: "Codex test",
   enabled: true,
-  snapshot: { getSnapshot: Effect.succeed({}) } as unknown as ProviderInstance["snapshot"],
+  snapshot: {
+    getSnapshot: Effect.succeed({
+      enabled: true,
+      installed: true,
+      status: "ready",
+      auth: { status: "authenticated" },
+    }),
+  } as unknown as ProviderInstance["snapshot"],
   orchestrationAdapter,
   textGeneration: {} as ProviderInstance["textGeneration"],
 } satisfies ProviderInstance;
@@ -6119,7 +6158,11 @@ const layerTandemBubblesTest = TandemBubbles.layer.pipe(
       layerCheckpointStoreTest,
       layerGitWorkflowTest,
       SqlitePersistence.layerMemory,
-      ServerSettings.layerTest({ defaultModelSelection: modelSelection }),
+      ServerSettings.layerTest({
+        defaultModelSelection: modelSelection,
+        enableDesktopControl: true,
+        tandemLiveSession: true,
+      }),
       layerTestProviderInstanceRegistry,
     ),
   ),
@@ -6131,11 +6174,11 @@ it.layer(layerTandemBubblesTest)("Tandem bubbles", (it) => {
     Effect.gen(function* () {
       const bubbles = yield* TandemBubbles.TandemBubbles;
       const threads = yield* ThreadManagementService.ThreadManagementService;
-      yield* bubbles.warm;
+      yield* bubbles.listen(true);
       const [spare, ...others] = yield* threads.listBubbleThreadIds();
       assert.isDefined(spare);
       assert.lengthOf(others, 0);
-      yield* bubbles.warm;
+      yield* bubbles.listen(true);
       assert.deepEqual(yield* threads.listBubbleThreadIds(), [spare]);
 
       yield* bubbles.promote(spare);
@@ -6143,8 +6186,56 @@ it.layer(layerTandemBubblesTest)("Tandem bubbles", (it) => {
       yield* bubbles.end(spare, "Its goal left the Tandem board.");
       const kept = yield* threads.getThreadShell(spare);
       assert.equal(kept?.kind, "thread");
+      yield* bubbles.listen(false);
       assert.isNull(kept?.archivedAt);
     }),
+  );
+
+  it.effect(
+    "warms without a run, claims one bubble with its frame and removes the unused replacement",
+    () =>
+      Effect.gen(function* () {
+        const bubbles = yield* TandemBubbles.TandemBubbles;
+        const threads = yield* ThreadManagementService.ThreadManagementService;
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        yield* bubbles.listen(true);
+        const spares = Effect.gen(function* () {
+          const { threads: shells } = yield* threads.getShellSnapshot({
+            location: "active",
+            threadIds: yield* threads.listBubbleThreadIds(),
+          });
+          return shells.filter((shell) => shell.latestRunId === null).map((shell) => shell.id);
+        });
+        const [spare] = yield* spares;
+        assert.isDefined(spare);
+        assert.isNull((yield* threads.getThreadShell(spare))?.latestRunId);
+        const threadId = yield* bubbles.launch({
+          goal: "scroll down",
+          finished: true,
+          look: (id) => {
+            assert.equal(id, spare);
+            return Effect.succeed({
+              display: 0,
+              displays: [{ index: 0, width: 800, height: 600, main: true }],
+              frontApp: "TextEdit",
+              pointer: { x: 10, y: 20 },
+              ink: [],
+              monotonicSeconds: 3,
+              screenshot: { data: "/9j/2Q==", mimeType: "image/jpeg", width: 800, height: 600 },
+            });
+          },
+        });
+        assert.equal(threadId, spare);
+        const { messages } = yield* orchestrator.getThreadProjection(threadId);
+        assert.equal(messages[0]?.attachments.length, 1);
+        assert.include(messages[0]?.context?.agentNote, '"frontApp":"TextEdit"');
+        assert.include(messages[0]?.context?.agentNote, '"monotonicSeconds":3');
+        yield* bubbles.listen(true);
+        assert.lengthOf(yield* spares, 1);
+        yield* bubbles.listen(false);
+        assert.deepEqual(yield* spares, []);
+        yield* bubbles.promote(spare);
+      }),
   );
 
   it.effect.each([false, true])(
@@ -6176,7 +6267,7 @@ it.layer(layerTandemBubblesTest)("Tandem bubbles", (it) => {
       const bubbles = yield* TandemBubbles.TandemBubbles;
       const orchestrator = yield* Orchestrator.OrchestratorV2;
       const rules = Effect.gen(function* () {
-        yield* bubbles.warm;
+        yield* bubbles.listen(true);
         const threadId = yield* bubbles.launch({ goal: "Tell Kim I'm late", finished: true });
         const { messages } = yield* orchestrator.getThreadProjection(threadId);
         return messages[0]?.context?.agentNote ?? "";
@@ -6333,7 +6424,7 @@ it.layer(layerTandemBubblesTest)("Tandem bubbles", (it) => {
       const bubbles = yield* TandemBubbles.TandemBubbles;
       const threads = yield* ThreadManagementService.ThreadManagementService;
       const eventSink = yield* EventSink.EventSinkV2;
-      yield* bubbles.warm;
+      yield* bubbles.listen(true);
       const [threadId] = yield* threads.listBubbleThreadIds();
       assert.isDefined(threadId);
       const now = yield* DateTime.now;

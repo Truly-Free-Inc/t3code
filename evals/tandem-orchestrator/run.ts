@@ -181,7 +181,8 @@ const speak = Effect.fn("speak")(function* (run: number) {
             ),
         }),
         Layer.succeed(TandemBubbles.TandemBubbles, {
-          warm: Effect.void,
+          listen: () => Effect.void,
+          acted: () => Effect.void,
           launch: Effect.fnUntraced(function* ({ goal }) {
             const threadId = ThreadId.make(`thread:${goals.size + 1}`);
             goals.set(threadId, goal);

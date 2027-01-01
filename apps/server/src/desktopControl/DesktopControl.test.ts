@@ -38,6 +38,7 @@ import { classifyPillRequest } from "./PillAnswer.ts";
 import type { LiveVoiceEvent } from "./LiveVoiceBridge.ts";
 import { pillMessage, type UtteranceRevision } from "./PillMessage.ts";
 import { emptyState } from "./TandemBoard.ts";
+import * as TandemQueue from "./TandemQueue.ts";
 import * as TandemSession from "./TandemSession.ts";
 import * as TandemTaskLedger from "./TandemTaskLedger.ts";
 import * as TandemVoice from "./TandemVoice.ts";
@@ -1280,6 +1281,44 @@ describe("DesktopControl", () => {
       expect(captures).toHaveLength(0);
     }).pipe(Effect.provide(layer));
   });
+
+  it.effect("starts a bubble on the cached pointer display and acts in its screenshot pixels", () =>
+    Effect.gen(function* () {
+      let read: TandemSession.BubbleLook | undefined;
+      const { layer, sent, captures } = setup({
+        sessionCards: yield* Queue.unbounded<string>(),
+        liveSession: true,
+        capturedAt: 10,
+        session: { attachBubbleLook: (look) => Effect.sync(() => void (read = look)) },
+        act: { results: [{ status: "done" }] },
+      });
+      yield* Effect.gen(function* () {
+        const desktop = yield* DesktopControl.DesktopControl;
+        yield* TestClock.adjust(1);
+        yield* desktop.snapshot({}, {});
+        yield* TestClock.adjust(1300);
+        const frame = yield* read!(thread.threadId);
+        expect(frame).toMatchObject({
+          monotonicSeconds: 10,
+          display: 1,
+          pointer: { x: 784, y: 328 },
+          screenshot: { width: 1568, height: 656, data: "frame1" },
+        });
+        expect(captures).toHaveLength(1);
+        const other = { threadId: ThreadId.make("other-bubble") };
+        yield* read!(other.threadId);
+        yield* desktop.act({ display: 1, observeAfter: false, commands: "click 784 328" }, thread);
+        const click = sent[0]![0]!;
+        expect(click.kind === "click" && click.at?.x).toBeCloseTo(-3440 + 784.5 / (1568 / 3440));
+        const stale = yield* desktop.act(
+          { display: 1, observeAfter: false, commands: "click 784 328" },
+          other,
+        );
+        expect(stale.results[0]?.detail).toContain("Look at the screen again");
+        expect(sent).toHaveLength(1);
+      }).pipe(Effect.provide(layer.pipe(Layer.provide(TandemQueue.layer))));
+    }),
+  );
 
   it.effect("maps screenshot pixels to the display's global points and reports every line", () => {
     const { sent, layer } = setup({

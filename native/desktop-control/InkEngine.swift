@@ -571,7 +571,7 @@ final class RasterInkCanvas {
   }
 
   /// Stamps one physics-modeled dab segment from previous point to `point`.
-  func stamp(tool: String, to point: CGPoint, color: NSColor, baseSize: Double, dt: Double, liftOff: Bool) {
+  func stamp(tool: String, to point: CGPoint, color: NSColor, baseSize: Double, dt: Double, liftOff: Bool, publish: Bool = true) {
     guard let ctx = ensureContext() else { return }
     let from = toolLastPoint[tool] ?? point
     toolLastPoint[tool] = point
@@ -625,13 +625,58 @@ final class RasterInkCanvas {
     }
     ctx.restoreGState()
 
+    if publish { refresh() }
+  }
+
+  private func refresh() {
     hasInk = true
-    if let img = ctx.makeImage() {
+    if let img = bitmap?.makeImage() {
       CATransaction.begin()
       CATransaction.setDisableActions(true)
       layer.contents = img
       CATransaction.commit()
     }
+  }
+
+  struct Selection {
+    let image: CGImage
+    let rect: CGRect
+    let path: CGPath
+  }
+
+  func capture(_ points: [CGPoint], cut: Bool) -> Selection? {
+    guard points.count >= 3, let bitmap else { return nil }
+    let path = CGMutablePath()
+    path.addLines(between: points)
+    path.closeSubpath()
+    let pixels = path.boundingBoxOfPath.applying(CGAffineTransform(scaleX: scale, y: scale))
+      .integral.intersection(CGRect(x: 0, y: 0, width: widthPx, height: heightPx))
+    guard !pixels.isEmpty, let image = bitmap.makeImage()?.cropping(to: pixels) else { return nil }
+    let rect = pixels.applying(CGAffineTransform(scaleX: 1 / scale, y: 1 / scale))
+    if cut {
+      bitmap.saveGState()
+      bitmap.addPath(path)
+      bitmap.clip(using: .evenOdd)
+      bitmap.clear(rect)
+      bitmap.restoreGState()
+      refresh()
+    }
+    return Selection(image: image, rect: rect, path: path)
+  }
+
+  func paste(_ selection: Selection, at point: CGPoint) {
+    guard let ctx = ensureContext() else { return }
+    let rect = selection.rect
+    ctx.saveGState()
+    ctx.translateBy(x: point.x - rect.minX, y: point.y - rect.minY)
+    ctx.addPath(selection.path)
+    ctx.clip(using: .evenOdd)
+    // CGImage rows run opposite the canvas's top-left drawing coordinates.
+    ctx.translateBy(x: rect.minX, y: rect.maxY)
+    ctx.scaleBy(x: 1, y: -1)
+    ctx.draw(selection.image, in: CGRect(origin: .zero, size: rect.size))
+    ctx.restoreGState()
+    refresh()
   }
 
   func clear() {
@@ -709,7 +754,7 @@ final class LocalAnnotationBoard {
     }
   }
 
-  private func local(_ p: CGPoint) -> CGPoint {
+  fileprivate func local(_ p: CGPoint) -> CGPoint {
     CGPoint(x: p.x - display.bounds.origin.x, y: p.y - display.bounds.origin.y)
   }
 
@@ -792,9 +837,30 @@ final class LocalAnnotationBoard {
     }
   }
 
+  // A selection in the same batch can arrive before the next display-link tick.
+  func finishRasterStroke() {
+    guard let job = activeRasterJob else { return }
+    activeRasterJob = nil
+    let drawn = job.progress * pathLength(job.points)
+    var distance = 0.0
+    for (i, point) in job.points.enumerated() {
+      if i > 0 {
+        let previous = job.points[i - 1]
+        distance += hypot(point.x - previous.x, point.y - previous.y)
+      }
+      let last = i == job.points.count - 1
+      if distance < drawn && !last { continue }
+      raster.stamp(tool: job.tool, to: point, color: job.color, baseSize: job.size,
+        dt: 0.016, liftOff: last && job.liftAtEnd, publish: last)
+    }
+    if job.liftAtEnd { raster.resetTool(job.tool) }
+    inkCursor.fadeOut()
+  }
+
   func addRaster(
     tool: String, phase: String, points: [CGPoint], color: String?, size: Double?, speed: Double?
   ) {
+    finishRasterStroke()
     let resolvedColor = resolveColor(color) ?? (tool == "marker" ? srgb(0xFFCC00) : inkColor)
     let defaultSize = tool == "marker" ? 24.0 : tool == "eraser" ? 28.0 : 5.5
     let brushSize = size ?? defaultSize
@@ -1587,6 +1653,35 @@ final class InkEngine {
     return mark
   }
 
+  private var lasso: [CGPoint] = []
+  private var clipboard: (selection: RasterInkCanvas.Selection, origin: CGPoint)?
+
+  func select(_ action: String, points: [CGPoint]) -> String? {
+    if action == "paste" {
+      guard let clipboard else { return "Copy or cut raster ink before pasting." }
+      let destination = points.first ?? clipboard.origin
+      guard let board = board(for: destination) else { return "No ink display available." }
+      board.finishRasterStroke()
+      board.raster.paste(clipboard.selection, at: board.local(destination))
+      board.panel.orderFrontRegardless()
+    } else {
+      if !points.isEmpty { lasso = points }
+      guard lasso.count >= 3, let first = lasso.first, let board = board(for: first) else {
+        return "Select raster ink with a lasso first."
+      }
+      if action == "lasso" { return nil }
+      guard action == "copy" || action == "cut" else { return "Unknown selection action." }
+      board.finishRasterStroke()
+      guard let selection = board.raster.capture(lasso.map(board.local), cut: action == "cut") else {
+        return "No raster canvas or invalid lasso."
+      }
+      clipboard = (selection, CGPoint(x: board.display.bounds.minX + selection.rect.minX,
+        y: board.display.bounds.minY + selection.rect.minY))
+    }
+    changed()
+    return nil
+  }
+
   func addRaster(_ step: [String: Any], points: [CGPoint]) {
     let tool = step["tool"] as? String ?? "pen"
     let phase = step["phase"] as? String ?? "stroke"
@@ -1604,6 +1699,8 @@ final class InkEngine {
       if board.clear(id: id, name: name) { removed = true }
     }
     if id == nil && name == nil {
+      lasso = []
+      clipboard = nil
       closePanel.hide()
       removed = true
     } else if let closeID = closePanel.targetMarkID, closeID == id {
