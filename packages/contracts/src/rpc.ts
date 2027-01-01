@@ -630,6 +630,8 @@ import {
   BotMutationResult,
   BotRoutinesOverview,
   BotRoutinesOverviewInput,
+  BotRoutineHistory,
+  BotRoutineHistoryInput,
   BotSetEnabledInput,
   BotAnswerOwnerGatewayOfferInput,
   BotAnswerConfigureTruHubOfferInput,
@@ -941,6 +943,7 @@ export const WS_METHODS = {
   botsMessage: "bots.message",
   botsPlanRoutineImport: "bots.planRoutineImport",
   botsApplyRoutineImport: "bots.applyRoutineImport",
+  botsRoutineHistory: "bots.routineHistory",
   botsRoutinesOverview: "bots.routinesOverview",
   botsSetRoutineLimits: "bots.setRoutineLimits",
   botsSetRoutineCap: "bots.setRoutineCap",
@@ -3513,6 +3516,11 @@ const WsBotsApplyRoutineImportRpc = Rpc.make(WS_METHODS.botsApplyRoutineImport, 
   error: Schema.Union([RoutineImportError, EnvironmentAuthorizationError]),
 });
 
+const WsBotsRoutineHistoryRpc = Rpc.make(WS_METHODS.botsRoutineHistory, {
+  payload: BotRoutineHistoryInput,
+  success: BotRoutineHistory,
+  error: Schema.Union([BotError, EnvironmentAuthorizationError]),
+});
 const WsBotsRoutinesOverviewRpc = Rpc.make(WS_METHODS.botsRoutinesOverview, {
   payload: BotRoutinesOverviewInput,
   success: BotRoutinesOverview,
@@ -4004,6 +4012,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsBotsMessageRpc,
   WsBotsPlanRoutineImportRpc,
   WsBotsApplyRoutineImportRpc,
+  WsBotsRoutineHistoryRpc,
   WsBotsRoutinesOverviewRpc,
   WsBotsSetRoutineLimitsRpc,
   WsBotsSetRoutineCapRpc,

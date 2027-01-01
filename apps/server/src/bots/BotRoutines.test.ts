@@ -195,6 +195,7 @@ const runOnce = (
   tokens: { input: number; output: number },
   status: "completed" | "failed" = "completed",
   error: string | null = null,
+  providerFailure = false,
 ) =>
   Effect.gen(function* () {
     const messageId = MessageId.make(`scheduled-task-message:${n}`);
@@ -222,6 +223,7 @@ const runOnce = (
       runId,
       status,
       error,
+      providerFailure,
     });
     return { gate, pause };
   });
@@ -248,6 +250,24 @@ it.effect("records each run's estimated cost against the bot, routine and asker"
       expect(overview.spentTodayUsd).toBeCloseTo(4.5);
       expect(overview.ownerSpentTodayUsd).toBeCloseTo(4.5);
       expect(overview.health).toBe("ok");
+    }),
+  ),
+);
+
+it.effect("pages routine runs and skips with their delivery outcomes", () =>
+  withRoutines((routines, world) =>
+    Effect.gen(function* () {
+      yield* runOnce(routines, world, 1, { input: 0, output: 0 });
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`INSERT INTO routine_output_delivery(message_id,output_index,task_id,output_type,outcome,error,at) VALUES ('scheduled-task-message:1',0,${taskId},'slack_post','failed','channel_not_found','2026-07-01T12:00:02.000Z')`;
+      yield* sql`INSERT INTO routine_trigger_skip(at,task_id,bot_id,trigger_type,reason,detail) VALUES ('2026-07-01T12:00:03.000Z',${taskId},${botId},'slack_message','loop_guard','repeat')`;
+      const page = yield* routines.history({ botId, taskId, limit: 1 });
+      expect(page.entries[0]?.status).toBe("skipped");
+      expect(page.next).not.toBeNull();
+      const next = yield* routines.history({ botId, taskId, limit: 1, cursor: page.next! });
+      expect(next.entries[0]?.status).toBe("completed");
+      expect(next.entries[0]?.deliveries[0]?.error).toBe("channel_not_found");
+      expect(next.next).toBeNull();
     }),
   ),
 );
@@ -370,6 +390,25 @@ it.effect("three failures in a row pause the routine as repeated_failures", () =
       expect(results[1]!.pause).toBeUndefined();
       expect(results[2]!.pause).toEqual({ by: "system", reason: "repeated_failures" });
       expect((yield* routines.overview(botId)).routines[0]?.health).toBe("failing");
+    }),
+  ),
+);
+
+it.effect("provider sign-in and limits never pause the routine", () =>
+  withRoutines((routines, world) =>
+    Effect.gen(function* () {
+      for (const n of [1, 2, 3]) {
+        const { pause } = yield* runOnce(
+          routines,
+          world,
+          n,
+          { input: 0, output: 0 },
+          "failed",
+          "401 Unauthorized",
+          true,
+        );
+        expect(pause).toBeUndefined();
+      }
     }),
   ),
 );

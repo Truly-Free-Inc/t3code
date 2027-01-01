@@ -392,6 +392,7 @@ export function BotEditorForm({
             disabled={saving || !canOperate}
             fallbacks={draft.fallbackModelSelections}
             primaryInstanceId={selection?.instanceId ?? null}
+            primaryModel={selection?.model}
             instanceEntries={instanceEntries}
             modelOptionsByInstance={modelOptionsByInstance}
             isUsable={(instanceId) => botProviders.some((entry) => entry.instanceId === instanceId)}

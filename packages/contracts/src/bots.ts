@@ -522,6 +522,37 @@ export const RoutineRun = Schema.Struct({
 });
 export type RoutineRun = typeof RoutineRun.Type;
 
+const RoutineHistoryCursor = Schema.Struct({ at: IsoDateTime, key: Schema.String });
+export const BotRoutineHistoryInput = Schema.Struct({
+  botId: BotId,
+  taskId: ScheduledTaskId,
+  cursor: Schema.optionalKey(RoutineHistoryCursor),
+  limit: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 100 }))),
+});
+export type BotRoutineHistoryInput = typeof BotRoutineHistoryInput.Type;
+export const BotRoutineHistory = Schema.Struct({
+  entries: Schema.Array(
+    Schema.Struct({
+      key: Schema.String,
+      status: Schema.String,
+      startedAt: IsoDateTime,
+      finishedAt: Schema.NullOr(IsoDateTime),
+      threadId: Schema.NullOr(ThreadId),
+      error: Schema.NullOr(Schema.String),
+      failover: Schema.NullOr(Schema.String),
+      deliveries: Schema.Array(
+        Schema.Struct({
+          type: Schema.String,
+          outcome: Schema.String,
+          error: Schema.NullOr(Schema.String),
+        }),
+      ),
+    }),
+  ),
+  next: Schema.NullOr(RoutineHistoryCursor),
+});
+export type BotRoutineHistory = typeof BotRoutineHistory.Type;
+
 const UsdAmount = Schema.Number.check(Schema.isGreaterThanOrEqualTo(0));
 
 /** Limits on a bot's routines. Null budgets mean no limit. */
@@ -544,6 +575,8 @@ export const BotRoutineAlert = Schema.Struct({
 export type BotRoutineAlert = typeof BotRoutineAlert.Type;
 
 export const BotRoutineSummary = Schema.Struct({
+  modelOverride: Schema.optionalKey(ModelSelection),
+  fallbackModelSelections: Schema.optionalKey(BotFallbackModelSelections),
   taskId: ScheduledTaskId,
   title: TrimmedNonEmptyString,
   enabled: Schema.Boolean,

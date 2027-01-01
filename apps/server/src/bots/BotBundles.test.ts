@@ -1,3 +1,4 @@
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { assert, it } from "@effect/vitest";
 import { type Bot, BotError } from "@t3tools/contracts/bots";
 import { BotBundle, type BotBundleImportInput } from "@t3tools/contracts/botBundle";
@@ -112,6 +113,15 @@ const newStore = (): Store => ({
           { type: "fixed_time", timeOfDay: "09:00" },
           {
             costCapUsd: 2,
+            timeZone: "America/Denver",
+            runsRemaining: 3,
+            threadMode: "new_thread",
+            modelOverride: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
+            fallbackModelSelections: [
+              { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4-mini" },
+            ],
+            skills: ["digest"],
+            outputs: [{ type: "pr_comment" }],
           },
         ),
         task("task-2", "On deploy", { type: "webhook", signature: null }),
@@ -331,6 +341,15 @@ it.effect(
           schedule: { type: "fixed_time", timeOfDay: "09:00" },
           enabled: true,
           costCapUsd: 2,
+          timeZone: "America/Denver",
+          runsRemaining: 3,
+          threadMode: "new_thread",
+          modelOverride: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
+          fallbackModelSelections: [
+            { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4-mini" },
+          ],
+          skills: ["digest"],
+          outputs: [{ type: "pr_comment" }],
           sourceTaskId: "task-1",
         },
       ]);
@@ -403,6 +422,15 @@ it.effect("imports a bundle as a new bot that stays off, with its brain, skills 
         schedule: { type: "fixed_time", timeOfDay: "09:00" } as never,
         enabled: true,
         costCapUsd: 2,
+        timeZone: "America/Denver",
+        runsRemaining: 3,
+        threadMode: "new_thread",
+        modelOverride: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
+        fallbackModelSelections: [
+          { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4-mini" },
+        ],
+        skills: ["digest"],
+        outputs: [{ type: "pr_comment" }],
       },
     ]);
     assert.deepStrictEqual(leftOut, [

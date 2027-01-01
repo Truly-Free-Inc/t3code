@@ -107,6 +107,9 @@ export const layer = McpToolAccess.toLayer(BotFleetToolkit, {
             instructionsPreview: previewInstructions(bot.instructions),
             ...(bot.brainPath === undefined ? {} : { brainPath: bot.brainPath }),
             ...(bot.latestThreadId === undefined ? {} : { latestThreadId: bot.latestThreadId }),
+            ...(bot.fallbackModelSelections === undefined
+              ? {}
+              : { fallbackModelSelections: bot.fallbackModelSelections }),
             modelSelection: bot.modelSelection,
           })),
       };
@@ -197,6 +200,9 @@ export const layer = McpToolAccess.toLayer(BotFleetToolkit, {
             ? {}
             : { avatarCharacter: params.avatarCharacter }),
           instructions: params.instructions,
+          ...(params.fallbackModelSelections === undefined
+            ? {}
+            : { fallbackModelSelections: params.fallbackModelSelections }),
           modelSelection,
           runtimeMode: params.runtimeMode ?? "full-access",
           toolPolicy: {

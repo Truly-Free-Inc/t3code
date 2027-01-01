@@ -26,6 +26,7 @@ import Fork021 from "./Migrations/fork/021_BotConfigChanges.ts";
 import Fork022 from "./Migrations/fork/022_BotThreadInstructionsSeen.ts";
 import Fork023 from "./Migrations/fork/023_PersonalSlackThreadTaint.ts";
 import Fork024 from "./Migrations/fork/024_BubbleThreadsIndex.ts";
+import Fork027 from "./Migrations/fork/027_RoutineFallbacks.ts";
 import Fork026 from "./Migrations/fork/026_Notifications.ts";
 import Fork025 from "./Migrations/fork/025_SubscriptionEvents.ts";
 
@@ -60,6 +61,7 @@ const forkMigrationEntries = [
   [24, "BubbleThreadsIndex", Fork024],
   [25, "SubscriptionEvents", Fork025],
   [26, "Notifications", Fork026],
+  [27, "RoutineFallbacks", Fork027],
 ] as const;
 
 const latestForkMigrationId = Math.max(...forkMigrationEntries.map(([id]) => id));

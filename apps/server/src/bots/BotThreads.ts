@@ -278,7 +278,10 @@ export class BotAnswerRefusedError extends Schema.TaggedError<BotAnswerRefusedEr
 export const continuedRunId = (input: {
   readonly run: Pick<
     OrchestrationV2Run,
-    "restartContinuationOfRunId" | "manualContinuationOfRunId" | "usageLimitContinuationOfRunId"
+    | "failoverOfRunId"
+    | "restartContinuationOfRunId"
+    | "manualContinuationOfRunId"
+    | "usageLimitContinuationOfRunId"
   >;
   readonly message?: Pick<
     OrchestrationV2ConversationMessage,
@@ -288,6 +291,7 @@ export const continuedRunId = (input: {
   readonly inheritedBackgroundRunIds: ReadonlyArray<RunId>;
 }): RunId | undefined => {
   const linked =
+    input.run.failoverOfRunId ??
     input.run.restartContinuationOfRunId ??
     input.run.manualContinuationOfRunId ??
     input.run.usageLimitContinuationOfRunId ??
