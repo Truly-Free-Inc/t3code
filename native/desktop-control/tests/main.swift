@@ -648,6 +648,17 @@ do {
   let busy = SessionPillState(listening: true, working: true, status: "Checking Stripe")
   let waiting = SessionPillState(asking: true)
   check(waiting.mic == .crossed && waiting.rim == .outlined, "Mic off keeps its neutral hairline while an approval waits")
+  var visibility = PillVisibility()
+  visibility.hiddenByUser = true
+  visibility.activityChanged(from: true, to: true)
+  visibility.activityChanged(from: true, to: false)
+  check(!visibility.shouldRestore(off, sessionVoice: true, composing: false, hasAnswer: false),
+    "Mic off and Mission Control exit keep a dismissed session hidden")
+  check(!visibility.shouldRestore(busy, sessionVoice: true, composing: false, hasAnswer: false),
+    "an update to the same turn does not summon a dismissed pill")
+  visibility.activityChanged(from: false, to: true)
+  check(visibility.shouldRestore(waiting, sessionVoice: true, composing: false, hasAnswer: false),
+    "new activity brings the pill back even across Mission Control")
   var gate = HearingGate()
   if asleep.mark == .moon, asleep.mic == .waiting, asleep.words == "Sleeping",
     off.mark == .fadedLogo, off.mic == .crossed, off.words == "Off",

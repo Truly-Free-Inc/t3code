@@ -4,7 +4,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
 import type { OpenTandemCallSocket } from "./tandemCallConnection.ts";
 import { pcmBytes, pcmMs, TandemCallWords } from "./tandemCallHearing.ts";
 import { TandemMicrophone, type TandemMicrophoneFace } from "./tandemMicrophone.ts";
-import { tandemPillFace } from "./tandemPill.ts";
+import { tandemPillFace, tandemPillNeedsAttention } from "./tandemPill.ts";
 
 it("keeps Stop available for an approval with the mic off without sending an alert rim", () => {
   const face = tandemPillFace({
@@ -19,6 +19,30 @@ it("keeps Stop available for an approval with the mic off without sending an ale
   });
   expect(face).toMatchObject({ mark: "stop", mic: "crossed" });
   expect(face).not.toHaveProperty("asking");
+});
+
+it("a dismissed Windows pill stays hidden through status updates until a new activity starts", () => {
+  const idle = { asking: false, working: false, listening: false };
+  const working = { ...idle, working: true };
+  expect(tandemPillNeedsAttention(idle, idle)).toBe(false);
+  expect(tandemPillNeedsAttention(working, working)).toBe(false);
+  expect(tandemPillNeedsAttention(working, idle)).toBe(false);
+  expect(tandemPillNeedsAttention(idle, working)).toBe(true);
+  expect(tandemPillNeedsAttention(working, { ...working, asking: true })).toBe(true);
+  expect(tandemPillNeedsAttention(idle, { ...idle, listening: true })).toBe(true);
+});
+
+it("Hide Tandem closes both armed Control capture and a listening microphone", () => {
+  const { microphone, capturing, said } = setup();
+  microphone.controlKey("pressed");
+  expect(capturing()).toBe(true);
+  microphone.mute();
+  expect(capturing()).toBe(false);
+  microphone.controlKey("double-press");
+  expect(capturing()).toBe(true);
+  microphone.mute();
+  expect(capturing()).toBe(false);
+  expect(said.at(-1)).toEqual({ event: "listening", state: "off" });
 });
 
 beforeEach(() => void vi.useFakeTimers());

@@ -21,6 +21,7 @@ import * as PubSub from "effect/PubSub";
 import * as Queue from "effect/Queue";
 import * as References from "effect/References";
 import * as Stream from "effect/Stream";
+import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as ServerConfig from "../config.ts";
@@ -2322,6 +2323,46 @@ require("node:readline").createInterface({ input: process.stdin }).on("line", (l
       // Written, it cuts nothing off.
       expect(yield* order(false)).toEqual([]);
     }),
+  );
+
+  it.effect(
+    "mic off cuts playback, drops the queue and shows late replies silently until unmuted",
+    () =>
+      Effect.gen(function* () {
+        const calls = yield* Queue.unbounded<string>();
+        const cards = yield* Queue.unbounded<string>();
+        const over = yield* Queue.unbounded<TandemReplyOver>();
+        const on = emptyState("fallback").board;
+        const off = { ...on, listening: "off" as const };
+        const board = yield* SubscriptionRef.make<TandemBoard>(off);
+        const { spoken, told, layer } = setup({
+          calls,
+          sessionCards: cards,
+          repliesOver: over,
+          voice: { replies: true },
+          session: { board: SubscriptionRef.get(board), boards: SubscriptionRef.changes(board) },
+        });
+        yield* Effect.gen(function* () {
+          const desktop = yield* DesktopControl.DesktopControl;
+          const say = (text: string) => desktop.speakReply({ text, aloud: true }, thread);
+          expect(yield* say("Muted.")).toEqual({ spoken: false, shown: true });
+          expect(yield* Queue.take(cards)).toBe("Muted.");
+          yield* SubscriptionRef.set(board, on);
+          yield* say("Playing.");
+          yield* called(calls, "speak");
+          yield* say("Queued.");
+          yield* SubscriptionRef.set(board, off);
+          yield* called(calls, "cut 1");
+          expect(yield* say("Late.")).toEqual({ spoken: false, shown: true });
+          expect(yield* Queue.take(cards)).toBe("Late.");
+          expect(told.at(-1)).toEqual({ text: "Late.", aloud: false });
+          yield* Queue.offer(over, { event: "reply-over", turn: 1, cut: "stop" });
+          yield* SubscriptionRef.set(board, on);
+          yield* say("Back.");
+          yield* called(calls, "speak");
+          expect(spoken).toEqual(["Playing.", "Back."]);
+        }).pipe(Effect.provide(layer));
+      }),
   );
 
   describe("two replies at once, with voice on", () => {

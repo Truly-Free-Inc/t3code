@@ -25,6 +25,13 @@ export interface TandemPillState {
   readonly status: string;
 }
 
+type Activity = Pick<TandemPillState, "listening" | "working" | "asking">;
+
+/** A status refresh within the same turn must not undo Hide Tandem. */
+export function tandemPillNeedsAttention(before: Activity, next: Activity): boolean {
+  return next.listening || (next.working && !before.working) || (next.asking && !before.asking);
+}
+
 export interface TandemPillFace {
   readonly mark: "logo" | "faded-logo" | "moon" | "stop";
   readonly mic: "open" | "waiting" | "crossed";

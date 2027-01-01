@@ -58,3 +58,16 @@ struct HearingGate {
 }
 
 enum Rim { case plain, outlined, focused, listening, error }
+
+struct PillVisibility {
+  var hiddenByUser = false
+
+  // A status refresh within the same turn must not undo Hide Tandem.
+  mutating func activityChanged(from previous: Bool, to current: Bool) {
+    if current && !previous { hiddenByUser = false }
+  }
+
+  func shouldRestore(_ state: SessionPillState, sessionVoice: Bool, composing: Bool, hasAnswer: Bool) -> Bool {
+    !hiddenByUser && (composing || state.working || state.listening || sessionVoice || hasAnswer)
+  }
+}

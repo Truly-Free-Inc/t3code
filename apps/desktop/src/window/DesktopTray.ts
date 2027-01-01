@@ -4,6 +4,8 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as Semaphore from "effect/Semaphore";
+import * as Stream from "effect/Stream";
+import * as SubscriptionRef from "effect/SubscriptionRef";
 import { msg } from "gt-i18n";
 
 import * as Electron from "electron";
@@ -51,10 +53,12 @@ export const make = Effect.gen(function* () {
     );
   };
 
+  let showTandem: (() => void) | undefined;
   const applyContextMenu = (target: Electron.Tray) => {
     target.setContextMenu(
       Electron.Menu.buildFromTemplate([
         { label: m(msg`Open ${{ appName: environment.displayName }}`), click: activate },
+        ...(showTandem ? [{ label: m(msg("Show Tandem")), click: showTandem }] : []),
         { type: "separator" },
         {
           label: m(msg`Quit ${{ appName: environment.displayName }}`),
@@ -66,14 +70,26 @@ export const make = Effect.gen(function* () {
     );
   };
 
-  const unsubscribeLocaleChange = onLocaleChange(() => {
+  const refreshMenu = () => {
     if (tray === null) return;
     try {
       applyContextMenu(tray);
     } catch (error) {
-      void runPromise(logWarning("failed to refresh the tray menu for locale change", { error }));
+      void runPromise(logWarning("failed to refresh the tray menu", { error }));
     }
-  });
+  };
+  const unsubscribeLocaleChange = onLocaleChange(refreshMenu);
+  if (environment.platform === "win32") {
+    yield* SubscriptionRef.changes(state.showTandem).pipe(
+      Stream.runForEach((show) =>
+        Effect.sync(() => {
+          showTandem = show;
+          refreshMenu();
+        }),
+      ),
+      Effect.forkScoped,
+    );
+  }
 
   const destroyTray = Effect.sync(() => {
     const previous = tray;

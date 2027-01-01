@@ -385,6 +385,7 @@ export const make = Effect.fn("TandemCards.make")(function* (input: {
   });
   yield* surface.events.pipe(
     Stream.runForEach((event) => {
+      if (event.event === "clear-overlays") return sessionCards.clearDismissible();
       if (event.event === "ink-visibility") {
         if (!event.visible) return Effect.asVoid(forget(INK.id));
         return SubscriptionRef.update(cards, (all) =>

@@ -251,6 +251,8 @@ final class MenuBar: NSObject, NSMenuDelegate {
     item.button?.toolTip = "Tandem"
   }
 
+  func menuWillOpen(_ menu: NSMenu) { launcher.showIfHidden() }
+
   func menuNeedsUpdate(_ menu: NSMenu) {
     menu.removeAllItems()
     let ask = NSMenuItem(title: "Ask Tandem…  ⌥Space", action: #selector(askTandem), keyEquivalent: "")
@@ -599,6 +601,8 @@ func handle(_ line: RequestLines.Line) async {
     let first = request["first"] as? Bool ?? false
     let turn = request["turn"] as? Int
     onMain {
+      // A first chunk can still be in flight when the user mutes. Previews while off have no turn.
+      guard turn == nil || launcher.listening else { return }
       if first {
         launcher.hush(by: .next)
         if let turn { replyPlayer.begin(turn) }

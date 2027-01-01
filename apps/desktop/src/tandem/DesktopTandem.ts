@@ -12,9 +12,11 @@ import * as Path from "effect/Path";
 import * as PubSub from "effect/PubSub";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
+import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as Electron from "electron";
 
 import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
+import * as DesktopState from "../app/DesktopState.ts";
 import * as ElectronWindow from "../electron/ElectronWindow.ts";
 import * as TandemScreenLock from "./TandemScreenLock.ts";
 import { TandemWindows } from "./TandemWindows.ts";
@@ -33,6 +35,7 @@ export class DesktopTandem extends Context.Service<
 
 const make = Effect.gen(function* () {
   const environment = yield* DesktopEnvironment.DesktopEnvironment;
+  const state = yield* DesktopState.DesktopState;
   const electronWindow = yield* ElectronWindow.ElectronWindow;
   const path = yield* Path.Path;
   const context = yield* Effect.context<never>();
@@ -54,6 +57,7 @@ const make = Effect.gen(function* () {
       voice: path.join(environment.dirname, "tandem-voice-preload.cjs"),
     },
     (event: TandemSurfaceEvent) => void runSync(publish(event)),
+    (show) => runSync(SubscriptionRef.set(state.showTandem, show)),
   );
   yield* Effect.forkScoped(TandemScreenLock.watch((isLocked) => windows.screen(isLocked)));
   // The app quits when its last window closes, and Tandem's are never the user's last.
