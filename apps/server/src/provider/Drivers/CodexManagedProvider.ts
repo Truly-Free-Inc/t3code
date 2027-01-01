@@ -379,6 +379,7 @@ export const makeManagedCodexProvider = Effect.fn("makeManagedCodexProvider")(fu
   const orchestrationAdapter = yield* makeLazyProviderAdapter({
     instanceId,
     driver: DRIVER,
+    supportsImageInput: true,
     checksVersionAtHandshake: false,
     requiresInstallationWhileRunning: true,
     viewedIdlePolicy: codexViewedIdlePolicy,
