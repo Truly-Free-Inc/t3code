@@ -24,7 +24,8 @@ export type RasterTool =
   | "pen6"
   | "pen7"
   | "marker"
-  | "eraser";
+  | "eraser"
+  | "selection";
 
 export type DesktopCommand =
   | {
@@ -68,6 +69,7 @@ export type DesktopCommand =
   | {
       readonly kind: "raster";
       readonly tool: RasterTool;
+      readonly action?: "lasso" | "copy" | "cut" | "paste";
       readonly phase: "stroke" | "continue" | "up";
       readonly points: ReadonlyArray<Point>;
       readonly color?: string;
@@ -1015,6 +1017,29 @@ function parseLine(line: string, bounds: Bounds): DesktopCommand | string {
       if (label === undefined || label.trim() === "")
         return "confirm's label must be one JSON string.";
       return { kind: "confirm", seconds, at, label: label.trim() };
+    }
+    case "lasso":
+    case "selection": {
+      const action = verb === "lasso" ? "lasso" : tokens.shift()?.toLowerCase();
+      if (action !== "lasso" && action !== "copy" && action !== "cut" && action !== "paste") {
+        return "selection takes copy, cut or paste.";
+      }
+      if (action === "paste") {
+        if (tokens.length !== 0 && tokens.length !== 2)
+          return "selection paste takes optional X Y.";
+      } else if (
+        tokens.length % 2 !== 0 ||
+        (tokens.length < 6 && (action === "lasso" || tokens.length > 0))
+      ) {
+        return "A lasso takes at least three X Y points.";
+      }
+      const points: Point[] = [];
+      for (let i = 0; i < tokens.length; i += 2) {
+        const p = point(tokens, i, bounds);
+        if (typeof p === "string") return p;
+        points.push(p);
+      }
+      return { kind: "raster", tool: "selection", phase: "stroke", action, points };
     }
     case "sleep": {
       const ms = tokens.length === 0 ? 32 : Number(tokens[0]);

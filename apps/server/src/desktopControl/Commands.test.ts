@@ -9,6 +9,55 @@ const decodeAct = Schema.decodeSync(DesktopActInput);
 const bounds = { width: 1000, height: 800 };
 
 describe("parseCommands", () => {
+  it("parses Mac raster lassos and validates selection destinations", () => {
+    const polygon = "10 20 80 20 10 90";
+    const points = [
+      { x: 10, y: 20 },
+      { x: 80, y: 20 },
+      { x: 10, y: 90 },
+    ];
+    expect(parseCommands(`lasso ${polygon}\nselection copy\nselection cut`, bounds)).toMatchObject({
+      ok: true,
+      lines: [
+        { command: { tool: "selection", action: "lasso", points } },
+        { command: { tool: "selection", action: "copy", points: [] } },
+        { command: { tool: "selection", action: "cut", points: [] } },
+      ],
+    });
+    for (const action of ["copy", "cut"]) {
+      expect(
+        parseCommands(
+          `selection ${action} ${polygon}\nselection paste 50 60\nselection paste`,
+          bounds,
+        ),
+      ).toMatchObject({
+        ok: true,
+        lines: [
+          { command: { kind: "raster", tool: "selection", action, points } },
+          {
+            command: {
+              kind: "raster",
+              tool: "selection",
+              action: "paste",
+              points: [{ x: 50, y: 60 }],
+            },
+          },
+          { command: { kind: "raster", tool: "selection", action: "paste", points: [] } },
+        ],
+      });
+    }
+    for (const line of [
+      "selection",
+      "selection delete",
+      "selection cut 1 2 3 4",
+      "selection copy 1 2 3 4 5 800",
+      "selection paste 1",
+      "selection paste 1 2 3 4",
+    ]) {
+      expect(parseCommands(line, bounds).ok).toBe(false);
+    }
+  });
+
   it("distinguishes monotonic deadlines and signed pointer-lock deltas", () => {
     expect(parseCommands("wait @123.75\nmove +8 -4 locked", bounds)).toMatchObject({
       ok: true,

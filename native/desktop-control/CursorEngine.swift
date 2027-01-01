@@ -502,6 +502,7 @@ final class SkydiveCursorView: NSView {
     }
     stage.frame = bounds
     sprite.trail?.frame = bounds
+    parkedCursor.updateProximity(agentPoint: frame.opacity > 0 ? frame.position : nil)
     stage.opacity = Float(frame.opacity)
     var state = CursorSpriteState()
     state.velocity = CGVector(dx: frame.velocity.x, dy: frame.velocity.y)
@@ -784,6 +785,7 @@ final class CursorEngine {
     lingeringVoice = false
     lingerTimer?.cancel()
     lingerTimer = nil
+    parkedCursor.updateProximity(agentPoint: nil)
     activeDisplayID = nil
     for entry in boards {
       entry.view.hideSprite()

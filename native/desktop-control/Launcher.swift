@@ -926,15 +926,14 @@ final class Launcher: NSObject, NSTextViewDelegate {
       if dragging {
         self.snapGeneration += 1
         self.placing = false
-        PrivateAPI.shared.setBackgroundCursor(.closedHand)
       } else {
         if self.layoutDeferredDuringDrag {
           self.layoutDeferredDuringDrag = false
           self.layout()
         }
         self.snapToTopRailIfClose()
-        PrivateAPI.shared.setBackgroundCursor(.arrow)
       }
+      self.updateBackgroundHoverCursor(at: pointerLocation())
     }
     let handleDragMove: (NSPoint) -> Void = { [weak self] origin in
       self?.dragMoved(to: origin)
@@ -1028,6 +1027,7 @@ final class Launcher: NSObject, NSTextViewDelegate {
   /// Toggles click-through on the pill + shadow panel so agent clicks pass straight underneath.
   func setPointerPassthrough(_ on: Bool) {
     passthroughActive = on
+    updateBackgroundHoverCursor(at: pointerLocation())
     panel.ignoresMouseEvents = on
     shadowPanel.ignoresMouseEvents = true
   }
@@ -1043,26 +1043,32 @@ final class Launcher: NSObject, NSTextViewDelegate {
     if composing && !editorScroll.isHidden && editorScroll.bounds.contains(inEditor) {
       return .iBeam
     }
-    return .arrow
+    return stack.hitTest(inWin) is FlippedDragContainer ? .openHand : .arrow
+  }
+
+  private func resetHoverCursor() {
+    hoveringPill = false
+    guard lastBackgroundCursor != nil else { return }
+    lastBackgroundCursor = nil
+    PrivateAPI.shared.setBackgroundCursor(.arrow)
   }
 
   private func updateBackgroundHoverCursor(at globalPoint: CGPoint) {
-    guard panel.isVisible, !pointer.isHeld, !passthroughActive else { return }
+    guard panel.isVisible, !pointer.isHeld, !passthroughActive else { return resetHoverCursor() }
     let cocoa = cocoaPoint(globalPoint)
     let inside = panel.frame.contains(cocoa)
     if inside != hoveringPill {
       hoveringPill = inside
       if !composing && !draggingPill { layout() }
     }
-    if inside {
+    if inside || draggingPill {
       let desired = cursorShape(at: globalPoint)
       if desired !== lastBackgroundCursor {
         lastBackgroundCursor = desired
         PrivateAPI.shared.setBackgroundCursor(desired)
       }
-    } else if lastBackgroundCursor != nil {
-      lastBackgroundCursor = nil
-      PrivateAPI.shared.setBackgroundCursor(.arrow)
+    } else {
+      resetHoverCursor()
     }
   }
 
@@ -1070,6 +1076,7 @@ final class Launcher: NSObject, NSTextViewDelegate {
     hiddenForMissionControl = hidden
     tandemCards.setHidden(hidden)
     if hidden {
+      resetHoverCursor()
       panel.orderOut(nil)
       shadowPanel.orderOut(nil)
     } else if visibility.shouldRestore(
@@ -1101,6 +1108,7 @@ final class Launcher: NSObject, NSTextViewDelegate {
     dismiss(hiding: true)
     visibility.hiddenByUser = true
     generation += 1
+    resetHoverCursor()
     panel.orderOut(nil)
     shadowPanel.orderOut(nil)
     captureEngine.refreshFilter()
@@ -1215,6 +1223,7 @@ final class Launcher: NSObject, NSTextViewDelegate {
         shadowPanel.animator().alphaValue = 0
       }) { [self] in
         if generation == mine {
+          resetHoverCursor()
           panel.orderOut(nil)
           shadowPanel.orderOut(nil)
           captureEngine.refreshFilter()
