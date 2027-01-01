@@ -23,6 +23,17 @@ final class ReplyPlayer {
   /// Changed on `voiceAudioQueue` only.
   let turn = SpokenTurn()
 
+  var report: ([String: Any]) -> Void = { _ in }
+  private var receivesPreparation = false
+  private var began = 0
+  private var started: Int?
+  private var detected: Int?
+  private var ducked: Int?
+  private var sustained = false
+  private var acknowledgment = false
+  private var attempt = 0
+  private var now: Int { Int(Date().timeIntervalSince1970 * 1000) }
+
   private let played: AVAudioPlayerNodeCompletionCallbackType
   private var engine: AVAudioEngine { microphone ?? own }
 
@@ -35,6 +46,13 @@ final class ReplyPlayer {
     self.played = played
     own.attach(node)
     turn.isQuiet = { [weak self] in self?.queued.isEmpty ?? true }
+    turn.finished = { [weak self] id, cut in
+      guard let self else { return }
+      self.record(id, cut == nil ? "completed" : "cut",
+        cut == nil ? "completed" : cut == .stop ? "stop" : "barge-in")
+      self.resetPause()
+      self.started = nil
+    }
     // Its output went away, and nothing says that what is queued won't play.
     NotificationCenter.default.addObserver(
       forName: .AVAudioEngineConfigurationChange, object: own, queue: nil
@@ -49,7 +67,12 @@ final class ReplyPlayer {
 
   /// The reply that comes next has this turn. `speech` is Apple's voice, which says itself when it is done.
   func begin(_ id: Int, speech: AVSpeechUtterance? = nil) {
-    voiceAudioQueue.async { self.turn.begin(id, speech: speech) }
+    voiceAudioQueue.async {
+      // A late first chunk must never reopen a prepared turn that was already cut.
+      guard !self.receivesPreparation || self.turn.id == id else { return }
+      if self.turn.id != id { self.began = self.now }
+      self.turn.begin(id, speech: speech)
+    }
   }
 
   /// Nothing more of that reply comes; `cut` also silences it.
@@ -60,7 +83,7 @@ final class ReplyPlayer {
     }
   }
 
-  func play(_ data: Data, rate: Double, first: Bool) {
+  func play(_ data: Data, rate: Double, first: Bool, turn id: Int? = nil) {
     let count = data.count / 2
     guard count > 0, rate > 0,
       let format = AVAudioFormat(
@@ -75,11 +98,12 @@ final class ReplyPlayer {
         out[i] = Float(Int16(littleEndian: sample)) / 32768
       }
     }
-    play(buffer, first: first)
+    play(buffer, first: first, turn: id)
   }
 
-  func play(_ buffer: AVAudioPCMBuffer, first: Bool) {
+  func play(_ buffer: AVAudioPCMBuffer, first: Bool, turn id: Int? = nil) {
     voiceAudioQueue.async {
+      if let id, self.turn.id != id { return }
       if first {
         self.halt()
         self.accepting = true
@@ -91,20 +115,80 @@ final class ReplyPlayer {
   /// Cuts off the reply being played and drops what is queued.
   func stop(by cause: SpokenTurn.Cut = .user) {
     voiceAudioQueue.async {
-      self.accepting = false
-      self.halt()
-      self.turn.cut(by: cause)
+      self.finishCut(cause)
     }
   }
 
-  /// Cuts off a reply the user talks over, and tells of it when there is none.
-  func talkedOver() {
-    voiceAudioQueue.async {
-      guard !self.queued.isEmpty || self.turn.id == nil else { return }
-      self.accepting = false
-      self.halt()
-      self.turn.cut(by: .user)
+  func talkedOver() { stop(by: .user) }
+
+  /// On the audio queue. Recognition supplies intent only after the server filters echo.
+  func signal(_ id: Int, _ intent: String) {
+    if intent == "prepare" {
+      receivesPreparation = true
+      began = now
+      turn.begin(id, speech: nil)
+      return
     }
+    guard turn.id == id else { return }
+    if intent == "discard" { return turn.end(id) }
+    guard detected != nil else { return }
+    if intent == "backchannel" { acknowledgment = true }
+    else if intent == "stop" { finishCut(.stop) }
+    else if intent == "user" { finishCut(.user) }
+  }
+
+  func heard(at ms: Int, continuing: Bool, echoCancelled: Bool) {
+    guard let id = turn.id else { return }
+    if continuing {
+      if detected != nil { sustained = ducked != nil }
+      return
+    }
+    guard detected == nil else { return }
+    detected = ms
+    // Without echo cancellation, wait for non-echo recognition before silencing the speaker.
+    if echoCancelled || started == nil {
+      node.pause()
+      ducked = now
+    }
+    record(id, ducked != nil ? "ducked" : "candidate")
+    let current = attempt
+    voiceAudioQueue.asyncAfter(deadline: .now() + 0.55) { [weak self] in
+      guard let self, self.attempt == current else { return }
+      self.resolvePause()
+    }
+  }
+
+  func resolvePause() {
+    guard let id = turn.id, detected != nil else { return }
+    if sustained && !acknowledgment { return finishCut(.user) }
+    record(id, "resumed", acknowledgment ? "backchannel-resumed" : "noise-resumed")
+    resetPause()
+    startNode()
+  }
+
+  private func resetPause() {
+    attempt += 1
+    detected = nil
+    ducked = nil
+    sustained = false
+    acknowledgment = false
+  }
+
+  private func finishCut(_ cause: SpokenTurn.Cut) {
+    accepting = false
+    halt()
+    turn.cut(by: cause)
+  }
+
+  private func record(_ id: Int, _ outcome: String, _ reason: String? = nil) {
+    var event: [String: Any] = ["event": "audio-state", "turn": id, "cutOrResumed": outcome, "atMs": now]
+    event["playbackStartedMs"] = started
+    event["firstSoundMs"] = started.map { $0 - began }
+    event["speechDetectedMs"] = detected
+    event["duckedMs"] = ducked
+    event["cutReason"] = reason
+    if outcome == "cut" { event["cutLatencyMs"] = detected.map { now - $0 } }
+    report(event)
   }
 
   /// Plays through the microphone's running engine, or its own again; a reply goes on where it was.
@@ -148,7 +232,16 @@ final class ReplyPlayer {
         }
       }
     }
-    if !node.isPlaying { node.play() }
+    startNode()
+  }
+
+  private func startNode() {
+    guard ducked == nil, !queued.isEmpty, !node.isPlaying, engine.isRunning else { return }
+    node.play()
+    if let id = turn.id, started == nil {
+      started = now
+      record(id, "started")
+    }
   }
 
   private func halt() {
@@ -175,21 +268,28 @@ final class ReplyPlayer {
   }
 }
 
-/// Tells the user talking over Tandem from a click or a cough: loud for about 120 ms in a row.
+/// Accumulate voiced frames across soft consonants and rearm after a quiet gap.
 struct TalkOver {
-  static let loud: Float = 0.14
-  static let lasting: TimeInterval = 0.12
-  private var since: TimeInterval = 0
+  static let loud: Float = 0.08
+  private var voiced = 0.0
+  private var quiet = 0.0
+  private(set) var continuing = false
+  private(set) var elapsed = 0.0
 
-  /// `level` is the loudness of the next `seconds` of cleaned-up microphone audio.
   mutating func hears(_ level: Float, for seconds: TimeInterval) -> Bool {
-    if level >= Self.loud {
-      let before = since
-      since += seconds
-      return before < Self.lasting && since >= Self.lasting
+    if level < Self.loud {
+      if voiced == 0 { return false }
+      quiet += seconds
+      if quiet >= 0.16 { self = TalkOver() }
+      return false
     }
-    if level < Self.loud * 0.6 { since = 0 }
-    return false
+    let before = voiced
+    elapsed += (before > 0 ? quiet : 0) + seconds
+    quiet = 0
+    voiced += seconds
+    continuing = voiced >= 0.26
+    let threshold = continuing ? 0.26 : 0.065
+    return before < threshold && voiced >= threshold
   }
 }
 

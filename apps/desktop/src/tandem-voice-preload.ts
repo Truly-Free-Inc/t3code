@@ -1,5 +1,6 @@
 // The live session's microphone and speaker on Windows. They share a page because Chromium's echo
 // cancellation only knows the sound it plays itself.
+import type { TandemAudioEvent } from "@t3tools/contracts/tandemSurface";
 import { ipcRenderer } from "electron";
 
 import { TANDEM_VOICE_CHANNEL } from "./ipc/channels.ts";
@@ -10,6 +11,7 @@ import type {
   TandemVoiceUpdate,
 } from "./tandem/TandemVoiceMessages.ts";
 
+const nowMs = () => Math.round(performance.timeOrigin + performance.now());
 const send = (message: TandemVoiceMessage) => ipcRenderer.send(TANDEM_VOICE_CHANNEL, message);
 
 // Runs on the audio thread, so it is source text. Sends 40 ms at a time.
@@ -55,6 +57,19 @@ async function open(wanted: Capture) {
   const url = URL.createObjectURL(new Blob([COLLECTOR], { type: "text/javascript" }));
   await context.audioWorklet.addModule(url).finally(() => URL.revokeObjectURL(url));
   if (capture !== wanted) return;
+  echo = stream.getAudioTracks()[0]?.getSettings().echoCancellation === true;
+  send({
+    type: "telemetry",
+    event: {
+      event: "microphone",
+      atMs: nowMs(),
+      cancelsEcho: echo,
+      bargeInEnabled: true,
+      inputKind: "default",
+      outputKind: "default",
+      echoFallbackReason: echo ? "none" : "unavailable",
+    },
+  });
   const collector = new AudioWorkletNode(context, "collector");
   collector.port.onmessage = ({ data }: MessageEvent<ArrayBuffer>) => {
     if (capture === wanted) send({ type: "audio", turn: wanted.turn, pcm: new Uint8Array(data) });
@@ -86,7 +101,83 @@ let playing: AudioScheduledSourceNode[] = [];
 let endsAt = 0;
 /** Hushed, the rest of a reply is dropped until the next one starts. */
 let accepting = false;
-const spoken = new SpokenTurn((reply, cut) => send({ type: "reply-over", reply, cut }));
+let echo = false;
+let prepared: number | undefined;
+let began = 0;
+let started: number | undefined;
+let pause:
+  | {
+      at: number;
+      ducked?: number;
+      sustained: boolean;
+      acknowledgment: boolean;
+      timer: ReturnType<typeof setTimeout>;
+    }
+  | undefined;
+type Playback = Extract<TandemAudioEvent, { event: "audio-state" }>;
+function record(
+  turn: number,
+  cutOrResumed: Playback["cutOrResumed"],
+  cutReason?: Playback["cutReason"],
+) {
+  const atMs = nowMs();
+  send({
+    type: "telemetry",
+    event: {
+      event: "audio-state",
+      turn,
+      atMs,
+      cutOrResumed,
+      ...(cutReason ? { cutReason } : {}),
+      ...(started === undefined
+        ? {}
+        : { playbackStartedMs: started, firstSoundMs: started - began }),
+      ...(pause
+        ? {
+            speechDetectedMs: pause.at,
+            ...(pause.ducked === undefined ? {} : { duckedMs: pause.ducked }),
+            ...(cutOrResumed === "cut" ? { cutLatencyMs: atMs - pause.at } : {}),
+          }
+        : {}),
+    },
+  });
+}
+const spoken = new SpokenTurn((reply, cut) => {
+  if (reply !== undefined) {
+    record(reply, cut ? "cut" : "completed", cut === "user" ? "barge-in" : (cut ?? "completed"));
+    clearTimeout(pause?.timer);
+    pause = undefined;
+    started = undefined;
+  }
+  send({ type: "reply-over", reply, cut });
+});
+
+function hear(at: number, continuing: boolean) {
+  const turn = prepared;
+  if (turn === undefined || !spoken.is(turn)) return;
+  if (continuing) {
+    if (pause) pause.sustained = pause.ducked !== undefined;
+    return;
+  }
+  if (pause) return;
+  const duck = echo || started === undefined;
+  if (duck) void speaker?.suspend();
+  pause = {
+    at,
+    ...(duck ? { ducked: nowMs() } : {}),
+    sustained: false,
+    acknowledgment: false,
+    // oxlint-disable-next-line effecttsgo/global-timers -- The sandboxed audio preload has no Effect runtime.
+    timer: setTimeout(() => {
+      if (!pause || !spoken.is(turn)) return;
+      if (pause.sustained && !pause.acknowledgment) return hush("user");
+      record(turn, "resumed", pause.acknowledgment ? "backchannel-resumed" : "noise-resumed");
+      pause = undefined;
+      if (playing.length > 0) speakers();
+    }, 550),
+  };
+  record(turn, duck ? "ducked" : "candidate");
+}
 
 function speakers() {
   if (speaker === undefined) {
@@ -98,7 +189,13 @@ function speakers() {
       spoken.lost();
     });
   }
-  void speaker.resume();
+  if (pause?.ducked === undefined) {
+    void speaker.resume();
+    if (prepared !== undefined && spoken.is(prepared) && started === undefined) {
+      started = nowMs();
+      record(prepared, "started");
+    }
+  } else void speaker.suspend();
   return speaker;
 }
 
@@ -116,10 +213,13 @@ function hush(by: "stop" | "user" | "next" | null) {
 }
 
 function play(pcm: Uint8Array, rate: number, first: boolean, reply?: number) {
+  if (reply !== undefined && prepared !== undefined && !spoken.is(reply)) return;
   if (first) {
-    hush("next");
+    if (reply === undefined || !spoken.is(reply)) {
+      hush("next");
+      spoken.begin(reply);
+    }
     accepting = true;
-    spoken.begin(reply);
   }
   const count = pcm.byteLength >> 1;
   if (!accepting || count === 0) return;
@@ -168,6 +268,23 @@ ipcRenderer.on(TANDEM_VOICE_CHANNEL, (_event, update: TandemVoiceUpdate) => {
       return update.turn === null ? stop() : start(update.turn, update.rate);
     case "play":
       return play(update.pcm, update.rate, update.first, update.reply);
+    case "speech":
+      return hear(update.at, update.continuing);
+    case "reply-signal": {
+      const { turn, intent } = update.signal;
+      if (intent === "prepare") {
+        hush("next");
+        prepared = turn;
+        began = nowMs();
+        return spoken.begin(turn);
+      }
+      if (!spoken.is(turn)) return;
+      if (intent === "discard") return spoken.end(turn);
+      if (!pause) return;
+      if (intent === "backchannel") pause.acknowledgment = true;
+      else hush(intent);
+      return;
+    }
     case "reply-end":
       if (update.cut && spoken.is(update.reply)) return hush("stop");
       return spoken.end(update.reply);

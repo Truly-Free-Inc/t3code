@@ -713,3 +713,21 @@ it.effect(
       });
     }).pipe(Effect.scoped),
 );
+
+it.effect("reports interruption intent for new speech while filtering echo and typed input", () =>
+  Effect.gen(function* () {
+    const { session } = yield* makeSession();
+    const received = yield* Queue.unbounded<string>();
+    yield* session.speechIntents!.pipe(
+      Stream.runForEach((intent) => Queue.offer(received, intent)),
+      Effect.forkScoped({ startImmediately: true }),
+    );
+    yield* session.told("Your calendar is open.", true);
+    yield* session.hear(said("Your calendar"));
+    yield* session.hear({ ...said("typed request", true), id: "typed", typed: true });
+    yield* session.hear({ ...said("yeah"), id: "u2" });
+    yield* session.hear({ ...said("yeah but wait", true), id: "u2" });
+    yield* session.hear({ ...said("stop", true), id: "u3" });
+    assert.deepStrictEqual(yield* Queue.takeN(received, 3), ["backchannel", "user", "stop"]);
+  }).pipe(Effect.scoped),
+);

@@ -92,6 +92,11 @@ export const TandemSurfaceOp = Schema.Union([
     turn: Schema.optionalKey(Schema.Int),
   }),
   /** Nothing more of this reply comes; `cut` also silences it. A `reply-over` always follows. */
+  Schema.Struct({
+    op: Schema.Literal("reply-signal"),
+    turn: Schema.Int,
+    intent: Schema.Literals(["prepare", "user", "backchannel", "stop", "discard"]),
+  }),
   Schema.Struct({ op: Schema.Literal("reply-end"), turn: Schema.Int, cut: Schema.Boolean }),
   /** Opens the pill's composer. */
   Schema.Struct({ op: Schema.Literal("launcher") }),
@@ -132,7 +137,55 @@ export const HeardByCall = Schema.Struct({
 });
 export type HeardByCall = typeof HeardByCall.Type;
 
+const deviceKind = Schema.Literals([
+  "built-in",
+  "bluetooth",
+  "usb",
+  "virtual",
+  "iphone",
+  "other",
+  "default",
+]);
+export const TandemAudioEvent = Schema.Union([
+  Schema.Struct({
+    event: Schema.Literal("microphone"),
+    atMs: Schema.optionalKey(Schema.Int),
+    rebuilt: Schema.optionalKey(Schema.Boolean),
+    droppedBuffers: Schema.optionalKey(Schema.Int),
+    cancelsEcho: Schema.optionalKey(Schema.Boolean),
+    bargeInEnabled: Schema.optionalKey(Schema.Boolean),
+    inputKind: Schema.optionalKey(deviceKind),
+    outputKind: Schema.optionalKey(deviceKind),
+    echoFallbackReason: Schema.optionalKey(
+      Schema.Literals(["none", "unavailable", "not-requested", "device-pair", "engine-failed"]),
+    ),
+  }),
+  Schema.Struct({
+    event: Schema.Literal("audio-state"),
+    turn: Schema.Int,
+    atMs: Schema.Int,
+    playbackStartedMs: Schema.optionalKey(Schema.Int),
+    firstSoundMs: Schema.optionalKey(Schema.Int),
+    speechDetectedMs: Schema.optionalKey(Schema.Int),
+    duckedMs: Schema.optionalKey(Schema.Int),
+    cutLatencyMs: Schema.optionalKey(Schema.Int),
+    cutOrResumed: Schema.Literals([
+      "started",
+      "candidate",
+      "ducked",
+      "resumed",
+      "cut",
+      "completed",
+    ]),
+    cutReason: Schema.optionalKey(
+      Schema.Literals(["barge-in", "backchannel-resumed", "noise-resumed", "stop", "completed"]),
+    ),
+  }),
+]);
+export type TandemAudioEvent = typeof TandemAudioEvent.Type;
+
 export const TandemSurfaceEvent = Schema.Union([
+  TandemAudioEvent,
   Schema.Struct({ event: Schema.Literal("listening"), state: TandemListeningState }),
   Schema.Struct({ event: Schema.Literal("opened") }),
   Schema.Struct({ event: Schema.Literal("closed") }),

@@ -1,8 +1,12 @@
+import type { TandemAudioEvent, TandemSurfaceOp } from "@t3tools/contracts/tandemSurface";
 import type { TANDEM_CALL_SAMPLE_RATE } from "@t3tools/contracts/tandemCall";
 import type { TandemReplyOver } from "@t3tools/contracts/tandemSession";
 
 /** From the main process to the page that has the microphone and the speaker. */
+export type ReplySignal = Extract<TandemSurfaceOp, { op: "reply-signal" }>;
 export type TandemVoiceUpdate =
+  | { readonly type: "speech"; readonly at: number; readonly continuing: boolean }
+  | { readonly type: "reply-signal"; readonly signal: ReplySignal }
   | {
       readonly type: "capture";
       /** Null stops it. */
@@ -26,6 +30,7 @@ export type TandemVoiceUpdate =
 export type TandemVoiceFailure = "blocked" | "missing" | "failed";
 
 export type TandemVoiceMessage =
+  | { readonly type: "telemetry"; readonly event: TandemAudioEvent }
   | { readonly type: "audio"; readonly turn: number; readonly pcm: Uint8Array }
   | {
       readonly type: "reply-over";

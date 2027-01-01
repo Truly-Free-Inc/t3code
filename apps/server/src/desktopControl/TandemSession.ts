@@ -60,6 +60,7 @@ import * as TandemRefusals from "./TandemRefusals.ts";
 import * as TandemRelevance from "./TandemRelevance.ts";
 import * as TandemReplies from "./TandemReplies.ts";
 import * as TandemScreenLine from "./TandemScreenLine.ts";
+import { intentOf, type SpeechIntent } from "./TandemReplyTurns.ts";
 import { launchTracker } from "./TandemSelfHealth.ts";
 import * as TandemSessionLog from "./TandemSessionLog.ts";
 import * as TandemStop from "./TandemStop.ts";
@@ -142,6 +143,8 @@ export class TandemSession extends Context.Service<
     readonly boards: Stream.Stream<TandemBoard>;
     /** The board with what clients don't get, for telemetry. */
     readonly states?: Stream.Stream<TandemBoardLogic.SessionState>;
+    readonly speechIntents?: Stream.Stream<SpeechIntent>;
+    readonly interrupted?: Effect.Effect<void>;
     readonly outputs: Stream.Stream<SessionOutput>;
     /** The cluster call, for a pill whose helper can hold its connection. */
     readonly call?: Pick<TandemCallSource.CallSource, "take" | "lines" | "gone">;
@@ -161,6 +164,7 @@ export const make = Effect.gen(function* () {
   const startedAt = yield* Clock.currentTimeMillis;
 
   const state = yield* SubscriptionRef.make(TandemBoardLogic.emptyState("fallback"));
+  const intents = yield* PubSub.unbounded<SpeechIntent>();
   const outputs = yield* PubSub.unbounded<SessionOutput>();
   const transcript = yield* Ref.make(TandemTranscript.EMPTY_TRANSCRIPT);
   const screenLine = yield* TandemScreenLine.make;
@@ -802,7 +806,13 @@ export const make = Effect.gen(function* () {
     ]);
     const readWords = words.words.slice(0, Math.max(0, read.words - words.dropped));
     const source = readWords.at(-1)?.source;
+    const kinds = [...actions.map(({ kind }) => kind), ...(slip === undefined ? [] : ["slip"])];
+    const launched = applied.effects.filter((effect) => effect.kind === "launch").length;
+    const slipLaunch = launched > 0 && slip !== undefined && !kinds.includes("start");
     yield* Effect.annotateCurrentSpan({
+      actions: kinds,
+      launched,
+      slipLaunch,
       ignoreOnly:
         actions.length > 0 && actions.every(({ kind }) => kind === "ignore") && slip === undefined,
       duplicateLaunch: applied.effects.some(
@@ -818,13 +828,14 @@ export const make = Effect.gen(function* () {
     yield* Effect.logInfo("tandem.decision", {
       id,
       rev: basis?.heard.rev,
-      actions: actions.map((action) => action.kind),
+      actions: kinds,
+      launched,
+      slipLaunch,
       bubbles: applied.state.board.bubbles.length,
     });
     if (applied.state.board.listening === "sleeping") {
       yield* Ref.update(callWords, TandemReading.dozeOff);
     }
-    const kinds = [...actions.map(({ kind }) => kind), ...(slip === undefined ? [] : ["slip"])];
     yield* Ref.update(told, (now) => TandemRelevance.answered(now, readWords, kinds));
     yield* handover.decided(board, applied.state.board, actions, read.words);
     if (from === undefined) yield* thread.talkRead;
@@ -984,6 +995,20 @@ export const make = Effect.gen(function* () {
     };
     const lastTold = yield* Ref.get(told);
     const echo = !words.typed && TandemRelevance.isEcho(lastTold, { ...said, fresh: utterance });
+    // Short partial echoes are too short for isEcho's three-word test.
+    const repeatsReply =
+      began <= lastTold.echoUntil &&
+      utterance.every((word) => lastTold.aloud.includes(TandemTranscript.wordKey(word)));
+    if (
+      isNew &&
+      !echo &&
+      !repeatsReply &&
+      !words.typed &&
+      !words.otherAccount &&
+      utterance.length > 0
+    ) {
+      yield* PubSub.publish(intents, intentOf(words.text));
+    }
     if (board.path === "thread") {
       if (echo || !isNew) return true;
       if (toThread && (yield* thread.give(words))) yield* Effect.flatMap(spoken, thread.asked);
@@ -1440,6 +1465,11 @@ export const make = Effect.gen(function* () {
       Stream.changesWith((a, b) => a.revision === b.revision),
     ),
     states: SubscriptionRef.changes(state),
+    speechIntents: Stream.fromPubSub(intents),
+    interrupted: tell(
+      "The user interrupted your spoken reply. They may not have heard the rest. Keep listening.",
+      "",
+    ),
     outputs: Stream.fromPubSub(outputs),
     call,
   });

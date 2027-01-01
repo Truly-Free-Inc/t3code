@@ -514,3 +514,23 @@ describe("applyDecision", () => {
     expect(TandemBoard.nextLandedRetireAt(resumed)).toBeUndefined();
   });
 });
+
+it("coalesces a start and a completed slip across revisions for three seconds", () => {
+  const first = running(false);
+  const slip = decision("d2", [], { action: "check", target: "Payments." });
+  const next = TandemBoard.applyDecision(
+    first,
+    { ...slip, heard: { ...slip.heard, rev: 2 } },
+    { ...context(), now: "2026-12-29T12:00:02.780Z" },
+  );
+  expect(kinds(next)).toEqual([]);
+  expect(next.state.slip?.bubbleId).toBe("b1");
+  expect(next.state.board.bubbles).toHaveLength(1);
+  const repeat = decision("d3", [{ kind: "start", goal: "Check payments" }]);
+  expect(kinds(TandemBoard.applyDecision(first, repeat, context()))).toEqual([]);
+  expect(
+    kinds(
+      TandemBoard.applyDecision(first, repeat, { ...context(), now: "2026-12-29T12:00:03.001Z" }),
+    ),
+  ).toEqual(["launch"]);
+});

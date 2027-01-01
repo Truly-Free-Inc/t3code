@@ -128,12 +128,14 @@ export class TandemWindows {
           ...(turn === undefined ? {} : { turn }),
           ...(cut === undefined ? {} : { cut }),
         }),
+      emit,
     );
     this.microphone = new TandemMicrophone({
       capture: (turn) => this.voice.capture(turn),
       openSocket: openTandemCallSocket,
       emit,
       chime: (which) => this.voice.chime(which),
+      speech: (at, continuing) => this.voice.speech(at, continuing),
       hush: () => this.voice.hush("user"),
       problem: (what) =>
         this.cards?.show({
@@ -215,6 +217,9 @@ export class TandemWindows {
         if (op.turn === undefined || this.microphone.isOn) {
           this.voice.play(op.pcm, op.rate, op.first, op.turn);
         }
+        return DONE;
+      case "reply-signal":
+        this.voice.signal(op);
         return DONE;
       case "reply-end":
         this.voice.endReply(op.turn, op.cut);
