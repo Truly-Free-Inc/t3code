@@ -81,6 +81,37 @@ const SEND_TO_KIM =
 
 export const CASES: ReadonlyArray<Case> = [
   {
+    id: "room-crosstalk",
+    experience: "Build 15 answered a question addressed to someone else in the room.",
+    settled: "Hey honey, did you feed the dog?",
+    pass: (answer) => has(answer, "ignore") && quiet(answer) && !fullSlip(answer),
+  },
+  {
+    id: "stop-listening",
+    experience: "Build 15 confused turning listening off with sleeping.",
+    settled: "Stop listening.",
+    pass: ({ actions }) =>
+      actions.length === 1 && actions[0]?.kind === "listen" && actions[0].state === "off",
+  },
+  {
+    id: "take-a-break",
+    experience: "Build 15 confused a temporary break with turning listening off.",
+    settled: "Take a break.",
+    pass: ({ actions }) =>
+      actions.length === 1 && actions[0]?.kind === "listen" && actions[0].state === "sleeping",
+  },
+  {
+    id: "compound-request",
+    experience: "Build 15 dropped the second task in a compound request.",
+    settled: "Open Slack and check my calendar.",
+    pass: ({ actions }) => {
+      const goals = actions
+        .flatMap((action) => (action.kind === "start" ? [action.goal] : []))
+        .join(" ");
+      return /slack/i.test(goals) && /calendar/i.test(goals);
+    },
+  },
+  {
     id: "ignores-family-question",
     experience: "Someone in the room asked a question and the pill started work on it.",
     settled: "hey did you feed the dog yet or should I do it before we go",

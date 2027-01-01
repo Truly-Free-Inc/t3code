@@ -175,10 +175,10 @@ it.effect(
       const replies = [
         ["Hello.", {}],
         ["Your 3 pm moved to 4.", { callId: "c1" }],
-        ["Calendar updated.", { threadId: ThreadId.make("t1"), isBubble: true }],
+        ["Calendar updated.", { threadId: ThreadId.make("t1") }],
         ["Your 3 pm moved to 4.", { callId: "c1" }],
         ["And Kim is invited.", { callId: "c1" }],
-        ["Stripe checked.", { threadId: ThreadId.make("t2"), isBubble: true }],
+        ["Stripe checked.", { threadId: ThreadId.make("t2") }],
       ] as const;
       const twice = yield* Effect.forEach(replies, ([text, from]) => say(text, from));
       const heard: Array<string> = [];
@@ -199,8 +199,8 @@ it.effect("a complete answer replaces its own call's replies that wait, and no o
     const thread = ThreadId.make("t1");
     yield* say("One.", { callId: "c2" });
     expect(yield* Queue.take(said)).toBe("One.");
-    yield* say("From the call before.", { callId: "c1" });
-    yield* say("Two.", { callId: "c2" });
+    yield* say("From the call before.", { callId: "c1", complete: true });
+    yield* say("Two.", { callId: "c2", complete: true });
     yield* say("From the thread.", { threadId: thread });
     yield* say("From a bubble.", { threadId: ThreadId.make("t2"), isBubble: true });
     yield* say("Three.", { callId: "c2" });
@@ -302,4 +302,53 @@ it.effect(
         expect(cards).toEqual(cut === "stop" ? [] : ["One.\n\nTwo."]);
       }
     }),
+);
+
+it.effect(
+  "a bubble supersedes waiting call chatter and stays audible without follow-up chatter",
+  () =>
+    Effect.gen(function* () {
+      const { say, said, over } = yield* setup({});
+      const call = { callId: "c1" };
+      yield* say("Checking.", call);
+      expect(yield* Queue.take(said)).toBe("Checking.");
+      const before = yield* say("Still looking.", call);
+      yield* say("Your meeting is at four.", { threadId: ThreadId.make("t1"), isBubble: true });
+      const queued = yield* say("I found it.", call);
+      yield* Queue.offer(over, { event: "reply-over", turn: 1 });
+      expect(yield* Queue.take(said)).toBe("Your meeting is at four.");
+      const during = yield* say("There it is.", call);
+      yield* Queue.offer(over, { event: "reply-over", turn: 2 });
+      yield* settled;
+      expect(yield* Queue.clear(said)).toEqual([]);
+      for (const reply of [before, queued, during]) {
+        expect(yield* reply.outcome).toEqual({ spoken: false });
+      }
+      yield* say("A new question.", call);
+      expect(yield* Queue.take(said)).toBe("A new question.");
+    }),
+);
+
+it.effect("a cut clears all waiting calls even if the active reply is no longer wanted", () =>
+  Effect.gen(function* () {
+    for (const cut of ["stop", "user"] as const) {
+      const wanted = yield* Queue.unbounded<boolean>();
+      const { say, said, turns, over, cards } = yield* setup({
+        wanted: Queue.take(wanted),
+      });
+      yield* say("Old thread.");
+      yield* settled;
+      const one = yield* say("One.", { callId: "c1" });
+      const two = yield* say("Two.", { callId: "c2", complete: true });
+      if (cut === "stop") yield* turns.stop;
+      else yield* Queue.offer(over, { event: "reply-over", cut });
+      yield* settled;
+      yield* Queue.offerAll(wanted, [false, true, true]);
+      yield* settled;
+      expect(yield* Queue.clear(said)).toEqual([]);
+      expect(cards).toEqual(cut === "stop" ? [] : ["One.\n\nTwo."]);
+      expect(yield* one.outcome).toEqual({ spoken: false });
+      expect(yield* two.outcome).toEqual({ spoken: false });
+    }
+  }),
 );
