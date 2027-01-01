@@ -45,6 +45,18 @@ interface Waiting extends Reply {
 
 type Cut = NonNullable<TandemReplyOver["cut"]>;
 
+export type SpeechIntent = "user" | "stop" | "backchannel";
+export const intentOf = (text: string): SpeechIntent => {
+  const words = text
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}]+/gu, " ")
+    .trim();
+  if (/^(?:please )?(?:stop|cancel)(?: please)?$/.test(words)) return "stop";
+  return /^(?:yeah|yes|ok|okay|uh(?: huh)?|mm(?: hmm)?|mhm|right|go(?: on)?)$/.test(words)
+    ? "backchannel"
+    : "user";
+};
+
 interface Saying {
   readonly turn: number;
   readonly over: Deferred.Deferred<void>;
@@ -101,6 +113,7 @@ const WAITING_ONCE_CUT: Record<Cut, "cards" | "gone"> = {
 const SILENT: SaidAloud = { spoken: false };
 
 export const make = Effect.fn("TandemReplyTurns.make")(function* (sink: {
+  readonly interrupted?: Effect.Effect<void> | undefined;
   readonly voice: {
     readonly say: (
       text: string,
@@ -178,9 +191,13 @@ export const make = Effect.fn("TandemReplyTurns.make")(function* (sink: {
     if (saying?.turn !== turn) return;
     // What cut it off before emptied it too, and what waits by now is from after that.
     if (cut !== undefined && saying.cut === undefined) {
-      const left = yield* empty(cut === "stop");
+      yield* Ref.update(state, (now) => ({ ...now, saying: now.saying && { ...now.saying, cut } }));
+      // Before first sound, run gathers the interrupted reply and the queue into one card.
+      const left = saying.began || cut === "stop" ? yield* empty(cut === "stop") : undefined;
       yield* voice.stop;
-      yield* WAITING_ONCE_CUT[cut] === "cards" ? putOnCards(left.waiting) : drop(left.waiting);
+      yield* sink.interrupted ?? Effect.void;
+      if (left)
+        yield* WAITING_ONCE_CUT[cut] === "cards" ? putOnCards(left.waiting) : drop(left.waiting);
     }
     yield* Deferred.succeed(saying.over, undefined);
   });
@@ -291,6 +308,9 @@ export const make = Effect.fn("TandemReplyTurns.make")(function* (sink: {
   }
 
   return {
+    current: Ref.get(state).pipe(
+      Effect.map(({ saying }) => (saying?.cut === undefined ? saying?.turn : undefined)),
+    ),
     /** `outcome` comes once it is said, on a card or dropped, so a reply that `waits` is long in coming. */
     say: Effect.fn("TandemReplyTurns.say")(function* (reply: Reply) {
       const outcome = yield* Deferred.make<SaidAloud>();

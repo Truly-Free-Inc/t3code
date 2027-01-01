@@ -936,12 +936,62 @@ do {
     speaking.isEmpty && older.isEmpty && over() == ["5 played"],
     "Apple's voice is over when it says so itself, for that reply")
 
+  numberedPlayer.begin(6, speech: said)
+  numberedPlayer.talkedOver()
+  check(over() == ["6 user"], "cut before Apple writes its first buffer")
+  var soft = TalkOver()
+  check(!soft.hears(0.09, for: 0.04) && !soft.hears(0.01, for: 0.02) && soft.hears(0.09, for: 0.04), "soft speech with a dip ducks within 100ms")
   var talk = TalkOver()
-  let click = talk.hears(0.5, for: 0.04) || talk.hears(0.02, for: 0.04) || talk.hears(0.5, for: 0.04)
-  let speech = [0.3, 0.3, 0.3, 0.3].map { talk.hears($0, for: 0.04) }
-  check(
-    !click && speech == [false, true, false, false],
-    "about 120 ms of loud talk counts as talking over a reply, once, and a click does not")
+  let click = talk.hears(0.5, for: 0.04) || talk.hears(0.02, for: 0.2)
+  let speech = (0..<10).compactMap { index in talk.hears(0.3, for: 0.04) ? index : nil }
+  check(!click && speech == [1, 6], "one onset and one sustained signal across a phrase")
+
+  let pausedEngine = silentEngine()
+  let paused = numbered(pausedEngine)
+  var events: [String] = []
+  paused.report = { if let reason = $0["cutReason"] as? String { events.append(reason) } }
+  voiceAudioQueue.sync {
+    paused.signal(7, "prepare")
+    paused.heard(at: 1, continuing: false, echoCancelled: true)
+  }
+  paused.begin(7)
+  paused.play(piece(8192, 3000), rate: 24000, first: true, turn: 7)
+  let silent = render(pausedEngine, 500)
+  voiceAudioQueue.sync {
+    paused.heard(at: 1, continuing: true, echoCancelled: true)
+    paused.signal(7, "backchannel")
+    paused.resolvePause()
+  }
+  let audible = render(pausedEngine, 500)
+  check(silent.count == 500 && silent.allSatisfy { $0 == 0 } && audible.contains { $0 > 0.1 },
+    "speech before PCM holds the first buffer and an acknowledgment resumes it")
+  voiceAudioQueue.sync {
+    paused.heard(at: 2, continuing: false, echoCancelled: true)
+  }
+  let gap = render(pausedEngine, 500)
+  voiceAudioQueue.sync { paused.resolvePause() }
+  let resumed = render(pausedEngine, 500)
+  check(gap.count == 500 && gap.allSatisfy { $0 == 0 } && resumed.contains { $0 > 0.1 },
+    "a short sound pauses active PCM and resumes the queued audio")
+  voiceAudioQueue.sync {
+    paused.heard(at: 3, continuing: false, echoCancelled: false)
+    paused.heard(at: 3, continuing: true, echoCancelled: false)
+    paused.resolvePause()
+    paused.heard(at: 4, continuing: false, echoCancelled: true)
+    paused.signal(7, "stop")
+  }
+  check(over() == ["7 stop"] && events == ["backchannel-resumed", "noise-resumed", "noise-resumed", "stop"],
+    "noise and uncancelled echo resume, and explicit stop never becomes a user cut")
+  voiceAudioQueue.sync {
+    paused.signal(8, "prepare")
+    paused.heard(at: 5, continuing: false, echoCancelled: true)
+    paused.heard(at: 5, continuing: true, echoCancelled: true)
+    paused.resolvePause()
+  }
+  paused.begin(8)
+  paused.play(piece(8192, 1000), rate: 24000, first: true, turn: 8)
+  check(over() == ["8 user"] && voiceAudioQueue.sync { paused.turn.id == nil && paused.turn.isQuiet() },
+    "sustained speech suppresses late first PCM")
 }
 checkTandemCall()
 checkTandemDrops()

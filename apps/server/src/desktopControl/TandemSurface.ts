@@ -9,6 +9,7 @@ import * as NodeStream from "@effect/platform-node/NodeStream";
 import { DesktopControlUnavailableError } from "@t3tools/contracts/desktopControl";
 import type { TandemSessionHelperEvent } from "@t3tools/contracts/tandemSession";
 import {
+  TandemAudioEvent,
   TandemSurfaceLine,
   TandemSurfaceRequest,
   type TandemSurfaceEvent,
@@ -30,6 +31,15 @@ import * as ServerConfig from "../config.ts";
 import { writeAllToFileDescriptor } from "../resourceTelemetry/DesktopTelemetryReceiver.ts";
 import type { HelperStep, MacHelper, PillEvent, StopReason } from "./DesktopControl.ts";
 import * as TandemLocalHearing from "./TandemLocalHearing.ts";
+
+// Decode rather than spreading helper input into spans. Unknown fields must never reach traces.
+export const audioEvent = Schema.decodeUnknownOption(TandemAudioEvent);
+export const traceAudio = (event: TandemAudioEvent) =>
+  Effect.void.pipe(
+    Effect.withSpan(event.event === "microphone" ? "Tandem.microphone" : "Tandem.playback", {
+      attributes: { ...event },
+    }),
+  );
 
 const decodeLine = Schema.decodeUnknownOption(Schema.fromJsonString(TandemSurfaceLine));
 const encodeRequest = Schema.encodeEffect(Schema.fromJsonString(TandemSurfaceRequest));
@@ -167,6 +177,14 @@ export const drawnBy = Effect.fn("TandemSurface.drawnBy")(function* (
   const scope = yield* Effect.scope;
   const drawing = yield* Ref.make(false);
   const ask = (op: TandemSurfaceOp) => Effect.asVoid(surface.request(op));
+  yield* surface.events.pipe(
+    Stream.runForEach((event) =>
+      event.event === "microphone" || event.event === "audio-state"
+        ? traceAudio(event)
+        : Effect.void,
+    ),
+    Effect.forkScoped,
+  );
   const hearing = yield* FiberHandle.make();
   const session = Effect.fnUntraced(function* (on: boolean) {
     const was = yield* Ref.getAndSet(drawing, on);
@@ -279,6 +297,7 @@ export const drawnBy = Effect.fn("TandemSurface.drawnBy")(function* (
         helper.play(pcm, rate, first),
       ),
     replies: {
+      signal: (turn, intent) => ask({ op: "reply-signal", turn, intent }).pipe(Effect.ignore),
       end: (turn, cut) => ask({ op: "reply-end", turn, cut }),
       over: surface.events.pipe(Stream.filter((event) => event.event === "reply-over")),
     },

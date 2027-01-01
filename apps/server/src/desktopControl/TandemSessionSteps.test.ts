@@ -1761,24 +1761,26 @@ it.effect.each(["asked", "heard", "approved", "corrected", "checked", "finished"
     }).pipe(Effect.scoped),
 );
 
-it.effect(
-  "work asked for after Stop starts, and what it can't undo needs words from after it",
-  () =>
+// Each approval case needs a fresh launch. Repeating the goal in one session reuses the bubble.
+it.effect.each(["send it to Sam", undefined, "keep going"])(
+  "work after Stop needs words from after it for approval, quoting %s",
+  (words) =>
     Effect.gen(function* () {
       const { session, decide, launches } = yield* makeSession();
-      const starts = (words?: string) =>
-        decide({
-          actions: [
-            { kind: "start", goal: "Text Sam", clear: { ...SEND_SAM, ...(words && { words }) } },
-          ],
-        }).pipe(Effect.andThen(Queue.take(launches)));
       yield* session.hear(said("send it to Sam", true));
       yield* session.stop;
       yield* session.hear({ ...said("keep going", true), id: "u2" });
-      assert.isUndefined((yield* starts("send it to Sam")).approved);
-      assert.isUndefined((yield* starts()).approved);
-      assert.include((yield* session.board).bubbles[0]?.approval, SEND_SAM);
-      assert.include((yield* starts("keep going")).approved, "send (Sam)");
+      yield* decide({
+        actions: [
+          { kind: "start", goal: "Text Sam", clear: { ...SEND_SAM, ...(words && { words }) } },
+        ],
+      });
+      const { approved } = yield* Queue.take(launches);
+      if (words === "keep going") assert.include(approved, "send (Sam)");
+      else {
+        assert.isUndefined(approved);
+        assert.include((yield* session.board).bubbles[0]?.approval, SEND_SAM);
+      }
     }).pipe(Effect.scoped),
 );
 

@@ -241,3 +241,31 @@ it.effect("the speech model is there only while the live session is on and someo
     expect(model).toHaveLength(2);
   }).pipe(Effect.scoped),
 );
+
+it("projects only allowed device and timing fields into audio traces", () => {
+  const timing = {
+    event: "audio-state",
+    turn: 42,
+    atMs: 150,
+    cutOrResumed: "cut",
+    cutReason: "stop",
+    speechDetectedMs: 10,
+    duckedMs: 90,
+    cutLatencyMs: 140,
+  };
+  const device = {
+    event: "microphone",
+    cancelsEcho: false,
+    bargeInEnabled: true,
+    inputKind: "usb",
+    outputKind: "built-in",
+    echoFallbackReason: "unavailable",
+  };
+  for (const event of [device, timing]) {
+    expect(TandemSurface.audioEvent({ ...event, text: "private", pcm: [1, 2, 3] })).toEqual(
+      TandemSurface.audioEvent(event),
+    );
+    expect(TandemSurface.audioEvent(event)).toMatchObject({ value: event });
+  }
+  expect(TandemSurface.audioEvent({ ...device, inputKind: "private" })._tag).toBe("None");
+});

@@ -159,6 +159,10 @@ final class MicrophoneWatch {
     Self.log.notice("echo cancelling failed, code \((error as NSError?)?.code ?? 0, privacy: .public)")
   }
 
+  static func kind(_ device: AudioObjectID) -> String {
+    microphoneKind(read(kAudioDevicePropertyTransportType, of: device, or: 0))
+  }
+
   func didOpen(_ format: AVAudioFormat, on input: AudioObjectID, cancelsEcho: Bool) {
     let kind = microphoneKind(
       Self.read(kAudioDevicePropertyTransportType, of: input, or: 0))

@@ -276,21 +276,26 @@ export function loudness(pcm: Uint8Array): number {
   return Math.min(1, Math.sqrt(squares / count) * 3.5);
 }
 
-const TALKING = 0.14;
-const TALKING_MS = 120;
-
-/** Tells the user talking over Tandem from a click or a cough: loud for about 120 ms in a row. */
+/** Same two crossings as the Mac helper. Short gaps between syllables don't erase speech. */
 export class TalkOver {
   private loudMs = 0;
+  private quietMs = 0;
+  private elapsed = 0;
 
-  hears(level: number, ms: number): boolean {
-    if (level < TALKING) {
-      if (level < TALKING * 0.6) this.loudMs = 0;
-      return false;
+  hears(level: number, ms: number) {
+    if (level < 0.08) {
+      this.quietMs += ms;
+      if (this.quietMs >= 160) this.loudMs = this.elapsed = 0;
+      return;
     }
     const before = this.loudMs;
+    this.elapsed += (before > 0 ? this.quietMs : 0) + ms;
+    this.quietMs = 0;
     this.loudMs += ms;
-    return before < TALKING_MS && this.loudMs >= TALKING_MS;
+    const continuing = this.loudMs >= 260;
+    const threshold = continuing ? 260 : 65;
+    if (before < threshold && this.loudMs >= threshold)
+      return { continuing, elapsed: this.elapsed };
   }
 }
 

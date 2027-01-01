@@ -24,6 +24,7 @@ export interface SaidAloud {
 const SILENT: SaidAloud = { spoken: false };
 
 export const makeReplyVoice = Effect.fn("TandemReplyVoice.make")(function* (sink: {
+  readonly signal?: (turn: number, intent: "prepare" | "discard") => Effect.Effect<void>;
   readonly speaker: TandemVoice.TandemVoice["Service"]["speaker"];
   readonly kokoro: TandemVoice.TandemVoice["Service"]["kokoro"];
   readonly orpheus: TandemVoice.TandemVoice["Service"]["orpheus"];
@@ -127,6 +128,17 @@ export const makeReplyVoice = Effect.fn("TandemReplyVoice.make")(function* (sink
     const speaker = yield* sink.speaker(aloud, choice);
     if (speaker === null) return SILENT;
     yield* stopPlaying;
+    if (turn !== undefined) yield* sink.signal?.(turn, "prepare") ?? Effect.void;
+    const said = yield* synthesize(speaker, text, turn);
+    if (turn !== undefined && !said.spoken) yield* sink.signal?.(turn, "discard") ?? Effect.void;
+    return said;
+  });
+
+  const synthesize = Effect.fnUntraced(function* (
+    speaker: TandemVoice.ReplySpeaker,
+    text: string,
+    turn?: number,
+  ): Effect.fn.Return<SaidAloud> {
     if (speaker.engine === "apple") {
       return yield* speakApple(text, turn);
     }
