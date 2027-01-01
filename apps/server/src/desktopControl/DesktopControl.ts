@@ -1381,6 +1381,9 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
       ? placed
       : undefined;
   });
+  const micOff = Option.isSome(liveSession)
+    ? Effect.map(liveSession.value.board, (board) => board.listening === "off")
+    : Effect.succeed(false);
   const isBubble = (threadId: ThreadId | undefined) =>
     threadId === undefined || Option.isNone(liveSession)
       ? Effect.succeed(false)
@@ -1400,9 +1403,12 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
   if (Option.isSome(liveSession)) {
     /** The threads of bubbles that wait for a yes. */
     const asking = yield* Ref.make<ReadonlySet<ThreadId>>(new Set());
+    let muted = false;
     yield* liveSession.value.boards.pipe(
-      Stream.runForEach(({ bubbles }) =>
+      Stream.runForEach(({ bubbles, listening }) =>
         Effect.gen(function* () {
+          if (listening === "off" && !muted) yield* replyTurns.stop;
+          muted = listening === "off";
           const now = new Set(
             bubbles.flatMap((bubble) =>
               bubble.threadId !== null && TandemBoardLogic.asksUser(bubble)
@@ -3040,15 +3046,16 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
       // Windows shows replies only on the live session's cards. Without them a reply there is only
       // heard, and fails when it can't be.
       const pill = platform === "darwin" || cards !== undefined;
+      const muted = cards !== undefined && (yield* micOff);
       const enabled = yield* tandemVoice.enabled;
-      if (caller.threadId !== undefined && Option.isSome(liveSession)) {
+      if (!muted && caller.threadId !== undefined && Option.isSome(liveSession)) {
         const aloud = liveTalking || input.aloud === true || enabled;
         // A reply the session is still thinking of would cut this one off.
         if (aloud) yield* liveSession.value.telling?.(caller.threadId, text) ?? Effect.void;
       }
       let spoken = true;
       let shown = pill;
-      if (cards !== undefined && !liveTalking && (enabled || input.aloud === true)) {
+      if (!muted && cards !== undefined && !liveTalking && (enabled || input.aloud === true)) {
         // The live session with voice on says things instead of writing them, unless it can't.
         shown = !enabled;
         if (shown) {
@@ -3075,7 +3082,8 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
           // The callout the agent drew to answer in; the card has its place now.
           yield* helper.answer("");
         } else if (pill) yield* helper.answer(text);
-        if (call !== null) yield* helper.liveResult(call.callId, call.summary);
+        if (muted) spoken = false;
+        else if (call !== null) yield* helper.liveResult(call.callId, call.summary);
         else if (liveTalking) yield* helper.speak(text);
         else spoken = (yield* replyVoice.say(text, input.aloud === true)).spoken;
         if (!pill && !spoken) yield* helper.answer(text);
@@ -3125,7 +3133,8 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
       ? liveSession.value.told(VOICE_PREVIEW, true)
       : Effect.void;
     let said: SaidAloud;
-    if ((yield* cardsNow) === undefined) {
+    // A settings preview is explicitly requested even with the live microphone off.
+    if ((yield* cardsNow) === undefined || (yield* micOff)) {
       said = yield* replyVoice.say(VOICE_PREVIEW, true, choice);
       if (said.spoken) yield* told;
     } else {

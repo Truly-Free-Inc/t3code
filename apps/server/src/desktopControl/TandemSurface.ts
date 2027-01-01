@@ -146,7 +146,9 @@ const pillEventOf = (event: TandemSurfaceEvent): PillEvent | undefined => {
   }
 };
 const cardEventOf = (event: TandemSurfaceEvent): TandemSessionHelperEvent | undefined =>
-  event.event === "card-shown" || event.event === "card-target" ? event : undefined;
+  event.event === "card-shown" || event.event === "card-target" || event.event === "clear-overlays"
+    ? event
+    : undefined;
 const defined = <A>(value: A | undefined): value is A => value !== undefined;
 
 const usesKeyboard = (step: HelperStep) =>

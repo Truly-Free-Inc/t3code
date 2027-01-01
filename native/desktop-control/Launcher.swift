@@ -159,6 +159,8 @@ final class FlippedDragContainer: NSView {
 
   override func hitTest(_ point: NSPoint) -> NSView? {
     let hit = super.hitTest(point)
+    // The whole pill owns the context menu, including its buttons.
+    if hit != nil, menu != nil, NSApp.currentEvent?.type == .rightMouseDown { return self }
     if hit is PillButton || hit is ScreenStreamBadge { return hit }
     // The first click can put the editor under the pointer; the second still resets the position.
     if hit != nil, let clickedAt, let event = NSApp.currentEvent, event.type == .leftMouseDown,
@@ -751,11 +753,12 @@ final class Launcher: NSObject, NSTextViewDelegate {
   var screenLock = ScreenLock()
 
   /// Tandem's live session listens: it gets every change of the words and decides what they mean.
-  /// Its pill is one size and stays up.
+  /// Its pill is one size and stays up until dismissed.
   var sessionVoice = false {
     didSet {
       guard sessionVoice != oldValue else { return }
       if sessionVoice {
+        visibility.hiddenByUser = false
         present(anchorAgain: !panel.isVisible)
         reportListening()
         return
@@ -774,6 +777,7 @@ final class Launcher: NSObject, NSTextViewDelegate {
   var sessionMood = (sleeping: false, asking: false) {
     didSet {
       guard sessionMood != oldValue else { return }
+      if sessionMood.asking && !oldValue.asking { showIfHidden() }
       if panel.isVisible { layout() }
       guard sessionMood.sleeping != oldValue.sleeping, listening else { return }
       frameStreamer.setListening(!asleep)
@@ -825,11 +829,16 @@ final class Launcher: NSObject, NSTextViewDelegate {
   private var generation = 0
   private(set) var composing = false
   private var status = ""
-  private var working = false
+  private var visibility = PillVisibility()
+  private var working = false {
+    didSet { visibility.activityChanged(from: oldValue, to: working) }
+  }
 
   let listener = Listener()
   private(set) var listening = false {
     didSet {
+      if oldValue && !listening { hush(by: .stop) }
+      visibility.activityChanged(from: oldValue, to: listening)
       frameStreamer.setListening(listening && !asleep)
       if listening != oldValue { reportListening() }
     }
@@ -930,6 +939,10 @@ final class Launcher: NSObject, NSTextViewDelegate {
     let handleDragMove: (NSPoint) -> Void = { [weak self] origin in
       self?.dragMoved(to: origin)
     }
+    let menu = NSMenu()
+    menu.addItem(withTitle: "Hide Tandem", action: #selector(hideTandem), keyEquivalent: "").target = self
+    menu.addItem(withTitle: "Clear On-Screen Overlays", action: #selector(clearOverlays), keyEquivalent: "").target = self
+    background.content.menu = menu
     background.onReset = { [weak self] in self?.place(at: nil) }
     background.onDragStateChanged = handleDragState
     background.onDragMove = handleDragMove
@@ -1059,7 +1072,10 @@ final class Launcher: NSObject, NSTextViewDelegate {
     if hidden {
       panel.orderOut(nil)
       shadowPanel.orderOut(nil)
-    } else if composing || working || listening || sessionVoice || !answer.isEmpty {
+    } else if visibility.shouldRestore(
+      sessionState, sessionVoice: sessionVoice, composing: composing, hasAnswer: !answer.isEmpty)
+    {
+      layout()
       shadowPanel.orderFrontRegardless()
       panel.orderFrontRegardless()
     }
@@ -1071,7 +1087,34 @@ final class Launcher: NSObject, NSTextViewDelegate {
     if composing && panel.isKeyWindow { dismiss() } else { summon() }
   }
 
+  func showIfHidden() {
+    guard visibility.hiddenByUser else { return }
+    visibility.hiddenByUser = false
+    present(anchorAgain: true)
+  }
+
+  @objc private func hideTandem() {
+    collapsedForVoice = false
+    if talk == .armed { letGoOfControl() }
+    if listening { stopListening() }
+    if screenLock.isLocked { _ = screenLock.sets(.off) }
+    dismiss(hiding: true)
+    visibility.hiddenByUser = true
+    generation += 1
+    panel.orderOut(nil)
+    shadowPanel.orderOut(nil)
+    captureEngine.refreshFilter()
+  }
+
+  @objc private func clearOverlays() {
+    clearAnswer()
+    tandemCards.clear("problem")
+    if sessionVoice { reply(["event": "clear-overlays"]) }
+    else { _ = inkEngine.clear(id: nil) }
+  }
+
   func summon() {
+    visibility.hiddenByUser = false
     if !composing {
       previousApp = NSWorkspace.shared.frontmostApplication
       reply(["event": "opened"])
@@ -1084,8 +1127,8 @@ final class Launcher: NSObject, NSTextViewDelegate {
     panel.makeFirstResponder(editor)
   }
 
-  func dismiss() {
-    hush()
+  func dismiss(hiding: Bool = false) {
+    hush(by: hiding ? .stop : .user)
     reply(["event": "closed"])
     clearAnswer()
     composing = false
@@ -1093,6 +1136,7 @@ final class Launcher: NSObject, NSTextViewDelegate {
     editor.string = ""
     history.resetNavigation()
     giveBackKeyboard()
+    if hiding { return }
     if working || listening || sessionVoice { layout() } else { fadeOut(after: 0) }
   }
 
@@ -1137,7 +1181,7 @@ final class Launcher: NSObject, NSTextViewDelegate {
   }
 
   private func present(anchorAgain: Bool) {
-    guard !hiddenForMissionControl else { return }
+    guard !hiddenForMissionControl, !visibility.hiddenByUser else { return }
     generation += 1
     if anchorAgain {
       let screen = screenUnderPointer()
@@ -1608,6 +1652,7 @@ final class Launcher: NSObject, NSTextViewDelegate {
   // MARK: Answering
 
   func agentAnswered(_ text: String) {
+    guard !visibility.hiddenByUser else { return }
     let next = Array(text)
     if answerShown > next.count || Array(next.prefix(answerShown)) != Array(answer.prefix(answerShown)) {
       answerShown = 0
@@ -1682,6 +1727,7 @@ final class Launcher: NSObject, NSTextViewDelegate {
 
   /// Reads a reply aloud, cutting off the one before. Empty only cuts it off, for Stop.
   func speak(_ text: String, turn id: Int? = nil) {
+    guard id == nil || listening else { return }
     hush(by: text.isEmpty ? .stop : .next)
     if liveListening, live.isActive { return live.speak(text) }
     if text.isEmpty { return }
