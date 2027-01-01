@@ -32,10 +32,13 @@ export const PILL_THREAD = ThreadId.make("thread:pill");
 
 export const said = (text: string, final = false) => ({ id: "u1", text, final, typed: false });
 
-export const attachCards = (session: TandemSession.TandemSession["Service"]) =>
+export const attachCards = (
+  session: TandemSession.TandemSession["Service"],
+  ink?: Pick<TandemCards.CardSurface, "events" | "clearInk">,
+) =>
   TandemCards.make({
     session,
-    surface: { show: () => Effect.void, clear: () => Effect.void, events: Stream.never },
+    surface: { show: () => Effect.void, clear: () => Effect.void, events: Stream.never, ...ink },
     reader: () => Effect.void,
   });
 

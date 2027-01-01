@@ -134,7 +134,8 @@ private func buildRichAttributedString(
 
 struct Mark {
   let id: Int
-  let displayID: CGDirectDisplayID
+  var displayID: CGDirectDisplayID
+  var anchor: InkAnchor?
   let shape: String
   var points: [CGPoint]
   let radius: Double
@@ -157,7 +158,7 @@ struct Mark {
   let wrap: Double?
   let corner: Double?
   let born: CFTimeInterval
-  let duration: CFTimeInterval
+  var duration: CFTimeInterval
 
   init(id: Int, displayID: CGDirectDisplayID, step: [String: Any], points: [CGPoint]) {
     self.id = id
@@ -698,7 +699,7 @@ final class LocalAnnotationBoard {
     var mark: Mark
     let layer: CALayer
     let strokeLayer: CAShapeLayer?
-    let strokePathPoints: [CGPoint]
+    var strokePathPoints: [CGPoint]
     let platterView: InteractivePlatterView?
     /// Each interactive platter gets its own card-sized panel so the full-display ink panel stays
     /// `ignoresMouseEvents = true` and never swallows clicks outside the card.
@@ -944,8 +945,23 @@ final class LocalAnnotationBoard {
     return nil
   }
 
+  /// Move existing layers and glass panels without replaying their draw animations.
+  fileprivate func translate(_ index: Int, by delta: CGPoint) {
+    func shifted(_ p: CGPoint) -> CGPoint { CGPoint(x: p.x + delta.x, y: p.y + delta.y) }
+    nodes[index].mark.points = nodes[index].mark.points.map(shifted)
+    if let glass = nodes[index].platterPanel {
+      glass.setFrameOrigin(CGPoint(x: glass.frame.minX + delta.x, y: glass.frame.minY - delta.y))
+    } else {
+      let layer = nodes[index].layer
+      layer.position = shifted(layer.position)
+      if let stroke = nodes[index].strokeLayer, stroke.strokeEnd < 1 {
+        nodes[index].strokePathPoints = nodes[index].strokePathPoints.map(shifted)
+      }
+    }
+  }
+
   /// Blur-dissolve removal (`DrawingRemovalContent` parity): snapshots retiring layer and dissolves with blur+fade.
-  private func retireNode(at index: Int, animated: Bool) {
+  fileprivate func retireNode(at index: Int, animated: Bool) {
     let node = nodes.remove(at: index)
     if let platterPanel = node.platterPanel {
       platterPanel.ignoresMouseEvents = true
@@ -1388,6 +1404,11 @@ final class InkEngine {
   private var boards: [CGDirectDisplayID: LocalAnnotationBoard] = [:]
   private let closePanel = InkClosePanel()
   private var nextID = 1
+  private var visible = false
+  private var windows: [ListedWindow] = []
+  private(set) var windowIDs: Set<CGWindowID> = []
+  /// A queued window list must never undo a newer move or dismiss a mark just drawn.
+  private(set) var revision = 0
   /// The card the last reply went into.
   private var lastAnswered: Int?
 
@@ -1414,6 +1435,94 @@ final class InkEngine {
     return cw > 0 ? [cw] : []
   }
 
+  func reportVisibility(force: Bool = false) {
+    let now = boards.values.contains { !$0.isEmpty }
+    guard force || now != visible else { return }
+    visible = now
+    reply(["event": "ink-visibility", "visible": now])
+  }
+
+  private func changed() {
+    revision += 1
+    windowIDs = Set(boards.values.flatMap { $0.nodes.compactMap { $0.mark.anchor?.window.id } })
+    if windowIDs.isEmpty { windows = [] }
+    tandemCards.watch()
+    reportVisibility()
+    menuBar.refresh()
+  }
+
+  func activated(_ pid: pid_t) {
+    guard !windowIDs.isEmpty, pid != getpid() else { return }
+    follow { $0.window.pid == pid ? $0 : nil }
+  }
+
+  func observe(_ listed: [ListedWindow]) {
+    windows = listed
+    follow { anchor in
+      guard let window = listed.first(where: { $0.id == anchor.window.id }),
+        let next = anchor.moved(to: window), next.visible(in: listed, own: getpid())
+      else { return nil }
+      return next
+    }
+  }
+
+  func moved(_ window: ListedWindow) {
+    revision += 1
+    if let index = windows.firstIndex(where: { $0.id == window.id }) { windows[index] = window }
+    follow { $0.window.id == window.id ? $0.moved(to: window) : $0 }
+  }
+
+  func scrolled(_ event: NSEvent) {
+    guard !windowIDs.isEmpty, let cg = event.cgEvent,
+      let window = windowUnder(cg.location, in: windows, own: getpid()), windowIDs.contains(window.id)
+    else { return }
+    // Wheel detents are lines. Quartz also supplies their point equivalent.
+    let delta = event.hasPreciseScrollingDeltas
+      ? CGPoint(x: event.scrollingDeltaX, y: event.scrollingDeltaY)
+      : CGPoint(x: Int(cg.getIntegerValueField(.scrollWheelEventPointDeltaAxis2)),
+                y: Int(cg.getIntegerValueField(.scrollWheelEventPointDeltaAxis1)))
+    guard delta != .zero else { return }
+    follow { $0.window.id == window.id ? $0.moved(to: window, scroll: delta) : $0 }
+  }
+
+  private func follow(_ update: (InkAnchor) -> InkAnchor?) {
+    var removed = false
+    var crossing: [Mark] = []
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    for board in boards.values where !board.nodes.isEmpty {
+      for i in board.nodes.indices.reversed() {
+        guard let old = board.nodes[i].mark.anchor else { continue }
+        guard let next = update(old) else {
+          board.retireNode(at: i, animated: false)
+          removed = true
+          continue
+        }
+        guard next.point != old.point || next.window.bounds != old.window.bounds else { continue }
+        board.nodes[i].mark.anchor = next
+        if closePanel.targetMarkID == board.nodes[i].mark.id { closePanel.hide() }
+        board.translate(i, by: CGPoint(x: next.point.x - old.point.x, y: next.point.y - old.point.y))
+        if !board.display.bounds.contains(next.point) {
+          var mark = board.nodes[i].mark
+          board.retireNode(at: i, animated: false)
+          if let display = boards.values.first(where: { $0.display.bounds.contains(next.point) }) {
+            mark.displayID = display.display.id
+            mark.duration = 0
+            crossing.append(mark)
+          }
+          removed = true
+        }
+      }
+      if board.isEmpty { board.panel.orderOut(nil) }
+    }
+    for mark in crossing { boards[mark.displayID]?.add(mark: mark) }
+    CATransaction.commit()
+    if removed {
+      closePanel.hide()
+      changed()
+    }
+  }
+
   func rebuild() {
     let existingMarks = marks
     for board in boards.values { board.closeAllPanels() }
@@ -1421,11 +1530,12 @@ final class InkEngine {
     for display in displays() {
       boards[display.id] = LocalAnnotationBoard(display: display)
     }
-    for mark in existingMarks {
-      let target = board(for: mark.points.first ?? .zero)
-      target?.add(mark: mark)
+    for var mark in existingMarks {
+      guard let target = board(for: mark.anchor?.point ?? mark.points.first ?? .zero) else { continue }
+      mark.displayID = target.display.id
+      target.add(mark: mark)
     }
-    menuBar.refresh()
+    changed()
   }
 
   private func board(for globalPoint: CGPoint) -> LocalAnnotationBoard? {
@@ -1438,14 +1548,21 @@ final class InkEngine {
     return boards[CGMainDisplayID()] ?? boards.values.first
   }
 
-  func add(_ step: [String: Any], points: [CGPoint]) -> Int {
+  func add(_ step: [String: Any], points: [CGPoint], windows: [ListedWindow] = []) -> Mark {
     let targetBoard = board(for: points.first ?? .zero)
     let id = nextID
     nextID += 1
-    let mark = Mark(id: id, displayID: targetBoard?.display.id ?? CGMainDisplayID(), step: step, points: points)
+    var mark = Mark(id: id, displayID: targetBoard?.display.id ?? CGMainDisplayID(), step: step, points: points)
+    if let origin = mark.shape == "arrow" ? points.last : points.first {
+      let point = CGPoint(x: origin.x + mark.size.width / 2, y: origin.y + mark.size.height / 2)
+      if let window = windowUnder(point, in: windows, own: getpid()) {
+        mark.anchor = InkAnchor(window: window, point: point)
+        self.windows = windows
+      }
+    }
     targetBoard?.add(mark: mark)
-    menuBar.refresh()
-    return id
+    changed()
+    return mark
   }
 
   func addRaster(_ step: [String: Any], points: [CGPoint]) {
@@ -1456,7 +1573,7 @@ final class InkEngine {
     let speed = step["speed"] as? Double
     let targetBoard = board(for: points.first ?? pointer.agentLocation)
     targetBoard?.addRaster(tool: tool, phase: phase, points: points, color: color, size: size, speed: speed)
-    menuBar.refresh()
+    changed()
   }
 
   func clear(id: Int?, name: String? = nil) -> Bool {
@@ -1470,7 +1587,7 @@ final class InkEngine {
     } else if let closeID = closePanel.targetMarkID, closeID == id {
       closePanel.hide()
     }
-    menuBar.refresh()
+    changed()
     return removed
   }
 
@@ -1496,7 +1613,7 @@ final class InkEngine {
     }
     if card != nil { _ = clear(id: nil, name: name) }
     lastAnswered = add(
-      ["shape": "bubble", "text": text, "name": name, "below": true], points: [anchor])
+      ["shape": "bubble", "text": text, "name": name, "below": true], points: [anchor]).id
   }
 
   func setPointerPassthrough(_ on: Bool) {

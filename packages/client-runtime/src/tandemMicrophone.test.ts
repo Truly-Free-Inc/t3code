@@ -4,6 +4,22 @@ import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
 import type { OpenTandemCallSocket } from "./tandemCallConnection.ts";
 import { pcmBytes, pcmMs, TandemCallWords } from "./tandemCallHearing.ts";
 import { TandemMicrophone, type TandemMicrophoneFace } from "./tandemMicrophone.ts";
+import { tandemPillFace } from "./tandemPill.ts";
+
+it("keeps Stop available for an approval with the mic off without sending an alert rim", () => {
+  const face = tandemPillFace({
+    listening: false,
+    sleeping: false,
+    connecting: false,
+    hearing: false,
+    onCall: false,
+    working: false,
+    asking: true,
+    status: "",
+  });
+  expect(face).toMatchObject({ mark: "stop", mic: "crossed" });
+  expect(face).not.toHaveProperty("asking");
+});
 
 beforeEach(() => void vi.useFakeTimers());
 afterEach(() => void vi.useRealTimers());

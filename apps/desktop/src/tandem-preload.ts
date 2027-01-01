@@ -62,7 +62,6 @@ function pillView() {
 
   return (update: Update<"pill">) => {
     pill.classList.toggle("dimmed", update.dimmed);
-    pill.classList.toggle("asking", update.asking);
     mark.classList.toggle("hearing", update.hearing);
     mark.classList.toggle("on-call", update.onCall);
     const logo = document.querySelector("#pill .logo")!;
@@ -128,7 +127,6 @@ function cardsView() {
   const draw = (card: TandemCardFace) => {
     const element = document.createElement("div");
     element.className = `card panel ${card.kind}`;
-    element.classList.toggle("asking", card.asking);
     for (const line of card.lines) {
       const text = document.createElement("div");
       text.className = line.look;

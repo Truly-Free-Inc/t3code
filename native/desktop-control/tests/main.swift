@@ -646,6 +646,8 @@ do {
   let asleep = SessionPillState(listening: true, sleeping: true)
   let off = SessionPillState()
   let busy = SessionPillState(listening: true, working: true, status: "Checking Stripe")
+  let waiting = SessionPillState(asking: true)
+  check(waiting.mic == .crossed && waiting.rim == .outlined, "Mic off keeps its neutral hairline while an approval waits")
   var gate = HearingGate()
   if asleep.mark == .moon, asleep.mic == .waiting, asleep.words == "Sleeping",
     off.mark == .fadedLogo, off.mic == .crossed, off.words == "Off",
@@ -781,6 +783,16 @@ do {
     ListedWindow(id: id, pid: pid, layer: layer, bounds: bounds, alpha: 1)
   }
   let mine = window(1, view)
+  let anchor = InkAnchor(window: mine, point: CGPoint(x: 200, y: 210))
+  let moved = window(1, view.offsetBy(dx: 40, dy: -20))
+  check("ink follows the window and both scroll axes",
+    anchor.moved(to: moved, scroll: CGPoint(x: 8, y: -40))?.point == CGPoint(x: 248, y: 150))
+  check("ink leaves with a scrolled target or a reused window id",
+    anchor.moved(to: mine, scroll: CGPoint(x: 0, y: -150)) == nil
+    && anchor.moved(to: window(1, view, pid: 10)) == nil)
+  check("ink clears when hidden, closed or covered, ignoring our panels",
+    !anchor.visible(in: [], own: 5) && !anchor.visible(in: [window(2, view), mine], own: 5)
+    && anchor.visible(in: [window(2, view, pid: 5), mine], own: 5))
   let spot = CGRect(x: 200, y: 200, width: 100, height: 30)
   check(
     "a target is covered by windows over most of it, not by the Dock or Tandem's own",

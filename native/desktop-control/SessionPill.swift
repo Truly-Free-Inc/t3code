@@ -20,6 +20,8 @@ struct SessionPillState: Equatable {
   var toGoogle = false
   var status = ""
 
+  var rim: Rim { failed ? .error : .outlined }
+
   var mark: Mark {
     if working || asking { return .stop }
     if sleeping { return .moon }
@@ -54,3 +56,5 @@ struct HearingGate {
     return now - lastLoud < Self.hold
   }
 }
+
+enum Rim { case plain, outlined, focused, listening, error }

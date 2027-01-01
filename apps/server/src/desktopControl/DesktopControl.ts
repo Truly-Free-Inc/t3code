@@ -3738,6 +3738,7 @@ const makeMacHelper = Effect.fn("MacHelper.make")(function* () {
   const cards: TandemCards.CardSurface = {
     show: (card: TandemCard) => request({ op: "card", card }, undefined).pipe(Effect.flatMap(done)),
     clear: (cardId) => request({ op: "card-clear", cardId }, undefined).pipe(Effect.flatMap(done)),
+    clearInk: request({ op: "ink-clear" }, undefined).pipe(Effect.flatMap(done)),
     events: Stream.fromPubSub(cardEvents),
   };
   const voice = (

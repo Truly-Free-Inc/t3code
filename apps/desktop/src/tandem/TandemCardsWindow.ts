@@ -37,7 +37,6 @@ const faceOf = (card: TandemCard, rev: number): TandemCardFace => ({
   id: card.id,
   rev,
   kind: card.kind,
-  asking: card.approval !== undefined,
   lines:
     card.approval === undefined
       ? [{ text: card.text, look: "body" }]

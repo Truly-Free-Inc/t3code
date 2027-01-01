@@ -424,8 +424,11 @@ func run(step: [String: Any]) throws -> [String: Any] {
   case "ink":
     notePosted()
     let points = (step["points"] as? [Any] ?? []).compactMap(point)
-    let id = onMain { inkEngine.add(step, points: points) }
-    return done(id)
+    let windows = listedWindows()
+    let mark = onMain { inkEngine.add(step, points: points, windows: windows) }
+    var result = done(mark.id)
+    if let window = mark.anchor?.window { result["windowId"] = Int(window.id) }
+    return result
   case "raster":
     notePosted()
     let points = (step["points"] as? [Any] ?? []).compactMap(point)
@@ -476,17 +479,11 @@ func run(step: [String: Any]) throws -> [String: Any] {
   return done()
 }
 
-/// The window a click or mark lands in, looked up before the click can close it.
+/// The window a click lands in, looked up before the click can close it.
 private func windowActedOn(by step: [String: Any]) -> CGWindowID? {
-  switch step["kind"] as? String {
-  case "click": windowUnder(point(step["at"]) ?? (pointer.isHeld ? pointer.agentLocation : pointerLocation()))
-  case "ink":
-    (step["points"] as? [Any])?.lazy.compactMap(point).first.flatMap {
-      let size = (width: step["width"] as? Double ?? 0, height: step["height"] as? Double ?? 0)
-      return windowUnder(CGPoint(x: $0.x + size.width / 2, y: $0.y + size.height / 2))
-    }
-  default: nil
-  }
+  guard step["kind"] as? String == "click" else { return nil }
+  let at = point(step["at"]) ?? (pointer.isHeld ? pointer.agentLocation : pointerLocation())
+  return windowUnder(at, in: listedWindows(), own: getpid())?.id
 }
 
 func act(_ steps: [[String: Any]], generation: Int, line: Int) -> [String: Any] {
@@ -631,6 +628,9 @@ func handle(_ line: RequestLines.Line) async {
     else { return reply(["id": id, "ok": false, "error": "bad-card"]) }
     onMain { tandemCards.show(content, id: cardId, anchor: anchor) }
     answer([:])
+  case "ink-clear":
+    onMain { _ = inkEngine.clear(id: nil) }
+    answer([:])
   case "card-clear":
     let cardId = request["cardId"] as? String ?? ""
     onMain { tandemCards.clear(cardId) }
@@ -644,6 +644,7 @@ func handle(_ line: RequestLines.Line) async {
       let session = request["session"] as? Bool ?? false
       if launcher.sessionVoice && !session { tandemCards.clearAll() }
       launcher.cancelsEcho = session && request["aloud"] as? Bool ?? false
+      if session && !launcher.sessionVoice { inkEngine.reportVisibility(force: true) }
       launcher.sessionVoice = session
       launcher.voiceProvider = request["provider"] as? String ?? "apple"
     }

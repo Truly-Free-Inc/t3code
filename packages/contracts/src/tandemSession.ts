@@ -275,6 +275,7 @@ export type TandemTargetState = typeof TandemTargetState.Type;
 /** Server to helper, on its request lane. `cancel-act` must be read while an `act` runs. */
 export const TandemSessionHelperOp = Schema.Union([
   Schema.Struct({ op: Schema.Literal("card"), card: TandemCard }),
+  Schema.Struct({ op: Schema.Literal("ink-clear") }),
   Schema.Struct({ op: Schema.Literal("card-clear"), cardId: Schema.String }),
   Schema.Struct({ op: Schema.Literal("cancel-act"), reason: Schema.String }),
 ]);
@@ -294,6 +295,7 @@ export const TandemReplyOver = Schema.Struct({
 export type TandemReplyOver = typeof TandemReplyOver.Type;
 
 export const TandemSessionHelperEvent = Schema.Union([
+  Schema.Struct({ event: Schema.Literal("ink-visibility"), visible: Schema.Boolean }),
   /** A card, or a new version of an approval, is on screen. */
   Schema.Struct({
     event: Schema.Literal("card-shown"),
