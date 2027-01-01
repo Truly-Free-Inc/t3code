@@ -439,22 +439,33 @@ func run(step: [String: Any]) throws -> [String: Any] {
       try pause(step["seconds"] as? Double ?? 0)
     }
   case "ink":
-    notePosted()
     let points = (step["points"] as? [Any] ?? []).compactMap(point)
+    guard Mark.hasEnoughPoints(points, for: step["shape"] as? String ?? "") else {
+      return ["status": "failed", "detail": "bad-step"]
+    }
+    notePosted()
     let windows = listedWindows()
     let mark = onMain { inkEngine.add(step, points: points, windows: windows) }
     var result = done(mark.id)
     if let window = mark.anchor?.window { result["windowId"] = Int(window.id) }
     return result
   case "raster":
-    notePosted()
     let points = (step["points"] as? [Any] ?? []).compactMap(point)
     if step["tool"] as? String == "selection" {
       let action = step["action"] as? String ?? ""
+      // Copy and cut can reuse the current lasso. Paste defaults to the copied origin.
+      guard action == "paste" || points.count >= 3 || (points.isEmpty && (action == "copy" || action == "cut")) else {
+        return ["status": "failed", "detail": "bad-step"]
+      }
+      notePosted()
       if let failure = onMain({ inkEngine.select(action, points: points) }) {
         return ["status": "failed", "detail": failure]
       }
     } else {
+      guard !points.isEmpty || step["phase"] as? String == "up" else {
+        return ["status": "failed", "detail": "bad-step"]
+      }
+      notePosted()
       onMain { inkEngine.addRaster(step, points: points) }
     }
   case "hold":
