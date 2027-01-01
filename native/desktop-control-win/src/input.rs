@@ -1,8 +1,9 @@
 //! `act`: the pointer and keyboard verbs, sent with `SendInput` and tagged so the hooks know them.
-//! Pacing follows the Mac helper (PointerEngine.swift): the same glide durations and easing.
+//! Pacing follows the Mac helper (PointerEngine.swift) with smoothstep for Windows glides.
 
-use crate::capture;
+use crate::skydive::{move_duration, shortcut, smoothstep, Pace, PACE};
 use crate::state::{self, TAG};
+use crate::{capture, overlay};
 use serde_json::{json, Map, Value};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -271,60 +272,6 @@ pub fn held_modifier_names() -> Vec<&'static str> {
         .collect()
 }
 
-#[derive(Clone, Copy)]
-enum Pace {
-    Balanced,
-    Deliberate,
-    Fast,
-}
-
-impl Pace {
-    fn parse(value: Option<&Value>) -> Option<Pace> {
-        match value.and_then(Value::as_str) {
-            Some("balanced") => Some(Pace::Balanced),
-            Some("deliberate") => Some(Pace::Deliberate),
-            Some("fast") => Some(Pace::Fast),
-            _ => None,
-        }
-    }
-}
-
-static PACE: Mutex<Pace> = Mutex::new(Pace::Balanced);
-
-fn move_duration(distance: f64, pace: Option<Pace>, speed: Option<f64>, ms: Option<f64>) -> f64 {
-    if distance < 1.0 {
-        return 0.0;
-    }
-    if let Some(ms) = ms {
-        return (ms / 1000.0).max(0.0);
-    }
-    if let Some(speed) = speed {
-        return if speed > 5200.0 {
-            0.0
-        } else {
-            distance / speed.max(1.0)
-        };
-    }
-    let per_second = match pace.unwrap_or(*PACE.lock().unwrap_or_else(|e| e.into_inner())) {
-        Pace::Fast => return 0.0,
-        Pace::Balanced => 5200.0,
-        Pace::Deliberate => 2600.0,
-    };
-    (distance / 100.0).ln_1p() * 600.0 / 7f64.ln() / per_second
-}
-
-fn smoothstep(t: f64) -> f64 {
-    t * t * (3.0 - 2.0 * t)
-}
-
-fn spring(t: f64) -> f64 {
-    let t = t.clamp(0.0, 1.0);
-    if t >= 1.0 {
-        return 1.0;
-    }
-    (1.0 - (1.0 + 7.0 * t) * (-7.0 * t).exp()) / 0.99088
-}
-
 fn virtual_screen() -> (i32, i32, i32, i32) {
     unsafe {
         (
@@ -349,7 +296,7 @@ fn move_to(x: i32, y: i32) {
         0,
     )]);
     // SendInput's 0..65535 grid can land a pixel off; put it exactly where it was asked to go.
-    if state::cursor() != (x, y) {
+    if state::cursor() != (x, y) && state::stop_reason().is_none() {
         unsafe { SetCursorPos(x, y) };
     }
 }
@@ -392,7 +339,6 @@ const PLAIN: Glide = Glide {
 };
 
 fn glide(to: (f64, f64), options: &Glide) -> Result<(), Halt> {
-    let dragging = held().button.is_some();
     let start = state::agent_location();
     state::take();
     let raw = (
@@ -420,7 +366,7 @@ fn glide(to: (f64, f64), options: &Glide) -> Result<(), Halt> {
         } else {
             (begun.elapsed().as_secs_f64() / duration).min(1.0)
         };
-        let s = if dragging { smoothstep(t) } else { spring(t) };
+        let s = smoothstep(t);
         move_to(
             (sx + (target.0 - sx) * s).round() as i32,
             (sy + (target.1 - sy) * s).round() as i32,
@@ -452,6 +398,7 @@ fn click(at: Option<(f64, f64)>, button: Button, count: u32) -> Result<(), Halt>
 
 fn drag(from: (f64, f64), to: (f64, f64)) -> Result<(), Halt> {
     glide(from, &PLAIN)?;
+    check_stop()?;
     send(&[mouse(MOUSEEVENTF_LEFTDOWN, 0, 0, 0)]);
     held().button = Some(Button::Left);
     std::thread::sleep(Duration::from_millis(16));
@@ -539,6 +486,7 @@ fn hold(step: &Value) -> Result<(), Halt> {
             return Ok(());
         }
         state::take();
+        check_stop()?;
         send(&[mouse(button.flags().0, 0, 0, 0)]);
         held().button = Some(button);
         return Ok(());
@@ -685,8 +633,7 @@ fn run(step: &Value) -> Step {
             };
             *PACE.lock().unwrap_or_else(|e| e.into_inner()) = pace;
         }
-        // The Mac tilts its drawn cursor; Windows moves the real one, which has no tilt.
-        "angle" => {}
+        "angle" => overlay::angle(step.get("degrees").and_then(Value::as_f64).unwrap_or(0.0))?,
         "drag" => {
             let (Some(from), Some(to)) = (point(step.get("from")), point(step.get("to"))) else {
                 return failed("bad-step");
@@ -713,9 +660,44 @@ fn run(step: &Value) -> Step {
         "wait" => pause(step.get("seconds").and_then(Value::as_f64).unwrap_or(0.0))?,
         "ink" | "clear" => return failed("Drawing needs The Hub's Windows desktop app."),
         "raster" => return failed("Freehand drawing is unavailable on Windows."),
-        "pill" | "confirm" => return failed("The Tandem pill works only on a Mac for now."),
+        "confirm" => {
+            if step.get("cancel").and_then(Value::as_bool) == Some(true) {
+                return Ok(Some(json!("review cancelled")));
+            }
+            let at = point(step.get("at")).ok_or_else(|| Halt::Failed("bad-step".into()))?;
+            if held().button.is_some() {
+                return failed("Release the mouse button before confirmation.");
+            }
+            // Give the person a free pointer to reach the pill, then resume at the agent's target.
+            let resume = state::is_held().then(state::agent_location);
+            state::release_pointer();
+            let outcome = overlay::review(at, step)?;
+            if let Some((x, y)) = resume {
+                glide((x as f64, y as f64), &PLAIN)?;
+            }
+            return Ok(Some(json!(outcome)));
+        }
+        "pill" => return failed("The Tandem pill works only on a Mac for now."),
         "hotkey" => {
-            return failed("System shortcuts by name work only on a Mac; press the keys instead.")
+            let name = step.get("name").and_then(Value::as_str).unwrap_or("");
+            let chord = shortcut(name).ok_or_else(|| {
+                Halt::Failed(format!(
+                    "The system shortcut '{name}' is unavailable on Windows."
+                ))
+            })?;
+            check_keyboard()?;
+            let modifiers = held().modifiers.clone();
+            let keys: Vec<_> = chord
+                .iter()
+                .filter(|k| !modifiers.contains(k))
+                .copied()
+                .collect();
+            let inputs: Vec<_> = keys
+                .iter()
+                .map(|k| key(*k, false))
+                .chain(keys.iter().rev().map(|k| key(*k, true)))
+                .collect();
+            send(&inputs);
         }
         _ => return failed("bad-step"),
     }
@@ -751,6 +733,8 @@ pub fn act(steps: &[Value]) -> Map<String, Value> {
         }
     }
     release_held();
+    state::release_pointer();
+    stopped = stopped.or_else(state::stop_reason);
     let mut body = Map::new();
     body.insert("results".into(), Value::Array(results));
     if let Some(why) = stopped {

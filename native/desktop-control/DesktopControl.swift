@@ -296,11 +296,11 @@ let menuBar = MenuBar()
 // MARK: - Utilities & App Launching
 
 func pause(_ seconds: Double) throws {
-  let end = Date().addingTimeInterval(seconds)
-  while Date() < end {
+  let end = ProcessInfo.processInfo.systemUptime + seconds
+  while ProcessInfo.processInfo.systemUptime < end {
     if stopRequested() { throw Stopped() }
     pointer.renew()
-    Thread.sleep(forTimeInterval: min(0.05, max(0, end.timeIntervalSinceNow)))
+    Thread.sleep(forTimeInterval: min(0.05, max(0, end - ProcessInfo.processInfo.systemUptime)))
   }
 }
 
@@ -387,6 +387,13 @@ func run(step: [String: Any]) throws -> [String: Any] {
     try click(at: point(step["at"]), button: button, count: step["count"] as? Int ?? 1)
   case "move":
     guard let at = point(step["at"]) else { return ["status": "failed", "detail": "bad-step"] }
+    if step["locked"] as? Bool == true {
+      guard step["relativeX"] as? Bool == true, step["relativeY"] as? Bool == true,
+        abs(at.x) <= 32767, abs(at.y) <= 32767
+      else { return ["status": "failed", "detail": "bad-step"] }
+      try moveLocked(by: at)
+      return done()
+    }
     let preset = (step["preset"] as? String).flatMap(MoveSpeedPreset.init(rawValue:))
     try glide(
       to: at,
@@ -422,7 +429,15 @@ func run(step: [String: Any]) throws -> [String: Any] {
     notePosted()
     if let failure = openApp(step["app"] as? String ?? "") { return ["status": "failed", "detail": failure] }
   case "wait":
-    try pause(step["seconds"] as? Double ?? 0)
+    if let until = step["until"] as? Double {
+      let remaining = until - ProcessInfo.processInfo.systemUptime
+      guard until.isFinite, until >= 0, remaining <= 60 else {
+        return ["status": "failed", "detail": "wait @ requires uptime at most 60 seconds ahead."]
+      }
+      try pause(max(0, remaining))
+    } else {
+      try pause(step["seconds"] as? Double ?? 0)
+    }
   case "ink":
     notePosted()
     let points = (step["points"] as? [Any] ?? []).compactMap(point)
@@ -521,6 +536,11 @@ func act(_ steps: [[String: Any]], generation: Int, line: Int) -> [String: Any] 
         DispatchQueue.main.async { session.say(failed) }
         break
       }
+    } catch is SecureInputHeld {
+      results.append(["status": "failed", "detail": "Secure Input is active. Keyboard input stopped."])
+      var response = output()
+      response["secureInputHeld"] = true
+      return response
     } catch is Stopped {
       return stopped()
     } catch {
@@ -570,6 +590,9 @@ func handle(_ line: RequestLines.Line) async {
     onMain { session.begin(steps.first.map { status(for: $0) } ?? "Working") }
     defer { DispatchQueue.main.async { session.end() } }
     answer(act(steps, generation: request["generation"] as? Int ?? 0, line: line.number))
+  case "pointer-renew":
+    if pointer.isHeld && !stopRequested() { pointer.renew() }
+    answer([:])
   case "pointer-home":
     pointer.release()
     answer([:])

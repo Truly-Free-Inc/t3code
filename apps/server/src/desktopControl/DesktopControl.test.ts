@@ -21,6 +21,8 @@ import * as PubSub from "effect/PubSub";
 import * as Queue from "effect/Queue";
 import * as References from "effect/References";
 import * as Stream from "effect/Stream";
+import * as Schema from "effect/Schema";
+import { DesktopActToolkit } from "../mcp/toolkits/desktop/tools.ts";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as TestClock from "effect/testing/TestClock";
 
@@ -40,6 +42,25 @@ import * as TandemSession from "./TandemSession.ts";
 import * as TandemTaskLedger from "./TandemTaskLedger.ts";
 import * as TandemVoice from "./TandemVoice.ts";
 import * as TruSphereVoiceClient from "./TruSphereVoiceClient.ts";
+
+const actTool = DesktopActToolkit.tools.desktop_act;
+const encodeAct = Schema.encodeSync(actTool.successSchema);
+
+it("sends the action JPEG once as model image content, outside the JSON", () => {
+  const result = {
+    results: [],
+    executedLines: 1,
+    screenshot: { mimeType: "image/jpeg" as const, width: 1, height: 2, data: "YWJj" },
+  };
+  const encoded = encodeAct(result);
+  expect(encoded.screenshot).toEqual({ mimeType: "image/jpeg", width: 1, height: 2 });
+  const parts = actTool.toModelOutput?.(result);
+  expect(parts?.[0]?.type === "text" && JSON.parse(parts[0].text)).toEqual(encoded);
+  expect(parts).toMatchObject([
+    { type: "text" },
+    { type: "file", mediaType: "image/jpeg", data: "YWJj" },
+  ]);
+});
 
 const info: DesktopControl.HelperInfo = {
   displays: [
@@ -104,6 +125,7 @@ const setup = (options: {
   /** How many people the click finder says hold each click up; unset means it is not busy. */
   readonly busyWith?: number;
   /** Runs while the click finder is looking, as things can happen before it answers. */
+  readonly renewPointer?: Effect.Effect<void>;
   readonly whileFinding?: () => Effect.Effect<void>;
   /** Runs while the helper is carrying out a batch. */
   readonly whileActing?: () => Effect.Effect<void>;
@@ -218,6 +240,7 @@ const setup = (options: {
   const context = { epoch: "provider-thread:0" };
   const helper = DesktopControl.MacHelper.of({
     info: Effect.succeed(options.info ?? info),
+    renewPointer: options.renewPointer ?? Effect.void,
     capture: (_display, _size, captureOptions) =>
       Effect.sync(() => {
         captures.push(captureOptions);
@@ -947,7 +970,7 @@ describe("DesktopControl", () => {
       yield* Effect.gen(function* () {
         const desktop = yield* DesktopControl.DesktopControl;
         const click = (caller: DesktopControl.Caller) =>
-          desktop.act({ commands: "click 1 1" }, caller);
+          desktop.act({ observeAfter: false, commands: "click 1 1" }, caller);
         pill.newest = 1;
         yield* ask(1, "open Slack");
         expect((yield* click(session)).stopped).toBeUndefined();
@@ -982,7 +1005,7 @@ describe("DesktopControl", () => {
       const session = { threadId: ThreadId.make("thread-new") };
       yield* Effect.gen(function* () {
         const desktop = yield* DesktopControl.DesktopControl;
-        const click = () => desktop.act({ commands: "click 1 1" }, session);
+        const click = () => desktop.act({ observeAfter: false, commands: "click 1 1" }, session);
         pill.newest = 5;
         yield* Queue.offer(prompts, { kind: "prompt", generation: 5, text: "open Slack" });
         yield* Effect.yieldNow;
@@ -1081,7 +1104,7 @@ describe("DesktopControl", () => {
         yield* Effect.yieldNow;
         const pill = { threadId: ThreadId.make("thread-new") };
         yield* desktop.observe({}, pill);
-        yield* desktop.act({ commands: "click 1 1" }, pill);
+        yield* desktop.act({ observeAfter: false, commands: "click 1 1" }, pill);
         yield* Queue.offer(prompts, { kind: "closed" });
         yield* TestClock.adjust("1 minute");
         expect(logged).toEqual([
@@ -1140,7 +1163,7 @@ describe("DesktopControl", () => {
           yield* Effect.yieldNow;
           // Stale frame from an earlier look must not be blamed on `open "Mail"`.
           yield* desktop.observe({}, pill);
-          yield* desktop.act({ commands: 'open "Mail"' }, pill);
+          yield* desktop.act({ observeAfter: false, commands: 'open "Mail"' }, pill);
           yield* Queue.offer(runs, { threadId: pill.threadId, status: "completed" });
           yield* Effect.yieldNow;
           expect(logged).toHaveLength(1);
@@ -1153,6 +1176,110 @@ describe("DesktopControl", () => {
         );
       }),
   );
+
+  it.effect("returns a new settled action frame, reuses it, and honors opt-out", () => {
+    const { captures, layer } = setup({
+      info: {
+        ...info,
+        displays: [info.displays[0]!],
+        pointer: { x: 0, y: 0 },
+        monotonicSeconds: 123,
+        heldModifiers: ["shift"],
+      },
+    });
+    return Effect.gen(function* () {
+      const desktop = yield* DesktopControl.DesktopControl;
+      yield* TestClock.adjust("1 second");
+      yield* desktop.observe({}, thread);
+      expect(captures).toHaveLength(1);
+      const action = yield* desktop.act({ commands: "click 1 1" }, thread).pipe(Effect.forkChild);
+      yield* TestClock.adjust("119 millis");
+      expect(captures).toHaveLength(1);
+      yield* TestClock.adjust("1 millis");
+      expect(yield* Fiber.join(action)).toMatchObject({
+        executedLines: 1,
+        heldModifiers: ["shift"],
+        monotonicSeconds: 123,
+        frontApp: "TextEdit",
+        pointer: { x: 0, y: 0 },
+        screenshot: { data: "frame2" },
+      });
+      expect(captures[1]?.rect).toEqual({ x: 0, y: 0, width: 1728, height: 1117 });
+      expect((yield* desktop.observe({}, thread)).screenshot.data).toBe("frame2");
+      yield* desktop.act({ commands: "press return", observeAfter: false }, thread);
+      yield* desktop.act({ commands: "clear" }, thread);
+      expect(captures).toHaveLength(2);
+    }).pipe(Effect.provide(layer));
+  });
+
+  it.effect("passes deadlines and raw locked deltas through without scaling", () => {
+    const { layer, sent } = setup({ info: { ...info, monotonicSeconds: 10 } });
+    return Effect.gen(function* () {
+      const desktop = yield* DesktopControl.DesktopControl;
+      const result = yield* desktop.act(
+        { commands: "wait @10.5\nmove +8 -4 locked", observeAfter: false },
+        thread,
+      );
+      expect(result.display).toBe(1);
+      expect(sent[0]).toMatchObject([
+        { kind: "wait", until: 10.5, seconds: 0.5 },
+        { kind: "move", at: { x: 8, y: -4 }, locked: true },
+      ]);
+    }).pipe(Effect.provide(layer));
+  });
+
+  it.effect("rejects runaway deadlines before posting earlier lines", () => {
+    const { sent, layer } = setup({ info: { ...info, monotonicSeconds: 10 } });
+    return Effect.gen(function* () {
+      const desktop = yield* DesktopControl.DesktopControl;
+      const error = yield* Effect.flip(desktop.act({ commands: "click 1 1\nwait @1000" }, thread));
+      expect(error.message).toContain("60 seconds");
+      expect(sent).toHaveLength(0);
+    }).pipe(Effect.provide(layer));
+  });
+
+  it.effect("runs successive description clicks on fresh frames in one turn", () => {
+    let renewals = 0;
+    let lookups = 0;
+    const { layer, sent, captures } = setup({
+      renewPointer: Effect.sync(() => {
+        renewals++;
+      }),
+      whileFinding: () => (++lookups === 2 ? Effect.sleep("1250 millis") : Effect.void),
+      found: [
+        { x: 500, y: 500 },
+        { x: 250, y: 300 },
+      ],
+    });
+    return Effect.gen(function* () {
+      const desktop = yield* DesktopControl.DesktopControl;
+      yield* TestClock.adjust("1 second");
+      yield* desktop.observe({ display: 0 }, thread);
+      yield* TestClock.adjust("400 millis");
+      const pending = yield* desktop
+        .act({ display: 0, commands: 'click "File"\nclick "Save"', observeAfter: false }, thread)
+        .pipe(Effect.forkChild);
+      yield* TestClock.adjust("1250 millis");
+      const action = yield* Fiber.join(pending);
+      expect(renewals).toBeGreaterThanOrEqual(2);
+      expect(action.executedLines).toBe(2);
+      expect(sent).toHaveLength(2);
+      // One initial observation and one refresh after File, plus background prefetches.
+      expect(captures.filter((capture) => !capture?.quiet)).toHaveLength(2);
+    }).pipe(Effect.provide(layer));
+  });
+
+  it.effect("reports Secure Input without retrying a blocked key", () => {
+    const { layer, captures } = setup({
+      act: { secureInputHeld: true, results: [{ status: "failed" }] },
+    });
+    return Effect.gen(function* () {
+      const desktop = yield* DesktopControl.DesktopControl;
+      const result = yield* desktop.act({ commands: "press a" }, thread);
+      expect(result).toMatchObject({ secureInputHeld: true, executedLines: 0, stoppedAtLine: 1 });
+      expect(captures).toHaveLength(0);
+    }).pipe(Effect.provide(layer));
+  });
 
   it.effect("maps screenshot pixels to the display's global points and reports every line", () => {
     const { sent, layer } = setup({
@@ -1175,7 +1302,11 @@ describe("DesktopControl", () => {
       ]);
 
       const result = yield* desktop.act(
-        { display: 1, commands: 'click 0 0\nopen "Nope"\ncircle 784 328 20 teal' },
+        {
+          observeAfter: false,
+          display: 1,
+          commands: 'click 0 0\nopen "Nope"\ncircle 784 328 20 teal',
+        },
         thread,
       );
       const [click, , circle] = sent[0]!;
@@ -1205,7 +1336,11 @@ describe("DesktopControl", () => {
       return Effect.gen(function* () {
         const desktop = yield* DesktopControl.DesktopControl;
         const first = yield* desktop.act(
-          { display: 1, commands: 'press cmd+n\nclick "the Send button"\ntype "hi"' },
+          {
+            observeAfter: false,
+            display: 1,
+            commands: 'press cmd+n\nclick "the Send button"\ntype "hi"',
+          },
           thread,
         );
         // The press runs alone, then one frame is taken, then click and typing run together.
@@ -1223,7 +1358,7 @@ describe("DesktopControl", () => {
 
         // Retrying the same target when the screen did not change runs an 800x600 zoom pass.
         const retry = yield* desktop.act(
-          { display: 1, commands: 'click "the Send button"' },
+          { observeAfter: false, display: 1, commands: 'click "the Send button"' },
           thread,
         );
         expect(asked.map((question) => question.width)).toEqual([1568, 1568, 800]);
@@ -1239,7 +1374,10 @@ describe("DesktopControl", () => {
     const { notices, layer } = setup({ found: [{ x: 500, y: 500 }], busyWith: 3 });
     return Effect.gen(function* () {
       const desktop = yield* DesktopControl.DesktopControl;
-      yield* desktop.act({ display: 1, commands: 'click "the Send button"' }, thread);
+      yield* desktop.act(
+        { observeAfter: false, display: 1, commands: 'click "the Send button"' },
+        thread,
+      );
       expect(notices).toEqual(["3 people clicking, slower than usual", ""]);
     }).pipe(Effect.provide(layer));
   });
@@ -1254,13 +1392,18 @@ describe("DesktopControl", () => {
         Effect.gen(function* () {
           if (left-- <= 0 || desktop === undefined) return;
           yield* TestClock.adjust("2 seconds");
-          yield* desktop.act({ commands: "press cmd+n" }, other).pipe(Effect.orDie);
+          yield* desktop
+            .act({ observeAfter: false, commands: "press cmd+n" }, other)
+            .pipe(Effect.orDie);
           yield* TestClock.adjust("1 second");
         }),
     });
     const click = Effect.gen(function* () {
       desktop = yield* DesktopControl.DesktopControl;
-      return yield* desktop.act({ display: 1, commands: 'click "Send"' }, thread);
+      return yield* desktop.act(
+        { observeAfter: false, display: 1, commands: 'click "Send"' },
+        thread,
+      );
     }).pipe(Effect.provide(made.layer));
     return { ...made, click };
   };
@@ -1308,7 +1451,9 @@ describe("DesktopControl", () => {
       const error = yield* Effect.gen(function* () {
         const desktop = yield* DesktopControl.DesktopControl;
         yield* Effect.yieldNow;
-        return yield* Effect.flip(desktop.act({ display: 1, commands: 'click "Send"' }, thread));
+        return yield* Effect.flip(
+          desktop.act({ observeAfter: false, display: 1, commands: 'click "Send"' }, thread),
+        );
       }).pipe(Effect.provide(layer));
       expect(error.message).toContain("stopped Tandem");
       expect(sent).toEqual([]);
@@ -1329,14 +1474,16 @@ describe("DesktopControl", () => {
           Effect.gen(function* () {
             yield* TestClock.adjust("1 second");
             if (looks++ > 0 || desktop === undefined) return;
-            yield* Effect.forkDetach(desktop.act({ commands: "press cmd+n" }, other));
+            yield* Effect.forkDetach(
+              desktop.act({ observeAfter: false, commands: "press cmd+n" }, other),
+            );
             yield* Deferred.await(began);
           }),
       });
       const result = yield* Effect.gen(function* () {
         desktop = yield* DesktopControl.DesktopControl;
         const click = yield* desktop
-          .act({ display: 1, commands: 'click "Send"' }, thread)
+          .act({ observeAfter: false, display: 1, commands: 'click "Send"' }, thread)
           .pipe(Effect.forkChild);
         yield* Effect.yieldNow.pipe(Effect.repeat({ times: 200 }));
         yield* Deferred.succeed(release, undefined);
@@ -1373,7 +1520,9 @@ describe("DesktopControl", () => {
         const desktop = yield* DesktopControl.DesktopControl;
         running = desktop;
         yield* Effect.yieldNow;
-        return yield* Effect.flip(desktop.act({ display: 1, commands: 'click "Send"' }, thread));
+        return yield* Effect.flip(
+          desktop.act({ observeAfter: false, display: 1, commands: 'click "Send"' }, thread),
+        );
       }).pipe(Effect.provide(made.layer));
       return { ...made, error };
     });
@@ -1401,7 +1550,9 @@ describe("DesktopControl", () => {
       const { sent, error } = yield* stoppedWhileFinding({}, (made, desktop) =>
         Effect.gen(function* () {
           made.shell.run = RunId.make("run-2");
-          yield* desktop.act({ commands: "press cmd+n" }, thread).pipe(Effect.orDie);
+          yield* desktop
+            .act({ observeAfter: false, commands: "press cmd+n" }, thread)
+            .pipe(Effect.orDie);
         }),
       );
       expect(error.message).toContain("stopped Tandem");
@@ -1415,8 +1566,14 @@ describe("DesktopControl", () => {
     });
     return Effect.gen(function* () {
       const desktop = yield* DesktopControl.DesktopControl;
-      yield* desktop.act({ display: 1, commands: 'move "the Send button"' }, thread);
-      yield* desktop.act({ display: 1, commands: 'click "the File menu"' }, thread);
+      yield* desktop.act(
+        { observeAfter: false, display: 1, commands: 'move "the Send button"' },
+        thread,
+      );
+      yield* desktop.act(
+        { observeAfter: false, display: 1, commands: 'click "the File menu"' },
+        thread,
+      );
       expect(directOnlys).toEqual([true, false]);
     }).pipe(Effect.provide(layer));
   });
@@ -1577,7 +1734,7 @@ require("node:readline").createInterface({ input: process.stdin }).on("line", (l
       yield* Effect.gen(function* () {
         const desktop = yield* DesktopControl.DesktopControl;
         const batch = yield* desktop
-          .act({ commands: "click 1 1\nwait 60" }, thread)
+          .act({ observeAfter: false, commands: "click 1 1\nwait 60" }, thread)
           .pipe(Effect.flip, Effect.forkChild);
         yield* Deferred.await(began);
         yield* Queue.offer(runs, { threadId: other.threadId, status: "interrupted" });
@@ -1630,7 +1787,7 @@ require("node:readline").createInterface({ input: process.stdin }).on("line", (l
     return Effect.gen(function* () {
       const desktop = yield* DesktopControl.DesktopControl;
       const result = yield* desktop.act(
-        { display: 1, commands: 'click "the Send button"' },
+        { observeAfter: false, display: 1, commands: 'click "the Send button"' },
         thread,
       );
       expect(asked.map((question) => question.width)).toEqual([1568, 800]);
@@ -1669,7 +1826,7 @@ require("node:readline").createInterface({ input: process.stdin }).on("line", (l
     return Effect.gen(function* () {
       const desktop = yield* DesktopControl.DesktopControl;
       const result = yield* desktop.act(
-        { commands: 'press cmd+n\nclick "Send"\ntype "hi"' },
+        { observeAfter: false, commands: 'press cmd+n\nclick "Send"\ntype "hi"' },
         thread,
       );
       expect(sent).toHaveLength(1);
@@ -1686,7 +1843,7 @@ require("node:readline").createInterface({ input: process.stdin }).on("line", (l
     return Effect.gen(function* () {
       const desktop = yield* DesktopControl.DesktopControl;
       const error = yield* Effect.flip(
-        desktop.act({ commands: "click 1 1\nclick 99999 1" }, thread),
+        desktop.act({ observeAfter: false, commands: "click 1 1\nclick 99999 1" }, thread),
       );
       expect(error).toMatchObject({ _tag: "DesktopCommandError", line: 2 });
       expect(sent).toEqual([]);
@@ -1701,7 +1858,7 @@ require("node:readline").createInterface({ input: process.stdin }).on("line", (l
         const { interrupted, shell, sent, layer } = setup({ stops });
         yield* Effect.gen(function* () {
           const desktop = yield* DesktopControl.DesktopControl;
-          yield* desktop.act({ commands: "click 1 1" }, thread);
+          yield* desktop.act({ observeAfter: false, commands: "click 1 1" }, thread);
           yield* Queue.offer(stops, "escape");
           yield* Effect.yieldNow;
           expect(interrupted).toEqual([
@@ -1710,12 +1867,14 @@ require("node:readline").createInterface({ input: process.stdin }).on("line", (l
               reason: "The user pressed Escape twice, which stops Tandem",
             },
           ]);
-          const refused = yield* Effect.flip(desktop.act({ commands: "click 2 2" }, thread));
+          const refused = yield* Effect.flip(
+            desktop.act({ observeAfter: false, commands: "click 2 2" }, thread),
+          );
           expect(refused.message).toContain("stopped Tandem for this turn");
           expect(sent).toHaveLength(1);
 
           shell.run = RunId.make("run-2");
-          yield* desktop.act({ commands: "click 3 3" }, thread);
+          yield* desktop.act({ observeAfter: false, commands: "click 3 3" }, thread);
           expect(sent).toHaveLength(2);
         }).pipe(Effect.provide(layer));
       }),
@@ -1808,7 +1967,7 @@ require("node:readline").createInterface({ input: process.stdin }).on("line", (l
         const settings = yield* ServerSettingsService;
         const click = (caller: DesktopControl.Caller) =>
           desktop
-            .act({ commands: "click 1 1" }, caller)
+            .act({ observeAfter: false, commands: "click 1 1" }, caller)
             .pipe(Effect.map((result) => result.tandemRules));
         yield* Queue.offer(prompts, { kind: "prompt", generation: 1, text: "open my calendar" });
         yield* Effect.yieldNow;
@@ -1855,7 +2014,7 @@ require("node:readline").createInterface({ input: process.stdin }).on("line", (l
       const session = { threadId: ThreadId.make("thread-new") };
       yield* Effect.gen(function* () {
         const desktop = yield* DesktopControl.DesktopControl;
-        const click = desktop.act({ commands: "click 1 1" }, session);
+        const click = desktop.act({ observeAfter: false, commands: "click 1 1" }, session);
         pill.newest = 1;
         yield* Queue.offer(prompts, { kind: "prompt", generation: 1, text: "open Slack" });
         yield* Effect.yieldNow;
@@ -2001,14 +2160,17 @@ require("node:readline").createInterface({ input: process.stdin }).on("line", (l
         const ask = (text: string) => Queue.offer(prompts, { kind: "prompt", generation: 1, text });
         yield* Effect.gen(function* () {
           const desktop = yield* DesktopControl.DesktopControl;
-          const steering = yield* desktop.act({ commands: "click 1 1\nclick 2 2" }, thread);
+          const steering = yield* desktop.act(
+            { observeAfter: false, commands: "click 1 1\nclick 2 2" },
+            thread,
+          );
           expect(steering.stopped).toContain("new request from the Tandem pill");
           expect(steering.results.map((r) => r.status)).toEqual(["done", "skipped"]);
 
           yield* ask("use the blue one");
           yield* Effect.yieldNow;
           // A steered batch is not a stop: the same turn may keep using the desktop.
-          yield* desktop.act({ commands: "click 3 3" }, thread);
+          yield* desktop.act({ observeAfter: false, commands: "click 3 3" }, thread);
 
           shell.running = false;
           yield* ask("now email it to Bryant");
@@ -2594,7 +2756,12 @@ require("node:readline").createInterface({ input: process.stdin }).on("line", (l
           // The pointer is on display 1; omitting display picks display 1 and reuses the cached frame.
           const look = yield* desktop.observe({}, thread);
           expect(look.display).toBe(1);
-          expect(captures).toHaveLength(2);
+          expect(look.screenshot.data).toBe("frame2");
+          expect(look.otherDisplayThumbnails).toMatchObject([
+            { display: 0, isPointerDisplay: false, width: 256, bounds: { x: 0, y: 0 } },
+          ]);
+          yield* desktop.observe({}, thread);
+          expect(captures).toHaveLength(3);
 
           yield* Queue.offer(prompts, { kind: "closed" });
           yield* TestClock.adjust("30 seconds");
@@ -2611,7 +2778,11 @@ require("node:readline").createInterface({ input: process.stdin }).on("line", (l
     });
     return Effect.gen(function* () {
       const desktop = yield* DesktopControl.DesktopControl;
-      const result = yield* desktop.act({ commands: "click 1 1\nclick 2 2" }, thread);
+      const result = yield* desktop.act(
+        { observeAfter: false, commands: "click 1 1\nclick 2 2" },
+        thread,
+      );
+      expect(result).toMatchObject({ executedLines: 1, stoppedAtLine: 2, interruptedByUser: true });
       expect(result.stopped).toContain("Blocked or interrupted by user input");
       expect(result.results.map((r) => r.status)).toEqual(["done", "skipped"]);
       expect(interrupted).toEqual([]);
@@ -2632,7 +2803,9 @@ require("node:readline").createInterface({ input: process.stdin }).on("line", (l
       expect(turnedOff.message).toContain("turned off in The Hub Settings");
       const notMac = yield* Effect.flip(
         DesktopControl.DesktopControl.pipe(
-          Effect.flatMap((desktop) => desktop.act({ commands: "click 1 1" }, thread)),
+          Effect.flatMap((desktop) =>
+            desktop.act({ observeAfter: false, commands: "click 1 1" }, thread),
+          ),
           Effect.provide(linux.layer),
         ),
       );
@@ -2865,7 +3038,7 @@ require("node:readline").createInterface({ input: process.stdin }).on("line", (l
       return Effect.gen(function* () {
         const desktop = yield* DesktopControl.DesktopControl;
         const first = yield* desktop.act(
-          { display: 0, commands: 'click "the Send button"' },
+          { observeAfter: false, display: 0, commands: 'click "the Send button"' },
           thread,
         );
         // Used the cached streamed tile without capturing or uploading inline.
@@ -2880,7 +3053,7 @@ require("node:readline").createInterface({ input: process.stdin }).on("line", (l
 
         // Retrying the same target on the unchanged cached tile triggers the 800x600 zoom crop.
         const retry = yield* desktop.act(
-          { display: 0, commands: 'click "the Send button"' },
+          { observeAfter: false, display: 0, commands: 'click "the Send button"' },
           thread,
         );
         expect(captures).toEqual([{ rect: { x: 464, y: 258.5, width: 800, height: 600 } }]);

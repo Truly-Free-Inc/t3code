@@ -39,7 +39,23 @@ export const layerObserve = McpToolAccess.toLayer(DesktopObserveToolkit, {
     Effect.gen(function* () {
       const from = yield* caller;
       const seen = yield* (yield* DesktopControl.DesktopControl).observe(input, from);
-      return yield* withMemory(seen, from.threadId);
+      const { otherDisplayThumbnails, ...main } = seen;
+      if (!otherDisplayThumbnails?.length) return yield* withMemory(main, from.threadId);
+      // The image transport emits media in order before the full screenshot.
+      return yield* withMemory(
+        {
+          ...main,
+          otherDisplayThumbnails: otherDisplayThumbnails.map(
+            ({ data: _data, ...metadata }) => metadata,
+          ),
+          media: otherDisplayThumbnails.map(({ mimeType, data }) => ({
+            type: "image" as const,
+            mimeType,
+            data,
+          })),
+        },
+        from.threadId,
+      );
     }),
   ),
 });

@@ -1,3 +1,5 @@
+import type * as NodeNet from "node:net";
+import { localReview, type Overlay } from "./TandemOverlay.ts";
 import { changeInk, localInk } from "@t3tools/client-runtime/tandem-ink";
 import type { TandemCursorStyle } from "@t3tools/contracts/desktopControl";
 import type { TandemInkChange, TandemInkMark } from "@t3tools/contracts/tandemSurface";
@@ -13,6 +15,13 @@ export class TandemInkWindow {
   private style: TandemCursorStyle = "named";
   private color = "#4D8EFF";
   private active = false;
+  private degrees = 0;
+  private parked: Extract<Overlay, { kind: "parked" }> | undefined;
+  private nextReview = 0;
+  private review:
+    | { update: Extract<Overlay, { kind: "review" }>; id: number; socket: NodeNet.Socket }
+    | undefined;
+
   private release: ReturnType<typeof setTimeout> | undefined;
   private watching = false;
   private readonly create: CreateTandemWindow;
@@ -23,6 +32,29 @@ export class TandemInkWindow {
     this.create = create;
     this.preload = preload;
     this.visibility = visibility;
+  }
+
+  overlay(update: Overlay, socket: NodeNet.Socket) {
+    if (update.kind === "angle") this.degrees = update.degrees;
+    else if (update.kind === "parked") {
+      this.parked = update;
+      socket.once("close", () => {
+        if (this.parked === update) {
+          this.parked = undefined;
+          this.draw();
+        }
+      });
+    } else {
+      this.review?.socket.destroy();
+      this.review = { update, id: ++this.nextReview, socket };
+      socket.once("close", () => {
+        if (this.review?.socket === socket) {
+          this.review = undefined;
+          this.draw();
+        }
+      });
+    }
+    this.draw();
   }
 
   configure(style: TandemCursorStyle, color: string) {
@@ -60,12 +92,17 @@ export class TandemInkWindow {
       "ink",
       false,
       (message) => {
-        if (this.active) return;
+        if (message.type === "review-shown" && message.id === this.review?.id)
+          this.review.socket.write("1");
+        if (this.active || this.review) return;
         if (message.type === "ink-hover")
           page.window.setIgnoreMouseEvents(!message.on, { forward: true });
         if (message.type === "ink-close") this.change({ op: "ink-clear", id: message.id });
       },
-      () => this.pages.delete(id),
+      () => {
+        this.pages.delete(id);
+        this.review?.socket.destroy();
+      },
     );
     page.window.setIgnoreMouseEvents(true, { forward: true });
     this.pages.set(id, page);
@@ -80,14 +117,16 @@ export class TandemInkWindow {
   }
 
   private readonly reflow = () => {
+    this.review?.socket.destroy();
+    this.review = undefined;
     for (const page of this.pages.values()) page.destroy();
     this.pages.clear();
     this.draw();
   };
 
   private readonly draw = () => {
-    const cursorVisible = this.active || this.release !== undefined;
-    if (!cursorVisible && this.marks.length === 0) {
+    const cursorVisible = !this.review && (this.active || this.release !== undefined);
+    if (!cursorVisible && !this.review && this.marks.length === 0) {
       for (const page of this.pages.values()) this.hide(page);
       return;
     }
@@ -114,7 +153,8 @@ export class TandemInkWindow {
         })
         .map((mark) => localInk(mark, origin, scaleFactor));
       const existing = this.pages.get(id);
-      if (!cursorVisible && !marks.length) {
+      const position = this.review && localReview(this.review.update, origin, scaleFactor, bounds);
+      if (!cursorVisible && !position && !marks.length) {
         if (existing) this.hide(existing);
         continue;
       }
@@ -126,7 +166,24 @@ export class TandemInkWindow {
         view: "agent",
         style: this.style,
         color: this.color,
-        following: this.active,
+        degrees: this.degrees,
+        parked:
+          this.active && this.parked
+            ? {
+                x: (this.parked.x - origin.x) / scaleFactor,
+                y: (this.parked.y - origin.y) / scaleFactor,
+              }
+            : null,
+        review:
+          position && this.review
+            ? {
+                ...position,
+                id: this.review.id,
+                label: this.review.update.label,
+                seconds: this.review.update.seconds,
+              }
+            : null,
+        following: this.active && !this.review,
         at: cursorVisible ? { x: cursor.x - bounds.x, y: cursor.y - bounds.y } : null,
       });
       page.show();
@@ -134,6 +191,10 @@ export class TandemInkWindow {
   };
 
   destroy() {
+    this.review?.socket.destroy();
+    this.review = undefined;
+    this.parked = undefined;
+    this.degrees = 0;
     clearTimeout(this.release);
     this.release = undefined;
     if (this.watching) {

@@ -907,6 +907,31 @@ func moveDuration(
   return log1p(distance / 100.0) * 600.0 / log(7.0) / chosen.pointsPerSecond
 }
 
+struct SecureInputHeld: Error {}
+
+private func checkKeyboardInput() throws {
+  if IsSecureEventInputEnabled() { throw SecureInputHeld() }
+}
+
+/// A locked viewport consumes deltas even at the display edge. Keep its absolute anchor fixed.
+func moveLocked(by delta: CGPoint) throws {
+  try userInputMonitor.waitForQuiet([.pointer, .click, .keyboard])
+  if stopRequested() { throw Stopped() }
+  pointer.take()
+  let anchor = pointer.agentLocation
+  pointerPassthrough.ensureClickThrough(at: anchor)
+  let button = held.button
+  let event = CGEvent(
+    mouseEventSource: eventSource, mouseType: button.map { mouseTypes($0).dragged } ?? .mouseMoved,
+    mouseCursorPosition: anchor, mouseButton: button ?? .left)
+  guard let event else { throw CocoaError(.featureUnsupported) }
+  event.flags = CGEventFlags(rawValue: held.flags)
+  setMouseDeltas(event, dx: delta.x, dy: delta.y)
+  if stopRequested() || !pointer.isHeld { throw Stopped() }
+  lastClickRecord = nil
+  postMouse(event)
+}
+
 func hold(button: CGMouseButton?, keyCode: CGKeyCode?, flags: UInt64) throws {
   if let button {
     if held.button != nil { return }
@@ -926,6 +951,7 @@ func hold(button: CGMouseButton?, keyCode: CGKeyCode?, flags: UInt64) throws {
     return
   }
   try userInputMonitor.waitForQuiet([.keyboard])
+  try checkKeyboardInput()
   for (flag, key) in modifierKeys where flags & flag != 0 && held.flags & flag == 0 {
     held.flags |= flag
     postModifierFlagsChanged(keyCode: key, flags: held.flags)
@@ -1159,6 +1185,7 @@ func type(_ text: String) throws {
   try userInputMonitor.waitForQuiet([.keyboard])
   for character in text {
     if stopRequested() { throw Stopped() }
+    try checkKeyboardInput()
     let units = Array(String(character).utf16)
     let mapping = KeyboardLayout.shared.mapping(for: character)
     let keyCode = mapping?.keyCode ?? 0
@@ -1200,6 +1227,7 @@ func type(_ text: String) throws {
 
 func press(keyCode: CGKeyCode, flags: UInt64) throws {
   try userInputMonitor.waitForQuiet([.keyboard])
+  try checkKeyboardInput()
   let combined = flags | held.flags
   var addedModifiers: [(flag: UInt64, key: CGKeyCode)] = []
   var activeFlags = held.flags

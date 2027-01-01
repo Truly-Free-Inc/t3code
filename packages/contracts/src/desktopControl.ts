@@ -54,6 +54,25 @@ export const DesktopInk = Schema.Struct({
 });
 export type DesktopInk = typeof DesktopInk.Type;
 
+export const DesktopFrame = Schema.Struct({
+  mimeType: Schema.Literal("image/jpeg"),
+  data: Schema.String,
+  width: Schema.Int,
+  height: Schema.Int,
+});
+
+export const DesktopThumbnail = Schema.Struct({
+  ...DesktopFrame.fields,
+  display: Schema.Int,
+  isPointerDisplay: Schema.Boolean,
+  bounds: Schema.Struct({
+    x: Schema.Number,
+    y: Schema.Number,
+    width: Schema.Number,
+    height: Schema.Number,
+  }),
+});
+
 export const DesktopObserveResult = Schema.Struct({
   display: Schema.Int,
   displays: Schema.Array(DesktopDisplay),
@@ -70,20 +89,18 @@ export const DesktopObserveResult = Schema.Struct({
   memory: Schema.optional(Schema.String),
   /** How to work for the Tandem pill, when a pill thread's context may not have them. */
   tandemRules: Schema.optional(Schema.String),
-  screenshot: Schema.Struct({
-    mimeType: Schema.Literal("image/jpeg"),
-    data: Schema.String,
-    width: Schema.Int,
-    height: Schema.Int,
-  }),
+  screenshot: DesktopFrame,
+  otherDisplayThumbnails: Schema.optional(Schema.Array(DesktopThumbnail)),
 });
 export type DesktopObserveResult = typeof DesktopObserveResult.Type;
 
 export const DesktopActInput = Schema.Struct({
   display: Schema.optional(DisplayIndex),
+  observeAfter: Schema.optional(Schema.Boolean),
+  settleMs: Schema.optional(Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 2000 }))),
   commands: Schema.String.annotate({
     description:
-      'One command per line, run in order. Coordinates are pixels of the last desktop_observe screenshot of this display. Input: click [X Y] | double-click [X Y] | right-click [X Y] | middle-click [X Y] (omit X Y to click in place; repeated clicks at the same spot within double-click interval auto-increment click count for double/triple clicks) | move X Y [MS|fast|balanced|deliberate|@SPEED] (prefix + or - on X or Y for relative offset; click/move also take a JSON description like click "the Send button" when a click finder is set up) | speed fast|balanced|deliberate | angle DEG (-360..360 cursor tilt) | drag X1 Y1 X2 Y2 | hold mouse|right-mouse|middle-mouse|KEYS, then move to drag along any path or press/click with modifiers held | release | scroll up|down|left|right [N|Npx] [X Y] (pixel-smooth scrolling, preserves held modifiers) | type "text" (JSON string; uses keyboard layout keycodes; \\n presses Return) | press cmd+shift+t (keys: a-z 0-9 return tab space escape delete forward-delete up down left right home end pageup pagedown f1-f12 right-shift right-opt right-ctrl right-cmd; modifiers cmd shift ctrl alt fn) | hotkey NAME (macOS system shortcut: spotlight spotlight_window mission_control application_windows show_desktop space_left space_right screenshot screenshot_region screenshot_to_clipboard screenshot_region_to_clipboard character_viewer look_up_word focus_menu_bar focus_dock focus_next_window focus_application_window focus_toolbar focus_floating_window focus_status_items focus_next_control toggle_full_keyboard_access toggle_dock_autohide toggle_voice_over previous_input_source next_input_source toggle_zoom zoom_in zoom_out toggle_zoom_smoothing invert_screen increase_contrast decrease_contrast help) | open "App Name" | wait SECONDS | sleep MS | confirm SECONDS X Y ["label"] (shows a floating countdown pill with Tab-to-continue) | confirm cancel | pill X Y | pill home. Drawing (persists per display until cleared; Liquid Glass platters are draggable and hover-dismissable): point X Y ["label"] | text X Y "words" | label X Y "words" [style largeTitle|title1|title2|title3|headline|body|callout|subheadline|footnote|caption1|caption2 | size N] [font "Name"] [bold|emphasized] [outline] [wrap W] (supports \\n and inline SF Symbols [[sf:symbol.name]]) | callout X Y [W H] "words" [style S|size N] [tint C] (the words on a glass card Tandem sizes and places beside the box X Y W H, never over it; for answers about something on screen) | circle X Y R [fill C] | arc X Y R START END | arrow X1 Y1 X2 Y2 | line X1 Y1 X2 Y2 | polyline X1 Y1 X2 Y2 ... | highlight X Y W H | rect|box X Y W H [fill C] | platter X Y W H [tint C|none] [radius N] | pen|pen2..pen7|marker|eraser [C] [size N] [@SPEED] X1 Y1 [X2 Y2 ...] [+] (or `pen up [X Y]` for physics-brushed freehand raster ink traced by an ink nib) | clear [#id|NAME|all]. Colours C accept named colours, semantic AppKit colours (primary, secondary, tertiary, accent, link, separator, primaryfill), #RGB, #RRGGBB, or #RRGGBBAA.',
+      'One command per line, run in order. Coordinates are pixels of the latest full screenshot of this display. Input: click [X Y] | double-click [X Y] | right-click [X Y] | middle-click [X Y] (omit X Y to click in place; repeated clicks at the same spot within double-click interval auto-increment click count for double/triple clicks) | move X Y [MS|fast|balanced|deliberate|@SPEED] (prefix + or - on X or Y for relative offset; click/move also take a JSON description like click "the Send button" when a click finder is set up) | move +DX -DY locked (signed Mac pointer-lock deltas) | speed fast|balanced|deliberate | angle DEG (-360..360 cursor tilt) | drag X1 Y1 X2 Y2 | hold mouse|right-mouse|middle-mouse|KEYS, then move to drag along any path or press/click with modifiers held | release | scroll up|down|left|right [N|Npx] [X Y] (pixel-smooth scrolling, preserves held modifiers) | type "text" (JSON string; uses keyboard layout keycodes; \\n presses Return) | press cmd+shift+t (keys: a-z 0-9 return tab space escape delete forward-delete up down left right home end pageup pagedown f1-f12 right-shift right-opt right-ctrl right-cmd; modifiers cmd shift ctrl alt fn) | hotkey NAME (macOS system shortcut: spotlight spotlight_window mission_control application_windows show_desktop space_left space_right screenshot screenshot_region screenshot_to_clipboard screenshot_region_to_clipboard character_viewer look_up_word focus_menu_bar focus_dock focus_next_window focus_application_window focus_toolbar focus_floating_window focus_status_items focus_next_control toggle_full_keyboard_access toggle_dock_autohide toggle_voice_over previous_input_source next_input_source toggle_zoom zoom_in zoom_out toggle_zoom_smoothing invert_screen increase_contrast decrease_contrast help) | open "App Name" | wait SECONDS | wait @UPTIME (Mac monotonicSeconds, max 60s ahead) | sleep MS | confirm SECONDS X Y ["label"] (shows a floating countdown pill with Tab-to-continue) | confirm cancel | pill X Y | pill home. Drawing (persists per display until cleared; Liquid Glass platters are draggable and hover-dismissable): point X Y ["label"] | text X Y "words" | label X Y "words" [style largeTitle|title1|title2|title3|headline|body|callout|subheadline|footnote|caption1|caption2 | size N] [font "Name"] [bold|emphasized] [outline] [wrap W] (supports \\n and inline SF Symbols [[sf:symbol.name]]) | callout X Y [W H] "words" [style S|size N] [tint C] (the words on a glass card Tandem sizes and places beside the box X Y W H, never over it; for answers about something on screen) | circle X Y R [fill C] | arc X Y R START END | arrow X1 Y1 X2 Y2 | line X1 Y1 X2 Y2 | polyline X1 Y1 X2 Y2 ... | highlight X Y W H | rect|box X Y W H [fill C] | platter X Y W H [tint C|none] [radius N] | pen|pen2..pen7|marker|eraser [C] [size N] [@SPEED] X1 Y1 [X2 Y2 ...] [+] (or `pen up [X Y]` for physics-brushed freehand raster ink traced by an ink nib) | clear [#id|NAME|all]. Colours C accept named colours, semantic AppKit colours (primary, secondary, tertiary, accent, link, separator, primaryfill), #RGB, #RRGGBB, or #RRGGBBAA.',
   }),
 });
 export type DesktopActInput = typeof DesktopActInput.Type;
@@ -100,6 +117,16 @@ export const DesktopActLineResult = Schema.Struct({
 export type DesktopActLineResult = typeof DesktopActLineResult.Type;
 
 export const DesktopActResult = Schema.Struct({
+  display: Schema.optional(Schema.Int),
+  executedLines: Schema.optional(Schema.Int),
+  stoppedAtLine: Schema.optional(Schema.Int),
+  interruptedByUser: Schema.optional(Schema.Boolean),
+  heldModifiers: Schema.optional(Schema.Array(Schema.String)),
+  monotonicSeconds: Schema.optional(Schema.NullOr(Schema.Number)),
+  frontApp: Schema.optional(Schema.NullOr(Schema.String)),
+  pointer: Schema.optional(Schema.NullOr(Schema.Struct({ x: Schema.Int, y: Schema.Int }))),
+  secureInputHeld: Schema.optional(Schema.Boolean),
+  screenshot: Schema.optional(DesktopFrame),
   results: Schema.Array(DesktopActLineResult),
   /** Why the batch ended early: the user stopped desktop control. */
   stopped: Schema.optional(Schema.String),
