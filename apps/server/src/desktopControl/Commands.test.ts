@@ -1,10 +1,39 @@
 import { describe, expect, it } from "@effect/vitest";
 
+import { DesktopActInput } from "@t3tools/contracts/desktopControl";
+import * as Schema from "effect/Schema";
 import { parseCommands } from "./Commands.ts";
 
+const isAct = Schema.is(DesktopActInput);
+const decodeAct = Schema.decodeSync(DesktopActInput);
 const bounds = { width: 1000, height: 800 };
 
 describe("parseCommands", () => {
+  it("distinguishes monotonic deadlines and signed pointer-lock deltas", () => {
+    expect(parseCommands("wait @123.75\nmove +8 -4 locked", bounds)).toMatchObject({
+      ok: true,
+      lines: [
+        { command: { kind: "wait", until: 123.75 } },
+        { command: { kind: "move", locked: true, at: { x: 8, y: -4 } } },
+      ],
+    });
+    for (const line of [
+      "wait @",
+      "wait @-1",
+      "wait @Infinity",
+      "move 8 -4 locked",
+      "move +999999 -4 locked",
+    ]) {
+      expect(parseCommands(line, bounds).ok).toBe(false);
+    }
+  });
+
+  it("accepts frame opt-out and bounds settling", () => {
+    const input = { commands: "clear", observeAfter: false, settleMs: 0 };
+    expect(decodeAct(input)).toEqual(input);
+    for (const settleMs of [-1, 0.5, 2001]) expect(isAct({ ...input, settleMs })).toBe(false);
+  });
+
   it("parses every verb", () => {
     const result = parseCommands(
       [

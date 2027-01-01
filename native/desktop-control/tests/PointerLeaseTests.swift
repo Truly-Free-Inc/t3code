@@ -47,6 +47,9 @@ func checkPointerLease() {
     let agent = CGPoint(x: 1400, y: 500)
     let acquired = lease.take(currentPointer: parked, initialTarget: agent)
     check(acquired.acquired && acquired.parked == parked, "take acquires and records parked point")
+    let next = lease.take(currentPointer: agent, initialTarget: CGPoint(x: 100, y: 200))
+    check(!next.acquired && next.parked == parked && fake.hideCount == 1 && fake.bgCount == 1
+      && fake.warps == [agent], "a second description click retains the original pointer lease")
     events.removeAll()
 
     let tookOver = lease.userTookOver(delta: CGVector(dx: 12, dy: -4))
