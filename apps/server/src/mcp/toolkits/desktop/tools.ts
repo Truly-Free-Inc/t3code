@@ -301,7 +301,7 @@ const TandemUpdateTaskTool = Tool.make("tandem_update_task", {
 
 const TandemShowAnswerTool = Tool.make("tandem_show_answer", {
   description:
-    "Show a desktop card. For widgets, charts or live views pass self-contained html (inline CSS/SVG/JS, HTTPS data). Use data-tandem-send or window.tandem.send(message) for follow-ups, .dismiss() or .openUrl(url). Reuse id to update.",
+    "Show a desktop card. For widgets/charts pass self-contained html (inline CSS/SVG/JS, HTTPS data); style for dark/light glass with var(--foreground), var(--muted-foreground), var(--secondary), var(--border), never hardcode dark text on transparent glass. Use data-tandem-send or window.tandem.send(msg), .dismiss(), .openUrl(url). Reuse id to update.",
   parameters: TandemShowInput,
   success: TandemShowResult,
   failure,

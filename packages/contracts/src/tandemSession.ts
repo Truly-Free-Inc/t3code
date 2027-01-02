@@ -394,6 +394,9 @@ export const TandemBubbleTiming = Schema.Struct({
   state: Schema.Literals([...TandemBubbleState.literals, "gone"]),
   /** How it or its last turn ended; null while it works. */
   outcome: Schema.NullOr(Schema.String),
+  /** Provider and model of the bubble's latest run, when recorded. */
+  provider: Schema.optionalKey(Schema.String),
+  model: Schema.optionalKey(Schema.String),
   createdAt: Schema.String,
   updatedAt: Schema.String,
   totalMs: Ms,
