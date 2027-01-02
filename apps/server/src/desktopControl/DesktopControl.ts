@@ -1908,10 +1908,21 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
             )
           : { text: dismiss ? "" : input.text };
     const reader = { id, title: heading, ...answer };
+    const bubble =
+      !dismiss &&
+      caller.threadId !== undefined &&
+      Option.isSome(liveSession) &&
+      (yield* isBubble(caller.threadId));
+    const requestedAt = bubble
+      ? yield* turns.requestedAt?.(caller.threadId) ?? Effect.undefined
+      : undefined;
     const cardId =
       placed === undefined
         ? yield* helper.reader(reader).pipe(Effect.as(id))
         : yield* placed.reader(reader, caller.threadId);
+    if (bubble) {
+      yield* liveSession.value.reported(caller.threadId, `showed card: ${heading}`, requestedAt);
+    }
     return { shown: !dismiss, id: cardId };
   }, TandemTaskLedger.logged("tandem_show_answer"));
 
@@ -3280,7 +3291,7 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
       before !== undefined || live === undefined || caller.threadId === undefined
         ? null
         : yield* live.resolveHandoff(caller.threadId, text);
-    // In a live conversation every reply is spoken: as the waiting call's answer, else on its own.
+    const suppressSpeech = input.aloud === false;
     const liveTalking = call !== null || (yield* live?.isActive ?? Effect.succeed(false));
     // Read first, as Stop can come and another turn begin before the user has the whole reply.
     const requestedAt =
@@ -3307,7 +3318,7 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
       // Windows shows replies only on the live session's cards. Without them a reply there is only
       // heard, and fails when it can't be.
       const pill = platform === "darwin" || cards !== undefined;
-      const muted = cards !== undefined && (yield* micOff);
+      const muted = suppressSpeech || (cards !== undefined && (yield* micOff));
       const enabled = yield* tandemVoice.enabled;
       if (!muted && caller.threadId !== undefined && Option.isSome(liveSession)) {
         const aloud = liveTalking || input.aloud === true || enabled;

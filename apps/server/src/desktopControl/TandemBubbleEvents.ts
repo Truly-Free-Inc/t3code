@@ -34,6 +34,12 @@ export const make = ({ state, bubbles, queue, tell, carryOut }: Session) =>
     if (bubble === undefined || !TandemBoardLogic.isOwned(bubble)) return;
     const label = `${bubble.id} (${bubble.goal})`;
     switch (event.kind) {
+      case "activity": {
+        const next = TandemBoardLogic.withActivity(now, bubble.id, event.activity);
+        if (next !== now) yield* SubscriptionRef.set(state, next);
+        if (event.failed) yield* tell(`${label}: ${event.activity}`, bubble.id);
+        return;
+      }
       case "stepped":
         if (now.work.get(bubble.id)?.stepped !== true) {
           yield* SubscriptionRef.set(state, TandemBoardLogic.stepped(now, bubble.id));

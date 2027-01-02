@@ -51,6 +51,7 @@ export const TandemBubble = Schema.Struct({
   /** One or two words for the pill, such as "Checking Stripe". */
   status: Schema.String,
   state: TandemBubbleState,
+  activity: Schema.optionalKey(Schema.String),
   /** Null until its thread starts. */
   threadId: Schema.NullOr(ThreadId),
   findings: Schema.Array(Schema.String),

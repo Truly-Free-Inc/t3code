@@ -220,13 +220,16 @@ export const withListening = (state: SessionState, listening: TandemListeningSta
 const withBubble = (
   state: SessionState,
   id: string,
-  change: Partial<TandemBubble>,
+  { clearActivity, ...change }: Partial<TandemBubble> & { readonly clearActivity?: boolean },
   work: Partial<BubbleWork> = {},
 ): SessionState => ({
   ...withBoard(state, {
-    bubbles: state.board.bubbles.map((bubble) =>
-      bubble.id === id ? { ...bubble, ...change } : bubble,
-    ),
+    bubbles: state.board.bubbles.map((bubble) => {
+      if (bubble.id !== id) return bubble;
+      const next = { ...bubble, ...change };
+      if (clearActivity) delete next.activity;
+      return next;
+    }),
   }),
   work: new Map(state.work).set(id, { ...(state.work.get(id) ?? NO_WORK), ...work }),
 });
@@ -358,9 +361,10 @@ const deliver = (
   const work = state.work.get(bubble.id) ?? NO_WORK;
   // An addition leaves the work what it was; a correction, or going back to finished work, does not.
   const unnamed = steer || bubble.state === "landed" ? "Working" : bubble.status;
-  const active: Partial<TandemBubble> = isOwned(bubble)
-    ? { state: "preparing", status: label?.trim() || unnamed }
-    : {};
+  const active = {
+    ...(isOwned(bubble) ? { state: "preparing" as const, status: label?.trim() || unnamed } : {}),
+    ...(steer ? { clearActivity: true, findings: [] } : {}),
+  };
   if (bubble.threadId === null) {
     const kept = work.pending.filter(
       (earlier) =>
@@ -386,7 +390,7 @@ const deliver = (
         kind: "send",
         threadId: bubble.threadId,
         text: steer
-          ? correctionText(message.text, bubble.findings)
+          ? correctionText(message.text, bubble.findings.slice(-1))
           : corrects
             ? `[This corrects the last addition] ${message.text}`
             : message.text,
@@ -1238,6 +1242,17 @@ export const stepped = (state: SessionState, bubbleId: string): SessionState =>
     ? state
     : withBubble(state, bubbleId, {}, { stepped: true });
 
+export const withActivity = (
+  state: SessionState,
+  bubbleId: string,
+  activity: string,
+): SessionState => {
+  const bubble = bubbleOf(state, bubbleId);
+  return bubble === undefined || bubble.activity === activity
+    ? state
+    : withBubble(state, bubbleId, { activity }, { stepped: true });
+};
+
 export const reported = (state: SessionState, bubbleId: string, finding: string): SessionState => {
   const bubble = bubbleOf(state, bubbleId);
   return bubble === undefined
@@ -1263,7 +1278,12 @@ export const landed = (
   const bubble = bubbleOf(state, bubbleId);
   if (bubble === undefined || !isOwned(bubble)) return state;
   const landedAt = at ?? state.work.get(bubbleId)?.landedAt;
-  return withBubble(state, bubbleId, { state: "landed", status }, { landedAt });
+  return withBubble(
+    state,
+    bubbleId,
+    { state: "landed", status, clearActivity: true },
+    { landedAt },
+  );
 };
 
 /** The bubble's thread became a normal one, by whichever way; the board keeps a link to it. */
@@ -1271,7 +1291,7 @@ export const promoted = (state: SessionState, bubble: TandemBubble, now: string)
   state: withBubble(
     state,
     bubble.id,
-    { state: "promoted", status: "Now a thread" },
+    { state: "promoted", status: "Now a thread", clearActivity: true },
     { landedAt: undefined },
   ),
   effects: [
@@ -1297,10 +1317,12 @@ export const resumed = (state: SessionState, bubble: TandemBubble, own: boolean)
     ? withBubble(
         own ? state : withoutUsed(state, bubble.id),
         bubble.id,
-        { state: "preparing", status: "Working" },
+        { state: "preparing", status: "Working", clearActivity: true },
         { landedAt: undefined },
       )
-    : state;
+    : bubble.activity === undefined
+      ? state
+      : withBubble(state, bubble.id, { clearActivity: true });
 
 const hasPendingApproval = (state: SessionState, bubble: TandemBubble) =>
   asksUser(bubble) ||

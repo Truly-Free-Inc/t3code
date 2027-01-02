@@ -11,6 +11,7 @@ import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as TandemBubbles from "./TandemBubbles.ts";
+import { askText } from "./TandemRules.ts";
 import * as TandemSession from "./TandemSession.ts";
 import * as TandemSessionPill from "./TandemSessionPill.ts";
 import {
@@ -23,6 +24,29 @@ import {
   THREAD,
   withPill,
 } from "./TandemSession.testkit.ts";
+
+it.effect("only other active bubbles share their current work with a new launch", () =>
+  Effect.gen(function* () {
+    const { session, decide, launches, threadEvents, packet } = yield* makeSession();
+    yield* started(session, decide);
+    assert.notProperty(yield* Queue.take(launches), "peers");
+    yield* Queue.offer(threadEvents, {
+      kind: "activity",
+      threadId: THREAD,
+      activity: "looking at screen",
+    });
+    yield* session.boards.pipe(
+      Stream.filter(({ bubbles }) => bubbles[0]?.activity === "looking at screen"),
+      Stream.runHead,
+    );
+    yield* session.hear(said("also check mail", true));
+    assert.include(askText((yield* packet)!), "doing: looking at screen");
+    yield* decide({ actions: [{ kind: "start", goal: "Check mail" }] });
+    assert.deepStrictEqual((yield* Queue.take(launches)).peers, [
+      "b1 (preparing): Open the production dashboard | doing: looking at screen",
+    ]);
+  }).pipe(Effect.scoped),
+);
 
 it.effect(
   "routes current reader clicks to their bubble and starts a follow-up after it closes",

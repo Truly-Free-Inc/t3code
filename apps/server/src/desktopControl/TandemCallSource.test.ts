@@ -1,5 +1,5 @@
 import { assert, it } from "@effect/vitest";
-import { RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { RunId, ThreadId, TurnItemId } from "@t3tools/contracts/baseSchemas";
 import type {
   TandemCallClientFrame,
   TandemCallGrant,
@@ -10,6 +10,7 @@ import type { TandemAction } from "@t3tools/contracts/tandemSession";
 import type { HeardByCall } from "@t3tools/contracts/tandemSurface";
 import * as Clock from "effect/Clock";
 import { TextGenerationError } from "@t3tools/contracts/git";
+import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -20,6 +21,7 @@ import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
+import { makeDynamicToolItem } from "../../testkit/PersistenceFixtures.ts";
 import * as DecisionEngine from "../bots/DecisionEngine.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as TandemTelemetry from "../telemetry/TandemTelemetry.ts";
@@ -1047,6 +1049,75 @@ it.effect("wakes on the call's word, and hears what follows", () =>
     yield* Effect.yieldNow;
     assert.isTrue(wake.pollUnsafe() !== undefined);
   }).pipe(Effect.scoped),
+);
+
+it.effect(
+  "streams only changes in tool activity, reports failure once and clears it on landing",
+  () =>
+    Effect.gen(function* () {
+      const { session, joins, hears, decides, line, threadEvents } = yield* makeSession;
+      yield* joins("c1");
+      yield* hears("c1", 1, "check contacts");
+      const goal = "Check contacts";
+      yield* decides("c1", "d1", 1, start(goal));
+      const threadId = ThreadId.make(`thread:${goal}`);
+      yield* session.boards.pipe(
+        Stream.filter(({ bubbles }) => bubbles[0]?.threadId === threadId),
+        Stream.runHead,
+      );
+      yield* line("frame");
+      const tool = makeDynamicToolItem(threadId, TurnItemId.make("contacts"), yield* DateTime.now, {
+        status: "running",
+        toolName: "mcp__t3-code__t3_messaging_contacts",
+        title: "Private title",
+        input: { query: "Private name" },
+        output: "Private result",
+      });
+      const last = new Map<ThreadId, string>();
+      const update = (status: "running" | "failed") =>
+        TandemBubbles.turnItemEvents({ ...tool, status }, last);
+      const changed = (activity?: string): TandemCallSource.CallLine => ({
+        callId: "c1",
+        frame: {
+          type: "board",
+          changed: [
+            {
+              id: "b1",
+              goal,
+              state: activity ? "preparing" : "landed",
+              ...(activity ? { activity } : {}),
+            },
+          ],
+          removed: [],
+        },
+      });
+      const first = update("running");
+      assert.deepStrictEqual(first, [
+        { kind: "stepped", threadId },
+        { kind: "activity", threadId, activity: "checking Ping contacts" },
+      ]);
+      yield* Queue.offerAll(threadEvents, first);
+      assert.deepStrictEqual(update("running"), [{ kind: "stepped", threadId }]);
+      assert.deepStrictEqual(yield* line("frame"), changed("checking Ping contacts"));
+      yield* Queue.offerAll(threadEvents, [...update("failed"), ...update("failed")]);
+      assert.deepStrictEqual(yield* line("frame"), changed("failed: checking Ping contacts"));
+      assert.deepStrictEqual(yield* line("frame"), {
+        callId: "c1",
+        frame: {
+          type: "report",
+          bubbleId: "b1",
+          text: "b1 (Check contacts): failed: checking Ping contacts",
+        },
+      });
+      yield* Queue.offer(threadEvents, {
+        kind: "run",
+        runId: RunId.make("run"),
+        threadId,
+        status: "completed",
+      });
+      assert.deepStrictEqual(yield* line("frame"), changed());
+      assert.notProperty((yield* session.board).bubbles[0]!, "activity");
+    }).pipe(Effect.scoped),
 );
 
 it.effect(

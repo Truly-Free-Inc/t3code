@@ -1005,6 +1005,20 @@ do {
   paused.play(piece(8192, 1000), rate: 24000, first: true, turn: 8)
   check(over() == ["8 user"] && voiceAudioQueue.sync { paused.turn.id == nil && paused.turn.isQuiet() },
     "sustained speech suppresses late first PCM")
+
+  voiceAudioQueue.sync {
+    paused.signal(9, "prepare")
+    paused.heard(at: 6, continuing: false, echoCancelled: false)
+  }
+  paused.begin(9)
+  paused.play(piece(8192, 3000), rate: 24000, first: true, turn: 9)
+  let firstSound = render(pausedEngine, 500)
+  voiceAudioQueue.sync {
+    paused.heard(at: 6, continuing: true, echoCancelled: false)
+    paused.resolvePause()
+  }
+  check(firstSound.contains { $0 > 0.1 } && over().isEmpty && voiceAudioQueue.sync { paused.turn.id == 9 },
+    "uncancelled sound before PCM neither ducks nor cuts a prepared reply")
 }
 checkTandemCall()
 checkTandemDrops()

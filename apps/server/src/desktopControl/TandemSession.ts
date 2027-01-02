@@ -410,12 +410,28 @@ export const make = Effect.gen(function* () {
     switch (effect.kind) {
       case "launch": {
         yield* SubscriptionRef.update(launching, (count) => count + 1);
+        const { bubbles: board } = (yield* SubscriptionRef.get(state)).board;
+        const peers =
+          board.length > 1
+            ? board
+                .filter(
+                  (other) =>
+                    other.id !== effect.bubbleId &&
+                    other.state !== "landed" &&
+                    TandemBoardLogic.isOwned(other),
+                )
+                .map(
+                  ({ id, state, goal, activity }) =>
+                    `${id} (${state}): ${goal.replace(/\s+/g, " ").slice(0, 160)}${activity === undefined ? "" : ` | doing: ${activity}`}`,
+                )
+            : undefined;
         // Forked, so the next decision never waits for a thread to start.
         yield* bubbles
           .launch({
             bubbleId: effect.bubbleId,
             cost: yield* Ref.get(deciding),
             goal: effect.goal,
+            ...(peers?.length ? { peers } : {}),
             look: yield* Ref.get(bubbleLook),
             screen: yield* screenLine.readFor((yield* Ref.get(speech)).id),
             finished: finished || effect.approved !== undefined,
