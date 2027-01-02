@@ -67,6 +67,17 @@ struct MechanicsTests {
   }
 
   @MainActor static func readerTests() throws {
+    let widget = ReaderHTML(["op": "reader", "html": "<b>47</b>", "width": 900, "height": 1])!
+    precondition(widget.document == "<b>47</b>" && widget.width == 640 && widget.height == 120)
+    precondition(ReaderHTML(["html": "x", "width": 10, "height": 900])?.width == 360)
+    precondition(ReaderHTML(["html": "x", "height": 900])?.height == 560)
+    precondition(ReaderHTML(["html": "x"])?.width == 520 && ReaderHTML(["html": "x"])?.height == 320)
+    precondition(ReaderHTML(["text": "plain"]) == nil)
+    precondition(ReaderHTML.action("More", cardId: "a") == ["event": "reader-action", "cardId": "a", "action": "More"])
+    for value in ["file:///tmp", "javascript:alert(1)", "https:/", "data:text/html,hi"] {
+      precondition(ReaderHTML.external(value) == nil)
+    }
+    precondition(ReaderHTML.external("https://example.org") != nil)
     let source = #"""
       [{"kind":"Card","props":{"title":"Build"},"children":[
         {"kind":"Text","props":{"text":"Ready"}},

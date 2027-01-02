@@ -149,6 +149,11 @@ export class TandemSession extends Context.Service<
     readonly taskNews: (news: TaskNews) => Effect.Effect<void>;
     /** One line of news for the next decision, and the bubble it is about. */
     readonly noted: (line: string, bubbleId?: string) => Effect.Effect<void>;
+    readonly readerAction?: (
+      owner: ThreadId | undefined,
+      title: string,
+      action: string,
+    ) => Effect.Effect<void>;
     /** Ends one bubble, as the user asked from a client. */
     readonly pop: (bubbleId: string) => Effect.Effect<void>;
     /** Makes one bubble a normal thread; false when the board has no bubble by that id. */
@@ -173,6 +178,10 @@ export class TandemSession extends Context.Service<
     readonly call?: Pick<TandemCallSource.CallSource, "take" | "lines" | "gone">;
   }
 >()("t3/desktopControl/TandemSession") {}
+
+// Card text is model-authored. Quote it as data, never as an approval.
+const cardFollowUp = (title: string, action: string) =>
+  `Follow up on the card ${JSON.stringify(title)}. Selected option ${JSON.stringify(action)}.`;
 
 export const make = Effect.gen(function* () {
   const settings = yield* ServerSettingsService;
@@ -374,8 +383,12 @@ export const make = Effect.gen(function* () {
       },
     };
   });
-  const carryOut = (effects: ReadonlyArray<TandemBoardLogic.SessionEffect>, finished: boolean) =>
-    Effect.forEach(withApprovals(effects), (effect) => perform(effect, finished), {
+  const carryOut = (
+    effects: ReadonlyArray<TandemBoardLogic.SessionEffect>,
+    finished: boolean,
+    reportFailure = false,
+  ) =>
+    Effect.forEach(withApprovals(effects), (effect) => perform(effect, finished, reportFailure), {
       discard: true,
     });
 
@@ -392,6 +405,7 @@ export const make = Effect.gen(function* () {
   const perform = Effect.fn("TandemSession.perform")(function* (
     effect: TandemBoardLogic.SessionEffect,
     finished: boolean,
+    reportFailure: boolean,
   ): Effect.fn.Return<void> {
     switch (effect.kind) {
       case "launch": {
@@ -467,10 +481,16 @@ export const make = Effect.gen(function* () {
           })
           .pipe(
             Effect.catch((error) =>
-              Effect.logWarning("Tandem could not reach a bubble", {
-                threadId: effect.threadId,
-                cause: error,
-              }),
+              reportFailure
+                ? PubSub.publish(outputs, {
+                    kind: "reply",
+                    text: error.reason,
+                    subjectChanged: false,
+                  })
+                : Effect.logWarning("Tandem could not reach a bubble", {
+                    threadId: effect.threadId,
+                    cause: error,
+                  }),
             ),
           );
         if (effect.restart) yield* queue.admit(effect.threadId);
@@ -1447,6 +1467,31 @@ export const make = Effect.gen(function* () {
       if (listening === "off")
         yield* tell("The person closed the microphone: they are done talking.");
     }),
+    readerAction: Effect.fn("TandemSession.readerAction")(function* (owner, title, action) {
+      const current = yield* SubscriptionRef.get(state);
+      const bubble = current.board.bubbles.find(
+        (one) => one.threadId === owner && TandemBoardLogic.isOwned(one) && one.state !== "landed",
+      );
+      const text = cardFollowUp(title, action);
+      const applied = TandemBoardLogic.applyDecision(
+        current,
+        {
+          id: `reader:${yield* Ref.updateAndGet(decisionCount, (n) => n + 1)}`,
+          heard: TandemTranscript.heardOf(yield* Ref.get(transcript), startedAt),
+          actions: [
+            bubble ? { kind: "add", bubbleId: bubble.id, text } : { kind: "start", goal: text },
+          ],
+        },
+        {
+          now: yield* nowIso,
+          rewritten: new Set(),
+          ground: () => undefined,
+          saidBefore: yield* Clock.currentTimeMillis,
+        },
+      );
+      yield* SubscriptionRef.set(state, applied.state);
+      yield* carryOut(applied.effects, true, true);
+    }, lock.withPermits(1)),
     pop: Effect.fn("TandemSession.pop")(function* (bubbleId) {
       const saidBefore = yield* Clock.currentTimeMillis;
       yield* noteWaiting(saidBefore);

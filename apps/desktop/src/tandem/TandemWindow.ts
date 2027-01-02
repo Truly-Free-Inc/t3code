@@ -17,6 +17,8 @@ export type CreateTandemWindow = (
   options: Electron.BrowserWindowConstructorOptions,
 ) => Electron.BrowserWindow;
 
+let readerPartition = 0;
+
 /** One borderless, see-through window over everything else, drawing one of Tandem's views. */
 export class TandemWindow {
   readonly window: Electron.BrowserWindow;
@@ -53,6 +55,7 @@ export class TandemWindow {
       focusable: takesKeyboard,
       webPreferences: {
         preload,
+        ...(view === "reader" && { partition: `tandem-reader-${++readerPartition}` }),
         sandbox: true,
         contextIsolation: true,
         nodeIntegration: false,
@@ -61,12 +64,32 @@ export class TandemWindow {
       },
     });
     this.window = window;
+    let readerGesture = false;
+    if (view === "reader") {
+      window.webContents.on("before-mouse-event", (_event, mouse) => {
+        if (mouse.type === "mouseUp") readerGesture = true;
+      });
+      window.webContents.on("before-input-event", (_event, input) => {
+        if (input.type === "keyDown") readerGesture = true;
+      });
+      window.webContents.session.on("will-download", (event) => event.preventDefault());
+      window.webContents.session.setPermissionRequestHandler((_contents, _permission, callback) =>
+        callback(false),
+      );
+      window.webContents.session.setPermissionCheckHandler(() => false);
+      window.webContents.on("will-frame-navigate", (event) => event.preventDefault());
+    }
     window.setAlwaysOnTop(true, "screen-saver");
     window.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
     window.webContents.on("will-navigate", (event) => event.preventDefault());
     this.listener = (event, message) => {
       if (window.isDestroyed() || event.sender !== window.webContents) return;
-      if (event.senderFrame === window.webContents.mainFrame) onMessage(message);
+      if (event.senderFrame !== window.webContents.mainFrame) return;
+      if (message.type === "reader-action" || message.type === "reader-link") {
+        if (!readerGesture) return;
+        readerGesture = false;
+      }
+      onMessage(message);
     };
     Electron.ipcMain.on(TANDEM_WINDOW_CHANNEL, this.listener);
     window.once("close", () => this.leave());
@@ -84,6 +107,11 @@ export class TandemWindow {
       for (const update of waiting) this.send(update);
     });
     const html = renderHtml(view === "ink" ? inkTemplate : template, {
+      // srcdoc inherits the parent policy. Only the isolated reader needs these sources.
+      readerPolicy:
+        view === "reader"
+          ? " https:; frame-src about:; script-src 'unsafe-inline'; img-src https: data:; font-src https: data:; connect-src https:"
+          : "",
       locale: escapeHtml(getLocale()),
       view,
     });

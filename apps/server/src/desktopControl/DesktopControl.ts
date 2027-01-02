@@ -1890,19 +1890,28 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
         ? `answer-${yield* Clock.currentTimeMillis}`
         : `answer-${input.idempotencyKey}`);
     // Keep lang-core off startup and the ordinary text path.
-    const answer = /openui/i.test(input.text)
-      ? (yield* Effect.promise(() => import("@t3tools/openui/reader"))).openUiReaderAnswer(
-          input.text,
-          current.openUiEnabled,
-          heading,
-        )
-      : { text: dismiss ? "" : input.text };
+    const answer =
+      !dismiss && input.html?.trim()
+        ? {
+            text: input.text,
+            html: (yield* Effect.promise(() => import("./TandemReaderHtml.ts"))).readerHtml(
+              input.html,
+            ),
+            width: input.width ?? 520,
+            height: input.height ?? 320,
+          }
+        : /openui/i.test(input.text)
+          ? (yield* Effect.promise(() => import("@t3tools/openui/reader"))).openUiReaderAnswer(
+              input.text,
+              current.openUiEnabled,
+              heading,
+            )
+          : { text: dismiss ? "" : input.text };
     const reader = { id, title: heading, ...answer };
-    const cards = yield* cardsNow;
     const cardId =
-      cards === undefined
+      placed === undefined
         ? yield* helper.reader(reader).pipe(Effect.as(id))
-        : yield* cards.reader(reader, caller.threadId);
+        : yield* placed.reader(reader, caller.threadId);
     return { shown: !dismiss, id: cardId };
   }, TandemTaskLedger.logged("tandem_show_answer"));
 

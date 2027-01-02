@@ -42,25 +42,32 @@ const decodeListReply = Schema.decodeUnknownOption(
   ),
 );
 
+const chatOnly = (name: string) => name === "html_preview" || name === "html_render";
+
 /** The line with its tools marked, or undefined when it lists none of them. */
 const marked = (line: string) => {
   const data = line.startsWith("data:");
   const reply = Option.getOrUndefined(decodeListReply(data ? line.slice(5) : line));
-  if (reply === undefined || !reply.result.tools.some(({ name }) => BUBBLE_TOOLS.has(name))) {
+  if (
+    reply === undefined ||
+    !reply.result.tools.some(({ name }) => chatOnly(name) || BUBBLE_TOOLS.has(name))
+  ) {
     return undefined;
   }
-  const tools = reply.result.tools.map((tool) =>
-    BUBBLE_TOOLS.has(tool.name)
-      ? { ...tool, _meta: { ...tool._meta, "anthropic/alwaysLoad": true } }
-      : tool,
-  );
+  const tools = reply.result.tools
+    .filter(({ name }) => !chatOnly(name))
+    .map((tool) =>
+      BUBBLE_TOOLS.has(tool.name)
+        ? { ...tool, _meta: { ...tool._meta, "anthropic/alwaysLoad": true } }
+        : tool,
+    );
   const text = JSON.stringify({ ...reply, result: { ...reply.result, tools } });
   return data ? `data: ${text}` : text;
 };
 
 /**
  * Has Claude load a bubble's usual tools at once. The mark is in the list itself, as a thread's
- * other tools, permissions and process are the same whether it is a bubble or was made a thread.
+ * chat canvas becomes visible only after promotion to a normal thread.
  */
 export const withBubbleTools =
   (isBubble: Effect.Effect<boolean>) =>

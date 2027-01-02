@@ -201,15 +201,48 @@ function readerView() {
   dismiss.addEventListener("click", () => send({ type: "close" }));
   onEscape(() => send({ type: "close" }));
 
+  let frame: HTMLIFrameElement | undefined;
+  let cardId = "";
+  window.addEventListener("message", (event: MessageEvent<unknown>) => {
+    if (!frame || event.source !== frame.contentWindow || event.origin !== "null") return;
+    const data = event.data;
+    if (!data || typeof data !== "object" || !("type" in data)) return;
+    if (
+      data.type === "resize" &&
+      "height" in data &&
+      typeof data.height === "number" &&
+      Number.isFinite(data.height)
+    )
+      return send({ type: "height", height: Math.ceil(Math.min(560, Math.max(0, data.height))) });
+    if (data.type === "dismiss") return send({ type: "close" });
+    if (!navigator.userActivation.isActive) return;
+    if (
+      data.type === "send" &&
+      "message" in data &&
+      typeof data.message === "string" &&
+      data.message.trim()
+    )
+      send({ type: "reader-action", cardId, action: data.message });
+    if (data.type === "openUrl" && "url" in data && typeof data.url === "string")
+      send({ type: "reader-link", url: data.url });
+  });
   return (update: Update<"reader">) => {
     find("#reader h1").textContent = update.title;
     const rich = readerBlocks(update, send);
     text.classList.toggle("rich", !!rich);
-    text.replaceChildren(rich ?? update.text);
+    cardId = update.cardId;
+    frame = undefined;
+    if (update.html) {
+      frame = document.createElement("iframe");
+      frame.title = update.title;
+      frame.sandbox.add("allow-scripts");
+      frame.srcdoc = update.html;
+    }
+    text.replaceChildren(frame ?? rich ?? update.text);
     article.scrollTop = 0;
     label(copy, update.copyLabel);
     label(dismiss, update.closeLabel);
-    send({ type: "height", height: Math.ceil(text.getBoundingClientRect().height) });
+    send({ type: "height", height: Math.ceil((frame ?? text).getBoundingClientRect().height) });
   };
 }
 

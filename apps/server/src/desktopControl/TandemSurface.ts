@@ -177,6 +177,7 @@ const pillEventOf = (event: TandemSurfaceEvent): PillEvent | undefined => {
 const cardEventOf = (event: TandemSurfaceEvent): TandemSessionHelperEvent | undefined =>
   event.event === "card-shown" ||
   event.event === "card-target" ||
+  event.event === "reader-action" ||
   event.event === "reader-dismissed" ||
   event.event === "clear-overlays" ||
   event.event === "ink-visibility"
@@ -389,6 +390,11 @@ export const drawnBy = Effect.fn("TandemSurface.drawnBy")(function* (
           cardId: input.id,
           title: input.title,
           text: input.text,
+          ...(input.html && {
+            html: input.html,
+            width: input.width ?? 520,
+            height: input.height ?? 320,
+          }),
           ...(input.blocks && { blocks: input.blocks, leadIn: input.leadIn ?? "" }),
         }),
         helper.reader(input),

@@ -4,7 +4,7 @@
     <meta charset="utf-8" />
     <meta
       http-equiv="Content-Security-Policy"
-      content="default-src 'none'; style-src 'unsafe-inline'"
+      content="default-src 'none'; style-src 'unsafe-inline'__readerPolicy__"
     />
     <title>Tandem</title>
     <style>
@@ -290,6 +290,12 @@
         overflow-wrap: anywhere;
         user-select: text;
         cursor: text;
+      }
+      #reader iframe {
+        display: block;
+        width: 100%;
+        height: calc(100vh - 64px);
+        border: 0;
       }
       #reader .rich {
         font-variant-numeric: tabular-nums;

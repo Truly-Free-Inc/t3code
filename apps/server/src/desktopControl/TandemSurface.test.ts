@@ -338,7 +338,11 @@ it.effect("preserves a reader tree through the desktop pipe and sends no blocks 
       leadIn: "All clear.",
       blocks: [{ kind: "Card", props: {}, children: [{ kind: "Text", props: { text: "42" } }] }],
     };
-    for (const data of [rich, { text: "" }]) {
+    for (const data of [
+      rich,
+      { text: "47°F", html: "<b>47</b>", width: 480, height: 320 },
+      { text: "" },
+    ]) {
       const reader = yield* Effect.forkChild(
         tandem.reader({ id: "report", title: "Status", ...data }),
       );
