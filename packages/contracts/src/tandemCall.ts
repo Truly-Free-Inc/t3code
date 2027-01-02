@@ -59,6 +59,7 @@ export const TandemCallBubble = Schema.Struct({
   id: Schema.String,
   goal: Schema.String,
   state: TandemBubbleState,
+  activity: Schema.optionalKey(Schema.String),
   finding: Schema.optionalKey(Schema.String),
   approval: Schema.optionalKey(TandemApproval),
 });

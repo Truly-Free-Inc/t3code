@@ -2424,6 +2424,42 @@ require("node:readline").createInterface({ input: process.stdin }).on("line", (l
     }),
   );
 
+  it.effect("reports only a bubble's displayed card heading to the live session", () =>
+    Effect.gen(function* () {
+      const reports: Array<string> = [];
+      const { layer } = setup({
+        ledger: true,
+        requested: { at: 100 },
+        sessionCards: yield* Queue.unbounded<string>(),
+        session: {
+          board: Effect.succeed({
+            ...emptyState("fallback").board,
+            bubbles: [
+              {
+                ...thread,
+                id: "b1",
+                state: "preparing",
+                goal: "Review",
+                status: "Working",
+                findings: [],
+                startedAt: "2026-12-29T12:00:00Z",
+              },
+            ],
+          }),
+          reported: (id, text, at) => Effect.sync(() => void reports.push(`${id} ${at} ${text}`)),
+        },
+      });
+      yield* Effect.gen(function* () {
+        const desktop = yield* DesktopControl.DesktopControl;
+        const answer = { title: " Notes ", text: "Private body" };
+        yield* desktop.show(answer, thread);
+        yield* desktop.show({ title: "", text: "" }, thread);
+        yield* desktop.show(answer, { threadId: ThreadId.make("other") });
+        expect(reports).toEqual([`${thread.threadId} 100 showed card: Notes`]);
+      }).pipe(Effect.provide(layer));
+    }),
+  );
+
   it.effect("tells the session which turn an answer is from, though another began meanwhile", () =>
     Effect.gen(function* () {
       const told: Array<number | undefined> = [];
@@ -2537,6 +2573,28 @@ require("node:readline").createInterface({ input: process.stdin }).on("line", (l
       }).pipe(Effect.provide(setup({ sessionCards, keyHeld: true }).layer));
     }).pipe(Effect.provide(layer));
   });
+
+  it.effect("explicitly silent replies show on the live card without interrupting speech", () =>
+    Effect.gen(function* () {
+      const sessionCards = yield* Queue.unbounded<string>();
+      const { spoken, told, layer } = setup({
+        sessionCards,
+        voice: { replies: true },
+        session: { telling: () => Effect.die("silent replies must not cut off speech") },
+      });
+      yield* Effect.gen(function* () {
+        const desktop = yield* DesktopControl.DesktopControl;
+        const text = "Three are open.";
+        expect(yield* desktop.speakReply({ text, aloud: false }, thread)).toEqual({
+          spoken: false,
+          shown: true,
+        });
+        expect(yield* Queue.take(sessionCards)).toBe(text);
+        expect(spoken).toEqual([]);
+        expect(told).toEqual([{ text, aloud: false }]);
+      }).pipe(Effect.provide(layer));
+    }),
+  );
 
   it.effect("with voice on, the live session says a reply instead of writing it", () =>
     Effect.gen(function* () {

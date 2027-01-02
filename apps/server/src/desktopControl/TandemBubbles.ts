@@ -27,6 +27,7 @@ import {
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { modelSelectionsEqual } from "@t3tools/shared/model";
+import { resolveT3McpToolId } from "@t3tools/shared/t3McpToolPresentation";
 import { exhaustedUsageWindow } from "@t3tools/shared/usageLimits";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
@@ -93,6 +94,12 @@ export type BubbleEvent =
     }
   | { readonly kind: "stepped"; readonly threadId: ThreadId }
   | {
+      readonly kind: "activity";
+      readonly threadId: ThreadId;
+      readonly activity: string;
+      readonly failed?: boolean;
+    }
+  | {
       readonly kind: "run";
       readonly threadId: ThreadId;
       readonly runId: RunId;
@@ -132,6 +139,65 @@ const asksUser = (item: OrchestrationV2TurnItem) =>
   (item.type === "link_request" && item.linkStatus === "pending") ||
   (item.type === "feedback_request" && item.feedbackStatus === "pending");
 
+const TOOL_ACTIVITY = new Map([
+  ["t3_messaging_contacts", "checking Ping contacts"],
+  ["t3_messaging_send", "sending Ping message"],
+  ["desktop_act", "acting on screen"],
+  ["desktop_observe", "looking at screen"],
+  ["tandem_read_screen", "looking at screen"],
+  ["tandem_show_answer", "showing card"],
+  ["tandem_speak_reply", "speaking reply"],
+  ["tandem_clear_cards", "clearing cards"],
+  ["tandem_self_diagnose", "diagnosing Tandem"],
+  ["desktop_remember", "saving preference"],
+]);
+
+// Only identifiers belong on the board. Providers can put entire commands in titles.
+const activityOf = (item: OrchestrationV2TurnItem) => {
+  switch (item.type) {
+    case "dynamic_tool": {
+      const raw = item.toolName;
+      if (!raw || !/^[a-zA-Z0-9_.-]+$/.test(raw)) return;
+      const name = resolveT3McpToolId(raw) ?? raw.split("__").at(-1);
+      if (name) return TOOL_ACTIVITY.get(name) ?? `using ${name}`.slice(0, 48);
+      return;
+    }
+    case "web_search":
+      return "searching web";
+    case "file_search":
+      return "searching files";
+    case "file_change":
+      return "editing files";
+    case "command_execution":
+      return "running command";
+    case "subagent":
+      return "running helper";
+    case "error":
+      return "hit error";
+  }
+};
+
+export const turnItemEvents = (
+  item: OrchestrationV2TurnItem,
+  last: Map<ThreadId, string> | undefined,
+): ReadonlyArray<BubbleEvent> => {
+  const { type, threadId } = item;
+  if (asksUser(item)) return [{ kind: "needs-user", threadId, what: "answer" }];
+  if (type === "user_message" || type === "reasoning") return [];
+  const events: BubbleEvent[] = [{ kind: "stepped", threadId }];
+  if (last === undefined) return events;
+  const label = activityOf(item);
+  const failed = item.status === "failed" || type === "error";
+  if (label === undefined && !failed) return events;
+  const activity =
+    label === undefined || type === "error" ? "hit error" : failed ? `failed: ${label}` : label;
+  if (last.get(threadId) !== activity) {
+    last.set(threadId, activity);
+    events.push({ kind: "activity", threadId, activity, ...(failed ? { failed } : {}) });
+  }
+  return events;
+};
+
 const REPLACEABLE: ReadonlySet<string> = new Set(["completed", "interrupted", "cancelled"]);
 
 /**
@@ -170,6 +236,7 @@ export class TandemBubbles extends Context.Service<
       readonly bubbleId?: string;
       readonly cost?: DecisionCost | undefined;
       readonly goal: string;
+      readonly peers?: ReadonlyArray<string>;
       readonly look?: BubbleLook | undefined;
       /** The user's own words, or a step they approved, which it may pass on as the user. */
       readonly finished: boolean;
@@ -620,6 +687,7 @@ const make = Effect.gen(function* () {
 
   // The board only has bubbles launched here, and reading any other thread is work for nothing.
   const launched = new Set<ThreadId>();
+  const lastActivity = new Map<ThreadId, string>();
   const shellOfEnded = (event: BubbleEvent) =>
     event.kind === "run" && launched.has(event.threadId)
       ? shellOf(event.threadId)
@@ -657,6 +725,7 @@ const make = Effect.gen(function* () {
       bubbleId,
       cost,
       goal,
+      peers,
       finished,
       approved,
       screen,
@@ -728,6 +797,11 @@ const make = Effect.gen(function* () {
           notes: [
             rules,
             TANDEM_BUBBLE_RULES(current.openUiEnabled),
+            ...(peers?.length
+              ? [
+                  `[Other active bubbles on the board right now:\n${peers.join("\n")}\nDo not duplicate their work or collide with their screen actions.]`,
+                ]
+              : []),
             ...(frame ? [frame.note] : []),
             ...(current.problemReportsEnabled ? [TANDEM_PROBLEM_REPORT_RULE] : []),
             ...(ping ? [TANDEM_PING_RULE] : []),
@@ -831,6 +905,7 @@ const make = Effect.gen(function* () {
         switch (event.type) {
           case "run.created": {
             const { threadId, userMessageId } = event.payload;
+            lastActivity.delete(threadId);
             const own = [TANDEM_MESSAGE_ID_PREFIX, TANDEM_DRAFT_MESSAGE_ID_PREFIX].some((prefix) =>
               userMessageId.startsWith(prefix),
             );
@@ -838,23 +913,24 @@ const make = Effect.gen(function* () {
           }
           case "run.updated": {
             const { id: runId, threadId, status } = event.payload;
-            if (REPLACEABLE.has(status) || status === "failed") starts.delete(threadId);
+            if (ThreadManagementService.isTerminalRunStatus(status)) {
+              starts.delete(threadId);
+              lastActivity.delete(threadId);
+            }
             return Stream.succeed({ kind: "run", threadId, runId, status });
           }
           case "turn-item.updated": {
             const item = event.payload;
-            const { type, threadId } = item;
-            if (asksUser(item)) {
-              return Stream.succeed({ kind: "needs-user", threadId, what: "answer" });
-            }
-            if (type === "user_message" || type === "reasoning") return Stream.empty;
-            const stepped = { kind: "stepped", threadId } as const;
-            if (item.type !== "file_change") return Stream.succeed(stepped);
+            const events = turnItemEvents(
+              item,
+              launched.has(item.threadId) ? lastActivity : undefined,
+            );
+            if (item.type !== "file_change") return Stream.fromIterable(events);
             return Stream.unwrap(
               Effect.map(changedCode(item), (changed) =>
-                changed
-                  ? Stream.make(stepped, { kind: "changed-code", threadId } as const)
-                  : Stream.succeed(stepped),
+                Stream.fromIterable<BubbleEvent>(
+                  changed ? [...events, { kind: "changed-code", threadId: item.threadId }] : events,
+                ),
               ),
             );
           }
