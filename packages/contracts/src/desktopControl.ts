@@ -543,8 +543,15 @@ export const TandemShowInput = Schema.Struct({
   }),
   text: Schema.String.annotate({
     description:
-      "Full answer text to display in the scrollable reader card on the user's active display (max 16,000 characters; opens scrolled to the top). Pass empty string to dismiss the card.",
+      "Answer or concise copyable summary for HTML (max 16,000 characters). Empty dismisses.",
   }),
+  html: Schema.optional(Schema.String.check(Schema.isMaxLength(256_000))),
+  width: Schema.optional(
+    Schema.Int.check(Schema.isBetween({ minimum: 360, maximum: 640 })),
+  ).annotate({ description: "HTML card width in px (default 520)." }),
+  height: Schema.optional(
+    Schema.Int.check(Schema.isBetween({ minimum: 120, maximum: 560 })),
+  ).annotate({ description: "Initial HTML card height in px (default 320, auto-fits)." }),
   id: Schema.optional(Schema.String).annotate({
     description:
       "Optional card id, e.g. 'answer-1'. Reusing an id updates the open reader card in place.",

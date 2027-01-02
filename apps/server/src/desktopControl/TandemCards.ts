@@ -48,6 +48,7 @@ export interface SessionCards {
 interface PlacedCard {
   readonly card: TandemCard;
   readonly reader?: ReaderInput;
+  readonly owner?: ThreadId | undefined;
   readonly covered: boolean;
   readonly otherAccount: boolean;
 }
@@ -72,6 +73,9 @@ export interface ReaderInput {
   readonly title: string;
   readonly text: string;
   readonly anchor?: TandemAnchor;
+  readonly html?: string;
+  readonly width?: number;
+  readonly height?: number;
   readonly leadIn?: string;
   readonly blocks?: readonly TandemReaderBlock[];
 }
@@ -136,7 +140,7 @@ export const make = Effect.fn("TandemCards.make")(function* (input: {
   readonly surface: CardSurface;
   readonly session: Pick<
     TandemSession.TandemSession["Service"],
-    "on" | "board" | "boards" | "noted" | "attachCards"
+    "on" | "board" | "boards" | "noted" | "attachCards" | "readerAction"
   >;
   /** A version of an approval is on screen. */
   readonly shown?: (approvalId: string, version: number) => Effect.Effect<void>;
@@ -400,6 +404,15 @@ export const make = Effect.fn("TandemCards.make")(function* (input: {
   });
   yield* surface.events.pipe(
     Stream.runForEach((event) => {
+      if (event.event === "reader-action")
+        return Effect.gen(function* () {
+          const placed = (yield* SubscriptionRef.get(cards)).get(READER);
+          if (!placed?.reader?.html || placed.reader.id !== event.cardId || placed.otherAccount)
+            return;
+          const action = event.action.trim();
+          if (action)
+            yield* session.readerAction?.(placed.owner, placed.reader.title, action) ?? Effect.void;
+        });
       if (event.event === "reader-dismissed") return Effect.asVoid(forget(READER, event.cardId));
       if (event.event === "clear-overlays") return sessionCards.clearDismissible();
       if (event.event === "ink-visibility") {
@@ -447,14 +460,15 @@ export const make = Effect.fn("TandemCards.make")(function* (input: {
         yield* forget(READER, id);
         return id;
       }
-      const anchor = yield* targetOf(threadId);
-      const reader = { ...card, anchor };
+      const anchor = (yield* session.on) ? yield* targetOf(threadId) : undefined;
+      const reader = { ...card, ...(anchor && { anchor }) };
       yield* unshown(READER);
       // The reader has its own helper op, but belongs to the same snapshot as other answers.
       yield* SubscriptionRef.update(cards, (all) =>
         new Map(all).set(READER, {
-          card: { id: READER, kind: "answer", text: card.text, anchor },
+          card: { id: READER, kind: "answer", text: card.text, anchor: anchor ?? CURSOR },
           reader,
+          owner: threadId,
           covered: false,
           otherAccount: false,
         }),

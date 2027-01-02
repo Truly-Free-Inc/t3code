@@ -1,4 +1,5 @@
 import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
+import { isBubbleThread } from "@t3tools/contracts/orchestrationV2";
 import * as Effect from "effect/Effect";
 
 import * as HtmlRender from "../../../htmlRender/HtmlRender.ts";
@@ -49,7 +50,13 @@ const pageSource = Effect.fn("HtmlToolkit.pageSource")(function* (input: {
   readonly html?: string | undefined;
   readonly path?: string | undefined;
 }) {
-  const { limits } = yield* loadCaller();
+  const { limits, caller } = yield* loadCaller();
+  if (caller && isBubbleThread(caller)) {
+    return yield* new OrchestratorMcpFailure({
+      code: "invalid_request",
+      message: "Use tandem_show_answer with html to show a card on the desktop.",
+    });
+  }
   const localImages = limits.runtimeMode === "full-access";
   // Some models fill the unused html with a space and repeat the call when it is refused.
   const html = input.path !== undefined && input.html?.trim() === "" ? undefined : input.html;

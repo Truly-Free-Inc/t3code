@@ -2144,6 +2144,8 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
         failureMode: "return",
       });
       const OptionalToolkit = Toolkit.make(
+        tool("html_preview", "Preview HTML."),
+        tool("html_render", "Render HTML."),
         tool("delegate_task", "Delegates a task."),
         tool("preview_open", "Opens a browser preview."),
         tool("schedule_task", "Schedules a task."),
@@ -2194,6 +2196,8 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
           McpHttpServer.toolkitRegistration(
             OptionalToolkit,
             McpToolAccess.toLayer(OptionalToolkit, {
+              html_preview: reads,
+              html_render: reads,
               delegate_task: reads,
               preview_open: reads,
               schedule_task: reads,
@@ -2312,15 +2316,19 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
         "device_list",
         "device_open",
         "device_screenshot",
+        "html_preview",
+        "html_render",
         "oversized_budget_tool",
         "preview_open",
         "schedule_task",
         "small_budget_tool",
         "tandem_clear_cards",
       ]);
-      // A Tandem bubble has the same tools, and Claude loads its usual ones without a search.
+      // A bubble has no chat canvas. Claude loads its usual tools without a search.
       const bubble = yield* session(bubbleToken);
-      expect(yield* bubble.listed).toEqual(yield* other.listed);
+      expect(yield* bubble.listed).toEqual(
+        (yield* other.listed).filter((name) => !name.startsWith("html_")),
+      );
       expect(yield* bubble.loadedAtOnce).toEqual(["desktop_observe", "tandem_clear_cards"]);
       expect(yield* other.loadedAtOnce).toEqual([]);
       // Unlisted tools stay callable.
@@ -2440,6 +2448,8 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
         "device_list",
         "device_open",
         "device_screenshot",
+        "html_preview",
+        "html_render",
         "oversized_budget_tool",
         "preview_open",
         "schedule_task",

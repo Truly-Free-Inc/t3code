@@ -62,6 +62,8 @@ export type TandemWindowUpdate =
     }
   | {
       readonly view: "reader";
+      readonly html?: string;
+      readonly cardId: string;
       readonly title: string;
       readonly text: string;
       readonly blocks?: readonly TandemReaderBlock[];
@@ -93,5 +95,6 @@ export type TandemWindowMessage =
       readonly height: number;
     }
   | { readonly type: "shown"; readonly id: string; readonly rev: number }
+  | { readonly type: "reader-action"; readonly cardId: string; readonly action: string }
   | { readonly type: "reader-link"; readonly url: string }
   | { readonly type: "close" | "copy" };

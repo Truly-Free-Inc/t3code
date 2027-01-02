@@ -301,7 +301,7 @@ const TandemUpdateTaskTool = Tool.make("tandem_update_task", {
 
 const TandemShowAnswerTool = Tool.make("tandem_show_answer", {
   description:
-    "Show 1–3 sentences or bullets. For structured data with OpenUI enabled, use one sentence then a compact fenced openui-lang Card in text. Reuse the id to update. Empty text dismisses.",
+    "Show a desktop card. For widgets, charts or live views pass self-contained html (inline CSS/SVG/JS, HTTPS data). Use data-tandem-send or window.tandem.send(message) for follow-ups, .dismiss() or .openUrl(url). Reuse id to update.",
   parameters: TandemShowInput,
   success: TandemShowResult,
   failure,
