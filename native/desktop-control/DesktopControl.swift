@@ -664,7 +664,8 @@ func handle(_ line: RequestLines.Line) async {
     let title = request["title"] as? String ?? ""
     let text = request["text"] as? String ?? ""
     let anchor = CardAnchor(request["anchor"])
-    onMain { readerPanel.show(title: title, text: text, anchor: anchor) }
+    let cardId = request["card"] as? String ?? "reader"
+    onMain { readerPanel.show(title: title, text: text, anchor: anchor, id: cardId) }
     answer([:])
   case "card":
     guard let card = request["card"] as? [String: Any], let cardId = card["id"] as? String,

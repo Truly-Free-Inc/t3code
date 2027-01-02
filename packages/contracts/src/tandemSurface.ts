@@ -98,7 +98,12 @@ export const TandemSurfaceOp = Schema.Union([
   Schema.Struct({ op: Schema.Literal("card"), card: TandemCard }),
   Schema.Struct({ op: Schema.Literal("card-clear"), cardId: Schema.String }),
   /** Empty `text` closes it. */
-  Schema.Struct({ op: Schema.Literal("reader"), title: Schema.String, text: Schema.String }),
+  Schema.Struct({
+    op: Schema.Literal("reader"),
+    cardId: Schema.optionalKey(Schema.String),
+    title: Schema.String,
+    text: Schema.String,
+  }),
   /** In one, so that no word is taken between the microphone going on and falling asleep. */
   Schema.Struct({
     op: Schema.Literal("listening"),

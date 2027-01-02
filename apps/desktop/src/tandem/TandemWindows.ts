@@ -29,7 +29,7 @@ import type { TandemWindowMessage } from "./TandemWindowMessages.ts";
 import { type CreateTandemWindow, TandemWindow } from "./TandemWindow.ts";
 
 const COMPOSER = { width: 429, height: 44, padding: 18 } as const;
-const READER = { width: 460, minHeight: 140, maxHeight: 420, chrome: 40 + 4, margin: 20 } as const;
+const READER = { width: 400, minHeight: 80, maxHeight: 320, chrome: 34 + 4, margin: 20 } as const;
 const READER_CARD = "reader";
 const DOUBLE_CLICK_MS = 500;
 
@@ -76,7 +76,9 @@ export class TandemWindows {
   private pill: TandemWindow | undefined;
   private composer: TandemWindow | undefined;
   private cards: TandemCardsWindow | undefined;
-  private reader: { readonly page: TandemWindow; text: string; placed: boolean } | undefined;
+  private reader:
+    | { readonly page: TandemWindow; cardId: string; text: string; placed: boolean }
+    | undefined;
   private hiddenByUser = false;
   private state = OFF;
   private place: TandemPillPlace | null = null;
@@ -177,7 +179,7 @@ export class TandemWindows {
     }
     // The reader is the user's to close, so it can outlive the session.
     if (op.op === "reader") {
-      this.read(op.title, op.text);
+      this.read(op.title, op.text, op.cardId);
       return DONE;
     }
     switch (op.op) {
@@ -384,6 +386,7 @@ export class TandemWindows {
         click: () => {
           if (this.pill !== page) return;
           this.cards?.clear("problem");
+          this.closeReader();
           this.emit({ event: "clear-overlays" });
         },
       },
@@ -605,18 +608,22 @@ export class TandemWindows {
 
   // The reader.
 
-  private read(title: string, text: string) {
+  private read(title: string, text: string, cardId = READER_CARD) {
     if (text === "") return this.closeReader();
     this.reader ??= {
       page: this.open(
         "reader",
         true,
         (message) => this.onReader(message),
-        () => this.closeReader(),
+        () => this.dismissReader(),
       ),
+      cardId,
       text,
       placed: false,
     };
+    // The preload measures line wrapping before the first height message sizes the window.
+    if (!this.reader.placed) this.reader.page.window.setContentSize(READER.width, READER.minHeight);
+    this.reader.cardId = cardId;
     this.reader.text = text;
     this.reader.page.send({
       view: "reader",
@@ -625,6 +632,13 @@ export class TandemWindows {
       copyLabel: m(msg("Copy")),
       closeLabel: m(msg("Close")),
     });
+  }
+
+  private dismissReader() {
+    const reader = this.reader;
+    if (!reader) return;
+    this.closeReader();
+    this.emit({ event: "reader-dismissed", cardId: reader.cardId });
   }
 
   private closeReader() {
@@ -637,7 +651,7 @@ export class TandemWindows {
   private onReader(message: TandemWindowMessage) {
     const reader = this.reader;
     if (reader === undefined) return;
-    if (message.type === "close") return this.closeReader();
+    if (message.type === "close") return this.dismissReader();
     if (message.type === "copy") return Electron.clipboard.writeText(reader.text);
     if (message.type !== "height") return;
     const cursor = Electron.screen.getCursorScreenPoint();

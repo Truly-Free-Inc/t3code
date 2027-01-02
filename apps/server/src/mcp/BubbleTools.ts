@@ -12,6 +12,7 @@ const BUBBLE_TOOLS: ReadonlySet<string> = new Set([
   "desktop_act",
   "tandem_read_screen",
   "tandem_speak_reply",
+  "tandem_clear_cards",
   "t3_messaging_contacts",
   "t3_messaging_send",
 ]);

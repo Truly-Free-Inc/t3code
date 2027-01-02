@@ -1097,7 +1097,8 @@ export class DesktopControl extends Context.Service<
     readonly pillThread: Effect.Effect<ThreadId | undefined>;
     /** Opens the pill's composer on the Mac, for The Hub's own button. */
     readonly openLauncher: Effect.Effect<void, DesktopControlError>;
-    /** Puts a long answer in the reader card; empty text dismisses it. */
+    readonly clearCards: Effect.Effect<{ readonly cleared: true }, DesktopControlError>;
+    /** Puts an answer in the reader card; empty text dismisses it. */
     readonly show: (
       input: TandemShowInput,
       caller: Caller,
@@ -1884,8 +1885,11 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
         : `answer-${input.idempotencyKey}`);
     const reader = { id, title: heading, text: dismiss ? "" : input.text };
     const cards = yield* cardsNow;
-    yield* cards === undefined ? helper.reader(reader) : cards.reader(reader, caller.threadId);
-    return { shown: !dismiss, id };
+    const cardId =
+      cards === undefined
+        ? yield* helper.reader(reader).pipe(Effect.as(id))
+        : yield* cards.reader(reader, caller.threadId);
+    return { shown: !dismiss, id: cardId };
   }, TandemTaskLedger.logged("tandem_show_answer"));
 
   const generationOf = Effect.fn("DesktopControl.generationOf")(function* (caller: Caller) {
@@ -3419,6 +3423,12 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
     pillThread: Ref.get(pillThread),
     openLauncher,
     show: showAnswer,
+    clearCards: Effect.gen(function* () {
+      const cards = yield* cardsNow;
+      if (cards === undefined) return yield* unavailable("No live Tandem session is open.");
+      yield* cards.clearDismissible();
+      return { cleared: true } as const;
+    }),
     pingPill,
   });
 });

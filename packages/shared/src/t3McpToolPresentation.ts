@@ -549,6 +549,7 @@ const T3_MCP_TOOL_DEFINITIONS = {
   tandem_list_tasks: tool(["Read", "Reading", "Read", "Tandem tasks"], "desktop"),
   tandem_create_task: tool(["Create", "Creating", "Created", "a Tandem task"], "desktop"),
   tandem_update_task: tool(["Update", "Updating", "Updated", "a Tandem task"], "desktop"),
+  tandem_clear_cards: tool(["Clear", "Clearing", "Cleared", "Tandem overlays"], "desktop"),
   tandem_show_answer: tool(["Show", "Showing", "Showed", "a Tandem answer"], "desktop"),
   tandem_read_screen: tool(["Read", "Reading", "Read", "your screen"], "desktop"),
   tandem_act_element: tool(["Use", "Using", "Used", "your screen"], "desktop"),

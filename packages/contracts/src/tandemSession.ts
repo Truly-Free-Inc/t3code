@@ -296,6 +296,7 @@ export type TandemReplyOver = typeof TandemReplyOver.Type;
 
 export const TandemSessionHelperEvent = Schema.Union([
   Schema.Struct({ event: Schema.Literal("clear-overlays") }),
+  Schema.Struct({ event: Schema.Literal("reader-dismissed"), cardId: Schema.String }),
   Schema.Struct({ event: Schema.Literal("ink-visibility"), visible: Schema.Boolean }),
   /** A card, or a new version of an approval, is on screen. */
   Schema.Struct({
