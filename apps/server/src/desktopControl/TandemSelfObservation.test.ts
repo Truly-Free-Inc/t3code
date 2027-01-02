@@ -41,7 +41,7 @@ const bubble = Effect.fnUntraced(function* (
       INSERT INTO orchestration_v2_projection_runs
         (run_id, thread_id, ordinal, provider, status, requested_at, completed_at, payload_json)
       VALUES (${`${threadId}:${index}`}, ${threadId}, ${index}, 'codex', ${status}, ${iso(from)},
-        ${to === null ? null : iso(to)}, ${JSON.stringify({ prompt: SECRET })})
+        ${to === null ? null : iso(to)}, ${JSON.stringify({ prompt: SECRET, modelSelection: { instanceId: "codex", model: "gpt-6.1-terra" } })})
     `;
   }
 });
@@ -250,6 +250,8 @@ layer("TandemSelfObservation", (it) => {
         title: "Click on the Peach Bowl to explore the game details",
         state: "gone",
         outcome: "done",
+        provider: "codex",
+        model: "gpt-6.1-terra",
         createdAt: iso(20_000),
         updatedAt: iso(10_600),
         totalMs: 10_300,
