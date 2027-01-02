@@ -3360,4 +3360,35 @@ require("node:readline").createInterface({ input: process.stdin }).on("line", (l
         }).pipe(Effect.provide(layer));
       }),
   );
+
+  it.effect(
+    "stops background 1 Hz pill screen capture after idle timeout instead of capturing indefinitely",
+    () =>
+      Effect.gen(function* () {
+        const prompts = yield* Queue.unbounded<DesktopControl.PillEvent>();
+        const { captures, prefetched, layer } = setup({
+          prompts,
+          found: [{ x: 500, y: 500 }],
+        });
+        yield* Effect.gen(function* () {
+          yield* DesktopControl.DesktopControl;
+          yield* Effect.yieldNow;
+          yield* Queue.offer(prompts, { kind: "opened" });
+          yield* TestClock.adjust("5 seconds");
+          const duringActive = captures.length;
+          expect(duringActive).toBeGreaterThanOrEqual(2);
+          expect(prefetched.length).toBeGreaterThanOrEqual(1);
+
+          // Advance past STREAM_IDLE_MS (20s) with no further speech or tool calls: stream must stop.
+          yield* TestClock.adjust("25 seconds");
+          const afterIdle = captures.length;
+          const prefetchedAfterIdle = prefetched.length;
+
+          // Another 30 seconds of idle must produce zero additional captures or ClickFinder prefetches.
+          yield* TestClock.adjust("30 seconds");
+          expect(captures.length).toBe(afterIdle);
+          expect(prefetched.length).toBe(prefetchedAfterIdle);
+        }).pipe(Effect.provide(layer));
+      }),
+  );
 });
