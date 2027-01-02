@@ -99,9 +99,18 @@ struct MechanicsTests {
       let bad = ReaderBlock.decode([["kind":"Button","props":["url":url]]])!
       precondition(bad[0].props.destination == nil)
     }
+    precondition(ReaderTable.isMetric(["46°F", "41°F", "46°F / 38°F", "", "—", "n/a"]))
+    precondition(ReaderTable.isMetric(["$32", "7%", "12 ms", "4s", "2M", "3K", "−5°C"]))
+    precondition(!ReaderTable.isMetric(["🌧️ Light rain likely", "Sat, Jan 2", "41°F"]))
+    precondition(!ReaderTable.isMetric(["", " "]))
+    func hidesTitle(_ heading: String, _ roots: [ReaderBlock]) -> Bool {
+      ReaderDocument(heading: heading, leadIn: "", blocks: roots, width: 428).hidesRootTitle
+    }
+    precondition(hidesTitle("Build report", blocks))
+    precondition(!hidesTitle("", blocks) && !hidesTitle("Report", blocks + blocks))
     // Render fields separately too, since a form starts collapsed.
     for group in [blocks, all.filter { $0.kind == .Field }] {
-      let view = ReaderDocument(leadIn: "Report", blocks: group, width: 376)
+      let view = ReaderDocument(heading: "Build report", leadIn: "Report", blocks: group, width: 376)
       let image = ImageRenderer(content: view).nsImage!
       precondition(image.size.width == 376 && image.size.height > 30)
     }
