@@ -48,8 +48,8 @@ final class ReaderPanel: TandemSurface {
   private static let width: CGFloat = 400
   private static let maxHeight: CGFloat = 320
   private static let minHeight: CGFloat = 80
-  private static let headerHeight: CGFloat = 34
-  private static let pad: CGFloat = 12
+  private static let headerHeight: CGFloat = 38
+  private static let pad: CGFloat = 16
   private static let margin: CGFloat = 20
   private static let font = NSFont.systemFont(ofSize: 13)
 
@@ -59,6 +59,7 @@ final class ReaderPanel: TandemSurface {
   private let glass = NSGlassEffectView()
   private let content = ReaderContent()
   private let header = ReaderHeader()
+  private let separator = NSBox()
   private let title = NSTextField(labelWithString: "")
   private let copyButton = PillButton(symbol: "doc.on.doc")
   private let closeButton = PillButton(symbol: "xmark")
@@ -89,7 +90,9 @@ final class ReaderPanel: TandemSurface {
       tandemCards.release(self)
     }
 
-    title.font = .boldSystemFont(ofSize: 13)
+    separator.boxType = .separator
+    header.addSubview(separator)
+    title.font = .systemFont(ofSize: 14, weight: .semibold)
     title.lineBreakMode = .byTruncatingTail
     copyButton.toolTip = "Copy"
     copyButton.action = { [weak self] in self?.copyText() }
@@ -130,13 +133,14 @@ final class ReaderPanel: TandemSurface {
     title.stringValue = heading
     body.string = text
 
-    let textWidth = Self.width - Self.pad * 2
+    let width: CGFloat = blocks == nil ? Self.width : 460
+    let textWidth = width - Self.pad * 2
     rich?.removeFromSuperview()
     rich = nil
     scroll.isHidden = blocks != nil
     let measuredHeight: CGFloat
     if let blocks {
-      let view = NSHostingView(rootView: ReaderDocument(leadIn: leadIn, blocks: blocks, width: textWidth))
+      let view = NSHostingView(rootView: ReaderDocument(heading: heading, leadIn: leadIn, blocks: blocks, width: textWidth))
       measuredHeight = view.fittingSize.height
       let pane = NSScrollView()
       pane.drawsBackground = false
@@ -164,22 +168,22 @@ final class ReaderPanel: TandemSurface {
     }
     let room = (screen ?? NSScreen.screens[0]).visibleFrame.insetBy(dx: Self.margin, dy: Self.margin)
     let height = min(
-      Self.maxHeight, room.height,
-      max(Self.minHeight, ceil(measuredHeight) + Self.headerHeight + Self.pad + 4))
-    size = CGSize(width: Self.width, height: height)
+      blocks == nil ? Self.maxHeight : 440, room.height,
+      max(Self.minHeight, ceil(measuredHeight) + Self.headerHeight + Self.pad + 10))
+    size = CGSize(width: width, height: height)
     if let anchor, !dragged {
-      layout(width: Self.width, height: height)
+      layout(width: width, height: height)
       tandemCards.place(self, id: "reader", anchor: anchor)
       return body.scroll(.zero)
     }
     tandemCards.forget(self)
     // An open card on this display stays where the user left it, growing downward.
     let stays = window.isVisible && room.intersects(window.frame) && window.screen == screen
-    let left = stays ? window.frame.minX : room.maxX - Self.width
+    let left = stays ? min(window.frame.minX, room.maxX - width) : room.maxX - width
     let top = stays ? window.frame.maxY : room.maxY
     window.setFrame(
-      NSRect(x: left, y: max(room.minY, top - height), width: Self.width, height: height), display: true)
-    layout(width: Self.width, height: height)
+      NSRect(x: left, y: max(room.minY, top - height), width: width, height: height), display: true)
+    layout(width: width, height: height)
     window.orderFrontRegardless()
     body.scroll(.zero)
   }
@@ -214,12 +218,13 @@ final class ReaderPanel: TandemSurface {
     glass.frame = NSRect(x: 0, y: 0, width: width, height: height)
     content.frame = glass.bounds
     header.frame = NSRect(x: 0, y: 0, width: width, height: Self.headerHeight)
-    closeButton.frame = NSRect(x: width - 32, y: 5, width: 24, height: 24)
-    copyButton.frame = NSRect(x: width - 62, y: 5, width: 24, height: 24)
-    title.frame = NSRect(x: Self.pad, y: 8, width: width - Self.pad - 70, height: 18)
+    separator.frame = NSRect(x: Self.pad, y: Self.headerHeight - 1, width: width - Self.pad * 2, height: 1)
+    closeButton.frame = NSRect(x: width - 32, y: 7, width: 24, height: 24)
+    copyButton.frame = NSRect(x: width - 62, y: 7, width: 24, height: 24)
+    title.frame = NSRect(x: Self.pad, y: 10, width: width - Self.pad - 70, height: 18)
     let frame = NSRect(
-      x: Self.pad, y: Self.headerHeight, width: width - Self.pad * 2,
-      height: height - Self.headerHeight - Self.pad)
+      x: Self.pad, y: Self.headerHeight + 10, width: width - Self.pad * 2,
+      height: height - Self.headerHeight - Self.pad - 10)
     scroll.frame = frame
     rich?.frame = frame
   }

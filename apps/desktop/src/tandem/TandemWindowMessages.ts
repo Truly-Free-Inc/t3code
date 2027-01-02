@@ -66,6 +66,8 @@ export type TandemWindowUpdate =
       readonly text: string;
       readonly blocks?: readonly TandemReaderBlock[];
       readonly leadIn?: string;
+      readonly peakLabel: string;
+      readonly latestLabel: string;
       readonly sayLabel: string;
       readonly yesNoLabel: string;
       readonly copyLabel: string;

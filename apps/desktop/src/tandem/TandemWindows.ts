@@ -29,7 +29,8 @@ import type { TandemWindowMessage } from "./TandemWindowMessages.ts";
 import { type CreateTandemWindow, TandemWindow } from "./TandemWindow.ts";
 
 const COMPOSER = { width: 429, height: 44, padding: 18 } as const;
-const READER = { width: 400, minHeight: 80, maxHeight: 320, chrome: 34 + 4, margin: 20 } as const;
+const READER = { width: 400, minHeight: 80, maxHeight: 320, chrome: 38 + 4, margin: 20 } as const;
+const RICH_READER = { ...READER, width: 460, maxHeight: 440 } as const;
 const READER_CARD = "reader";
 const DOUBLE_CLICK_MS = 500;
 
@@ -77,7 +78,7 @@ export class TandemWindows {
   private composer: TandemWindow | undefined;
   private cards: TandemCardsWindow | undefined;
   private reader:
-    | { readonly page: TandemWindow; cardId: string; text: string; placed: boolean }
+    | { readonly page: TandemWindow; cardId: string; text: string; placed: boolean; rich: boolean }
     | undefined;
   private hiddenByUser = false;
   private state = OFF;
@@ -616,6 +617,7 @@ export class TandemWindows {
     leadIn,
   }: Extract<TandemSurfaceOp, { op: "reader" }>) {
     if (text === "") return this.closeReader();
+    const rich = Boolean(blocks?.length);
     this.reader ??= {
       page: this.open(
         "reader",
@@ -626,9 +628,17 @@ export class TandemWindows {
       cardId,
       text,
       placed: false,
+      rich,
     };
     // The preload measures line wrapping before the first height message sizes the window.
-    if (!this.reader.placed) this.reader.page.window.setContentSize(READER.width, READER.minHeight);
+    if (!this.reader.placed || this.reader.rich !== rich) {
+      const window = this.reader.page.window;
+      window.setContentSize(
+        rich ? RICH_READER.width : READER.width,
+        this.reader.placed ? window.getBounds().height : READER.minHeight,
+      );
+      this.reader.rich = rich;
+    }
     this.reader.cardId = cardId;
     this.reader.text = text;
     this.reader.page.send({
@@ -636,6 +646,8 @@ export class TandemWindows {
       title,
       text,
       ...(blocks && { blocks, leadIn: leadIn ?? "" }),
+      peakLabel: m(msg("Peak")),
+      latestLabel: m(msg("Latest")),
       sayLabel: m(msg("Say:")),
       yesNoLabel: m(msg("Yes / No")),
       copyLabel: m(msg("Copy")),
@@ -675,10 +687,11 @@ export class TandemWindows {
     const room = reader.placed
       ? Electron.screen.getDisplayMatching(bounds).workArea
       : Electron.screen.getDisplayNearestPoint(cursor).workArea;
+    const layout = reader.rich ? RICH_READER : READER;
     const size = {
-      width: READER.width,
+      width: layout.width,
       height: Math.min(
-        READER.maxHeight,
+        layout.maxHeight,
         room.height - READER.margin * 2,
         Math.max(READER.minHeight, message.height + READER.chrome),
       ),
