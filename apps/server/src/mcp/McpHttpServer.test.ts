@@ -2148,6 +2148,7 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
         tool("preview_open", "Opens a browser preview."),
         tool("schedule_task", "Schedules a task."),
         tool("desktop_observe", "Looks."),
+        tool("tandem_clear_cards", "Clear overlays."),
         oversizedTool,
         smallBudgetTool,
         disabledTool,
@@ -2197,6 +2198,7 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
               preview_open: reads,
               schedule_task: reads,
               desktop_observe: reads,
+              tandem_clear_cards: reads,
               oversized_budget_tool: reads,
               small_budget_tool: reads,
               disabled_secret: reads,
@@ -2314,11 +2316,12 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
         "preview_open",
         "schedule_task",
         "small_budget_tool",
+        "tandem_clear_cards",
       ]);
       // A Tandem bubble has the same tools, and Claude loads its usual ones without a search.
       const bubble = yield* session(bubbleToken);
       expect(yield* bubble.listed).toEqual(yield* other.listed);
-      expect(yield* bubble.loadedAtOnce).toEqual(["desktop_observe"]);
+      expect(yield* bubble.loadedAtOnce).toEqual(["desktop_observe", "tandem_clear_cards"]);
       expect(yield* other.loadedAtOnce).toEqual([]);
       // Unlisted tools stay callable.
       expect((yield* deferring.call("schedule_task", {})).result?.structuredContent).toEqual({
@@ -2441,6 +2444,7 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
         "preview_open",
         "schedule_task",
         "small_budget_tool",
+        "tandem_clear_cards",
       ]);
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),

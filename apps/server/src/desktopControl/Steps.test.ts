@@ -75,6 +75,9 @@ const setup = (options: {
     extended: () => Effect.succeed({}),
     speakReply: () =>
       Effect.fail(new DesktopControlUnavailableError({ reason: "desktop_step never replies" })),
+    clearCards: Effect.fail(
+      new DesktopControlUnavailableError({ reason: "No live Tandem session is open." }),
+    ),
     show: () =>
       Effect.fail(
         new DesktopControlUnavailableError({ reason: "Steps never show a reader card." }),

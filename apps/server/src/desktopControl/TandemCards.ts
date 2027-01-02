@@ -46,6 +46,7 @@ export interface SessionCards {
 
 interface PlacedCard {
   readonly card: TandemCard;
+  readonly reader?: ReaderInput;
   readonly covered: boolean;
   readonly otherAccount: boolean;
 }
@@ -149,7 +150,7 @@ export const make = Effect.fn("TandemCards.make")(function* (input: {
   const shown = yield* Ref.make<ReadonlySet<string>>(new Set());
   const unshown = (id: string) =>
     Ref.update(shown, (all) => new Set([...all].filter((one) => one !== id)));
-  const reading = yield* Ref.make<ReaderInput | undefined>(undefined);
+  const reading = Effect.map(SubscriptionRef.get(cards), (all) => all.get(READER)?.reader);
   /** What each thread last worked on. */
   const targets = yield* Ref.make<ReadonlyMap<ThreadId, TandemAnchor>>(new Map());
   // The helper answers one request at a time and a batch can hold it, so changes wait here and only
@@ -189,9 +190,10 @@ export const make = Effect.fn("TandemCards.make")(function* (input: {
     });
     yield* changed(card.id);
   });
-  const forget = (id: string) =>
+  const forget = (id: string, readerId?: string) =>
     SubscriptionRef.modifySome(cards, (all) => {
-      if (!all.has(id)) return [false, Option.none()];
+      if (!all.has(id) || (readerId !== undefined && all.get(id)?.reader?.id !== readerId))
+        return [false, Option.none()];
       const left = new Map(all);
       left.delete(id);
       return [true, Option.some(left)];
@@ -200,21 +202,23 @@ export const make = Effect.fn("TandemCards.make")(function* (input: {
     if (yield* forget(id)) yield* changed(id);
   });
   const clearWhere = Effect.fn("TandemCards.clearWhere")(function* (
-    matches: (card: TandemCard, covered: boolean) => boolean,
+    matches: (card: TandemCard, covered: boolean, reader?: ReaderInput) => boolean,
     clearInk = false,
   ) {
     const removed = yield* SubscriptionRef.modifySome(cards, (all) => {
       // A batch may still be drawing when the user asks. Clear even before its first event arrives.
       const ids: Array<string> = clearInk && surface.clearInk !== undefined ? [INK.id] : [];
-      for (const { card, covered } of all.values()) {
-        if (card.id !== INK.id && matches(card, covered)) ids.push(card.id);
+      for (const { card, covered, reader } of all.values()) {
+        if (card.id !== INK.id && matches(card, covered, reader)) ids.push(card.id);
       }
-      if (ids.length === 0) return [ids, Option.none()];
+      const reader = ids.includes(READER) ? all.get(READER)?.reader : undefined;
+      if (ids.length === 0) return [{ ids, reader }, Option.none()];
       const left = new Map(all);
       for (const id of ids) left.delete(id);
-      return [ids, Option.some(left)];
+      return [{ ids, reader }, Option.some(left)];
     });
-    for (const id of removed) yield* changed(id);
+    if (removed.reader) yield* input.reader({ ...removed.reader, text: "" }).pipe(Effect.ignore);
+    for (const id of removed.ids) if (id !== READER) yield* changed(id);
   });
 
   const sessionCards: SessionCards = {
@@ -231,7 +235,9 @@ export const make = Effect.fn("TandemCards.make")(function* (input: {
     clearDismissible: (cardIds) =>
       cardIds?.length
         ? clearWhere(
-            ({ id, kind }) => kind !== "approval" && cardIds.includes(id),
+            ({ id, kind }, _, reader) =>
+              kind !== "approval" &&
+              (cardIds.includes(id) || (reader !== undefined && cardIds.includes(reader.id))),
             cardIds.includes(INK.id),
           )
         : clearWhere(({ kind }, covered) => !covered && kind !== "approval", true),
@@ -312,8 +318,8 @@ export const make = Effect.fn("TandemCards.make")(function* (input: {
     // Words about a window that closed before they appeared, such as "Closed it.", are still news.
     const unread = !(yield* Ref.get(shown)).has(event.cardId);
     if (event.cardId === READER) {
-      const open = yield* Ref.get(reading);
-      if (event.state === "closed" && !unread) yield* Ref.set(reading, undefined);
+      const open = yield* reading;
+      if (event.state === "closed" && !unread) yield* forget(READER);
       else if ((event.state === "closed" || event.state === "crashed") && open !== undefined) {
         yield* input.reader({ ...open, anchor: CURSOR }).pipe(Effect.ignore);
       }
@@ -388,6 +394,7 @@ export const make = Effect.fn("TandemCards.make")(function* (input: {
   });
   yield* surface.events.pipe(
     Stream.runForEach((event) => {
+      if (event.event === "reader-dismissed") return Effect.asVoid(forget(READER, event.cardId));
       if (event.event === "clear-overlays") return sessionCards.clearDismissible();
       if (event.event === "ink-visibility") {
         if (!event.visible) return Effect.asVoid(forget(INK.id));
@@ -428,10 +435,26 @@ export const make = Effect.fn("TandemCards.make")(function* (input: {
       card: Omit<ReaderInput, "anchor">,
       threadId: ThreadId | undefined,
     ) {
-      const placed = { ...card, anchor: yield* targetOf(threadId) };
+      if (card.text === "") {
+        const id = (yield* reading)?.id ?? card.id;
+        yield* input.reader({ ...card, id });
+        yield* forget(READER, id);
+        return id;
+      }
+      const anchor = yield* targetOf(threadId);
+      const reader = { ...card, anchor };
       yield* unshown(READER);
-      yield* Ref.set(reading, card.text === "" ? undefined : placed);
-      yield* input.reader(placed);
+      // The reader has its own helper op, but belongs to the same snapshot as other answers.
+      yield* SubscriptionRef.update(cards, (all) =>
+        new Map(all).set(READER, {
+          card: { id: READER, kind: "answer", text: card.text, anchor },
+          reader,
+          covered: false,
+          otherAccount: false,
+        }),
+      );
+      yield* input.reader(reader).pipe(Effect.onError(() => forget(READER, reader.id)));
+      return reader.id;
     }),
     /** The user moved on, so what was said about the subject before goes. */
     subjectChanged: Effect.gen(function* () {
@@ -494,7 +517,6 @@ export const make = Effect.fn("TandemCards.make")(function* (input: {
         Ref.set(dirty, new Set()),
         Ref.set(shown, new Set()),
         Ref.set(targets, new Map()),
-        Ref.set(reading, undefined),
       ],
       { discard: true },
     ),

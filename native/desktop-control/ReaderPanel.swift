@@ -1,5 +1,5 @@
-// ReaderPanel.swift: a floating, draggable Liquid Glass card for text too long for a speech bubble
-// (the `reader` op behind `tandem_show`). Only the card itself takes the mouse; it opens scrolled to
+// ReaderPanel.swift: a floating, draggable Liquid Glass card for Tandem answers
+// (the `reader` op behind `tandem_show_answer`). Only the card itself takes the mouse; it opens scrolled to
 // the top, beside what it is about when the op says, else near the top right of the display in use.
 
 import AppKit
@@ -44,13 +44,13 @@ private final class ReaderContent: NSView {
 }
 
 final class ReaderPanel: TandemSurface {
-  private static let width: CGFloat = 460
-  private static let maxHeight: CGFloat = 420
-  private static let minHeight: CGFloat = 140
-  private static let headerHeight: CGFloat = 40
-  private static let pad: CGFloat = 16
+  private static let width: CGFloat = 400
+  private static let maxHeight: CGFloat = 320
+  private static let minHeight: CGFloat = 80
+  private static let headerHeight: CGFloat = 34
+  private static let pad: CGFloat = 12
   private static let margin: CGFloat = 20
-  private static let font = NSFont.systemFont(ofSize: 14)
+  private static let font = NSFont.systemFont(ofSize: 13)
 
   private let window = ReaderWindow(
     contentRect: NSRect(x: 0, y: 0, width: width, height: maxHeight),
@@ -63,6 +63,7 @@ final class ReaderPanel: TandemSurface {
   private let closeButton = PillButton(symbol: "xmark")
   private let scroll = NSTextView.scrollableTextView()
   private(set) var size = CGSize(width: width, height: maxHeight)
+  private var cardId = "reader"
   /// Its place is the user's until it closes.
   private var dragged = false
   let takesMouse = true
@@ -78,7 +79,7 @@ final class ReaderPanel: TandemSurface {
     window.becomesKeyOnlyIfNeeded = true
     window.level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.popUpMenuWindow)) + 2)
     window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
-    window.onEscape = { [weak self] in self?.dismiss() }
+    window.onEscape = { [weak self] in self?.dismissByUser() }
 
     header.onDrag = { [weak self] in
       guard let self else { return }
@@ -86,13 +87,12 @@ final class ReaderPanel: TandemSurface {
       tandemCards.release(self)
     }
 
-    title.font = .boldSystemFont(ofSize: 14)
+    title.font = .boldSystemFont(ofSize: 13)
     title.lineBreakMode = .byTruncatingTail
     copyButton.toolTip = "Copy"
     copyButton.action = { [weak self] in self?.copyText() }
-    closeButton.style = .bare
     closeButton.toolTip = "Close (Escape)"
-    closeButton.action = { [weak self] in self?.dismiss() }
+    closeButton.action = { [weak self] in self?.dismissByUser() }
     for view in [title, copyButton, closeButton] as [NSView] { header.addSubview(view) }
 
     scroll.drawsBackground = false
@@ -120,8 +120,9 @@ final class ReaderPanel: TandemSurface {
   func setPointerPassthrough(_ on: Bool) { window.ignoresMouseEvents = on }
 
   /// Opens or replaces the card; empty text takes it away.
-  func show(title heading: String, text: String, anchor: CardAnchor? = nil) {
+  func show(title heading: String, text: String, anchor: CardAnchor? = nil, id: String = "reader") {
     guard !text.isEmpty else { return dismiss() }
+    cardId = id
     title.stringValue = heading
     body.string = text
 
@@ -155,6 +156,11 @@ final class ReaderPanel: TandemSurface {
     body.scroll(.zero)
   }
 
+  private func dismissByUser() {
+    dismiss()
+    reply(["event": "reader-dismissed", "cardId": cardId])
+  }
+
   func dismiss() {
     window.orderOut(nil)
     body.string = ""
@@ -178,9 +184,9 @@ final class ReaderPanel: TandemSurface {
     glass.frame = NSRect(x: 0, y: 0, width: width, height: height)
     content.frame = glass.bounds
     header.frame = NSRect(x: 0, y: 0, width: width, height: Self.headerHeight)
-    closeButton.frame = NSRect(x: width - 34, y: 8, width: 24, height: 24)
-    copyButton.frame = NSRect(x: width - 68, y: 6, width: 28, height: 28)
-    title.frame = NSRect(x: Self.pad, y: 11, width: width - Self.pad - 76, height: 18)
+    closeButton.frame = NSRect(x: width - 32, y: 5, width: 24, height: 24)
+    copyButton.frame = NSRect(x: width - 62, y: 5, width: 24, height: 24)
+    title.frame = NSRect(x: Self.pad, y: 8, width: width - Self.pad - 70, height: 18)
     scroll.frame = NSRect(
       x: Self.pad, y: Self.headerHeight, width: width - Self.pad * 2,
       height: height - Self.headerHeight - Self.pad)

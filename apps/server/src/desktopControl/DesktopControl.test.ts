@@ -1,11 +1,12 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
-import { MessageId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentId, MessageId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
   type OrchestrationV2RunStatus,
   withMessageSenderNote,
 } from "@t3tools/contracts/orchestrationV2";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { TandemBoard, TandemBubble, TandemReplyOver } from "@t3tools/contracts/tandemSession";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Clock from "effect/Clock";
@@ -22,11 +23,15 @@ import * as Queue from "effect/Queue";
 import * as References from "effect/References";
 import * as Stream from "effect/Stream";
 import * as Schema from "effect/Schema";
-import { DesktopActToolkit } from "../mcp/toolkits/desktop/tools.ts";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as ServerConfig from "../config.ts";
+import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
+import * as McpToolAccess from "../mcp/McpToolAccess.ts";
+import * as McpToolAccessTestkit from "../mcp/McpToolAccess.testkit.ts";
+import * as DesktopHandlers from "../mcp/toolkits/desktop/handlers.ts";
+import { DesktopActToolkit } from "../mcp/toolkits/desktop/tools.ts";
 import { ServerSettingsService } from "../serverSettings.ts";
 import * as TandemTelemetry from "../telemetry/TandemTelemetry.ts";
 import * as SpeechCleanupTagger from "../speech/cleanup/CleanupTagger.ts";
@@ -307,7 +312,8 @@ const setup = (options: {
       : {
           cards: {
             show: ({ text }) => Queue.offer(options.sessionCards!, text).pipe(Effect.asVoid),
-            clear: () => Effect.void,
+            clear: (id) => call(`clear ${id}`).pipe(Effect.asVoid),
+            clearInk: call("clear ink").pipe(Effect.asVoid),
             events: Stream.never,
           },
         }),
@@ -2945,6 +2951,81 @@ require("node:readline").createInterface({ input: process.stdin }).on("line", (l
           "[Tandem task ping] pull request https://github.com/acme/app/pull/3 is merged",
           "[Tandem task ping] pull request https://github.com/acme/app/pull/5 is open, checks failing",
         ]);
+      }).pipe(Effect.provide(layer));
+    }),
+  );
+
+  it.effect("tandem_clear_cards dismisses answers, the reader and ink but leaves approvals", () =>
+    Effect.gen(function* () {
+      const calls = yield* Queue.unbounded<string>();
+      const sessionCards = yield* Queue.unbounded<string>();
+      const { readers, layer } = setup({
+        calls,
+        sessionCards,
+        ledger: true,
+        session: {
+          boards: Stream.make({
+            ...emptyState("fallback").board,
+            bubbles: [
+              {
+                id: "b1",
+                state: "landed",
+                status: "Ready",
+                goal: "Message Sam",
+                threadId: thread.threadId,
+                findings: [],
+                startedAt: "2026-12-29T12:00:00Z",
+                approval: {
+                  id: "a1",
+                  bubbleId: "b1",
+                  version: 1,
+                  action: "send",
+                  what: "Hi",
+                  to: "Sam",
+                },
+              },
+            ],
+          }),
+        },
+      });
+      yield* Effect.gen(function* () {
+        const desktop = yield* DesktopControl.DesktopControl;
+        expect(yield* Queue.take(sessionCards)).toBe("");
+        yield* desktop.speakReply({ text: "Ready" }, thread);
+        expect(yield* Queue.take(sessionCards)).toBe("Ready");
+        const answer = { title: "Notes", text: "The build passed.", id: "report" };
+        yield* desktop.show(answer, thread);
+        const tools = yield* DesktopActToolkit.pipe(
+          Effect.provide(McpToolAccess.HandlersLayer.layer(DesktopHandlers.layerAct)),
+        );
+        const result = yield* tools.handle("tandem_clear_cards", {}).pipe(
+          Stream.unwrap,
+          Stream.runCollect,
+          Effect.provide(McpToolAccessTestkit.liveThreadsLayer),
+          Effect.provideService(McpInvocationContext.McpInvocationContext, {
+            environmentId: EnvironmentId.make("environment:tandem"),
+            requestNamespace: "tandem",
+            client: undefined,
+            thread: {
+              ...thread,
+              providerSessionId: "session",
+              providerInstanceId: ProviderInstanceId.make("codex"),
+            },
+            capabilities: new Set(["orchestration" as const]),
+            tandemLiveSession: true,
+            issuedAt: 0,
+          }),
+        );
+        expect(result.at(-1)?.result).toEqual({ cleared: true });
+        yield* called(calls, "clear ink");
+        expect(yield* Queue.take(calls)).toBe("clear answer:thread-a");
+        expect(readers.map(({ text }) => text)).toEqual([answer.text, ""]);
+        yield* desktop.show(answer, thread);
+        expect(yield* desktop.show({ title: "", text: "" }, thread)).toEqual({
+          shown: false,
+          id: answer.id,
+        });
+        expect(readers.at(-1)).toMatchObject({ id: answer.id, text: "" });
       }).pipe(Effect.provide(layer));
     }),
   );

@@ -164,6 +164,7 @@ const pillEventOf = (event: TandemSurfaceEvent): PillEvent | undefined => {
 const cardEventOf = (event: TandemSurfaceEvent): TandemSessionHelperEvent | undefined =>
   event.event === "card-shown" ||
   event.event === "card-target" ||
+  event.event === "reader-dismissed" ||
   event.event === "clear-overlays" ||
   event.event === "ink-visibility"
     ? event
@@ -368,7 +369,10 @@ export const drawnBy = Effect.fn("TandemSurface.drawnBy")(function* (
       ),
     openLauncher: choose(ask({ op: "launcher" }), helper.openLauncher),
     reader: (input) =>
-      choose(ask({ op: "reader", title: input.title, text: input.text }), helper.reader(input)),
+      choose(
+        ask({ op: "reader", cardId: input.id, title: input.title, text: input.text }),
+        helper.reader(input),
+      ),
     // The live session answers on cards, so all this does there is take away a callout nobody drew.
     answer: (text) => choose(Effect.void, helper.answer(text)),
     listening: (on, sleeping = false) =>
