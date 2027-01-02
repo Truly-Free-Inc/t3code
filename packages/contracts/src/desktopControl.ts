@@ -4,7 +4,7 @@ import { ThreadId } from "./baseSchemas.ts";
 
 const DisplayIndex = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)).annotate({
   description:
-    "Display from `displays`; 0 is the main display. Defaults to the display under the pointer.",
+    "Display from `displays`; 0 is the main display. Defaults to the display of a bubble's first screenshot, else the one under the pointer.",
 });
 
 export const DesktopDisplay = Schema.Struct({
@@ -12,6 +12,8 @@ export const DesktopDisplay = Schema.Struct({
   width: Schema.Int,
   height: Schema.Int,
   main: Schema.Boolean,
+  /** It shows the front app's window. */
+  frontWindow: Schema.optionalKey(Schema.Boolean),
 });
 export type DesktopDisplay = typeof DesktopDisplay.Type;
 

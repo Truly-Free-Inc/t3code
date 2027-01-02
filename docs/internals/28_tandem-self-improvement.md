@@ -20,6 +20,19 @@ disabled tracing or missing instrumentation can shorten coverage. An empty repor
 matching evidence. This does not enable [telemetry](27_tandem-telemetry.md), upload a
 [problem report](25_problem-reports.md) or install a schedule.
 
+The same call answers "what did you just do?" and "why did that take so long?". Beside the report,
+[`TandemSelfObservation`](../../apps/server/src/desktopControl/TandemSelfObservation.ts) returns the
+live state, the latest bubbles, a summary and the telemetry timeline. It finds bubbles by their
+threads' recent turns, not by words.
+
+- **The parts add up.** A bubble's `totalMs` is `speechToDecisionMs + launchMs + toolTotalMs +
+  modelMs`. Tools side by side count once, and the time between turns counts for nothing. `modelMs`
+  is what is left, so a cost nobody measures shows up there.
+- **Lost on a restart.** How a bubble was decided and launched is kept in memory. One from before a
+  restart has only its turns and tools, and its total starts at its first turn.
+- **No words.** Tool arguments and answers, card text and speech stay out. A bubble's goal and status
+  are the exception, cut to 80 characters. A failed tool gives a code, never its message.
+
 ## 2. Reproduce in isolation
 
 Only `repair: true` asks for work. The live owner thread needs orchestration access and a mode

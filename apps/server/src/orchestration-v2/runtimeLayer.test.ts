@@ -61,6 +61,7 @@ import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/provi
 import type { ServerProvider } from "@t3tools/contracts/server";
 import * as Effect from "effect/Effect";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Fiber from "effect/Fiber";
@@ -80,6 +81,7 @@ import { createAttachmentId } from "../attachmentStore.ts";
 import * as CheckpointStore from "../checkpointing/CheckpointStore.ts";
 import * as SendOnce from "../desktopControl/SendOnce.ts";
 import * as TandemBubbles from "../desktopControl/TandemBubbles.ts";
+import { TANDEM_PING_RULE } from "../desktopControl/TandemRules.ts";
 import * as TandemTaskLedger from "../desktopControl/TandemTaskLedger.ts";
 import * as TeamRelay from "../teamRelay/TeamRelay.ts";
 import * as GitWorkflow from "../git/GitWorkflowService.ts";
@@ -6227,14 +6229,20 @@ it.layer(layerTandemBubblesTest)("Tandem bubbles", (it) => {
         const [spare] = yield* spares;
         assert.isDefined(spare);
         assert.isNull((yield* threads.getThreadShell(spare))?.latestRunId);
+        const now = yield* Clock.currentTimeMillis;
         const threadId = yield* bubbles.launch({
+          bubbleId: "b7",
+          cost: { source: "call", at: now - 40, ms: 200, sinceSpeechMs: 500 },
           goal: "scroll down",
           finished: true,
           look: (id) => {
             assert.equal(id, spare);
             return Effect.succeed({
-              display: 0,
-              displays: [{ index: 0, width: 800, height: 600, main: true }],
+              display: 1,
+              displays: [
+                { index: 0, width: 800, height: 600, main: true },
+                { index: 1, width: 800, height: 600, main: false, frontWindow: true },
+              ],
               frontApp: "TextEdit",
               pointer: { x: 10, y: 20 },
               ink: [],
@@ -6248,6 +6256,22 @@ it.layer(layerTandemBubblesTest)("Tandem bubbles", (it) => {
         assert.equal(messages[0]?.attachments.length, 1);
         assert.include(messages[0]?.context?.agentNote, '"frontApp":"TextEdit"');
         assert.include(messages[0]?.context?.agentNote, '"monotonicSeconds":3');
+        assert.include(
+          messages[0]?.context?.agentNote,
+          '{"index":1,"width":800,"height":600,"main":false,"frontWindow":true}',
+        );
+        yield* bubbles.spoke!(threadId, 320);
+        yield* bubbles.spoke!(threadId, 90);
+        const launch = (yield* bubbles.vitals!).launches.at(-1);
+        assert.deepInclude(launch, {
+          bubbleId: "b7",
+          threadId,
+          at: now - 40,
+          standbyHit: true,
+          display: 1,
+          ttsFirstSoundMs: 320,
+        });
+        assert.isAtLeast(launch?.launchMs ?? 0, 40);
         yield* bubbles.listen(true);
         assert.lengthOf(yield* spares, 1);
         yield* bubbles.listen(false);
@@ -6290,9 +6314,10 @@ it.layer(layerTandemBubblesTest)("Tandem bubbles", (it) => {
         const { messages } = yield* orchestrator.getThreadProjection(threadId);
         return messages[0]?.context?.agentNote ?? "";
       });
-      assert.notInclude(yield* rules, "Ping");
+      // The rules every bubble gets name Ping too, among the places a message can go.
+      assert.notInclude(yield* rules, TANDEM_PING_RULE);
       pingState = "connected";
-      assert.include(yield* rules, "Ping");
+      assert.include(yield* rules, TANDEM_PING_RULE);
     }),
   );
 

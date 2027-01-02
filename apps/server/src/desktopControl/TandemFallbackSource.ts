@@ -199,8 +199,13 @@ export const make = (
           ...asked,
           outcome: Option.isSome(answer) ? "decided" : "undecided",
         });
-        if (Option.isSome(answer)) yield* decide(answer.value);
-        else {
+        if (Option.isSome(answer)) {
+          const { ms, sinceSpeechMs } = asked;
+          yield* decide({
+            ...answer.value,
+            cost: { source: "fallback", at: answeredAt, ms, sinceSpeechMs },
+          });
+        } else {
           yield* Effect.logWarning("Tandem could not read a decision");
           yield* PubSub.publish(events, { kind: "undecided" });
         }

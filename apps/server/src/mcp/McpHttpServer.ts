@@ -2376,6 +2376,7 @@ const layerDesktopToolkit = Layer.unwrap(
                   desktop.pingPill(
                     "Tandem self-repair halted. Review the repair attempts before resuming.",
                   ),
+                  desktop.voiceState.pipe(Effect.map(({ engine }) => engine)),
                 ),
               ),
             ),

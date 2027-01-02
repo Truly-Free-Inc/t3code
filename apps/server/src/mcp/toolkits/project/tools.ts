@@ -54,6 +54,7 @@ import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Schema from "effect/Schema";
 import * as Struct from "effect/Struct";
 import * as McpSchema from "effect/ai/McpSchema";
+import * as SqlClient from "effect/sql/SqlClient";
 import * as Tool from "effect/ai/Tool";
 import * as Toolkit from "effect/ai/Toolkit";
 import * as ProjectService from "../../../project/ProjectService.ts";
@@ -313,10 +314,10 @@ export const TandemRepairToolkit = Toolkit.make(
   Tool.make("tandem_self_diagnose", {
     ...shared,
     description:
-      "Check recent Tandem health without words or audio. Set repair only when the owner or their scheduled routine requests a fix. Starts an isolated Hub draft if warranted. Tell the owner if halted or a launch failed.",
+      'What Tandem just did and how long each part took: live state, latest bubbles with every tool call\'s timing, p50/p95s and the event timeline, without words or audio. Call it with repair false for "what did you just do?", "why did that take so long?" or a health check, instead of searching threads. Set repair only when the owner or their scheduled routine requests a fix: it starts an isolated Hub draft if warranted. Tell the owner if halted or a launch failed.',
     parameters: TandemSelfDiagnoseInput,
     success: TandemSelfDiagnoseResult,
-    dependencies: [...launchDependencies, Path.Path],
+    dependencies: [...launchDependencies, Path.Path, SqlClient.SqlClient],
   })
     .annotate(Tool.Destructive, true)
     .annotate(Tool.OpenWorld, true)

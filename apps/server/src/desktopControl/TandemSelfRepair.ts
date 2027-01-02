@@ -2,10 +2,7 @@ import { GitRefName, ProjectId, RunId, ThreadId } from "@t3tools/contracts/baseS
 import { DEFAULT_MODEL } from "@t3tools/contracts/model";
 import type { Project as HubProject } from "@t3tools/contracts/project";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import type {
-  TandemHealthReport,
-  TandemSelfDiagnoseResult,
-} from "@t3tools/contracts/tandemSession";
+import type { TandemHealthReport, TandemRepairState } from "@t3tools/contracts/tandemSession";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
@@ -184,7 +181,7 @@ export const run = Effect.fn("TandemSelfRepair.run")(function* <R, E, R2, E2, R3
           yield* tail(serverTracePath, 2 * 1024 * 1024),
           yield* tail(path.join(stateDir, "tandem-session-log.jsonl"), 64 * 1024),
         );
-        const result = (launched = false): typeof TandemSelfDiagnoseResult.Type => ({
+        const result = (launched = false): TandemRepairState => ({
           report,
           launched,
           failures: state.failures,

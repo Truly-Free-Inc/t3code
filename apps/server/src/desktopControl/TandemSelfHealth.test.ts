@@ -11,6 +11,7 @@ import * as TestClock from "effect/testing/TestClock";
 import * as ServerConfig from "../config.ts";
 import * as Repair from "./TandemSelfRepair.ts";
 import { describe, expect, it } from "@effect/vitest";
+import * as TandemTelemetry from "../telemetry/TandemTelemetry.ts";
 import * as TandemSurface from "./TandemSurface.ts";
 import * as Health from "./TandemSelfHealth.ts";
 
@@ -219,6 +220,7 @@ it.effect(
   () =>
     Effect.gen(function* () {
       const lines: string[] = [];
+      const record = yield* TandemTelemetry.recorder;
       const tracer = yield* makeLocalFileTracer({
         filePath: "unused",
         maxBytes: 1024,
@@ -245,13 +247,13 @@ it.effect(
         }
         yield* session.hear({ ...said(marker, true), id: "u6" });
         yield* decide({ actions: [], slip: { action: "open", target: marker } });
-        yield* TandemSurface.traceAudio({
+        yield* TandemSurface.traceAudio(record, {
           event: "microphone",
           cancelsEcho: false,
           bargeInEnabled: true,
           echoFallbackReason: "engine-failed",
         });
-        yield* TandemSurface.traceAudio({
+        yield* TandemSurface.traceAudio(record, {
           event: "audio-state",
           turn: 1,
           atMs: 510,
@@ -268,5 +270,10 @@ it.effect(
       expect(lines.join("")).toContain('"cutLatencyMs":400');
       expect(lines.join("")).not.toContain(marker);
       expect(Health.analyze(1000, lines, []).anomalies).toContain("ignore-only");
-    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+      const timeline = yield* (yield* TandemTelemetry.TandemTelemetry).timeline;
+      expect(timeline).toContain('"event":"tandem.playback","outcome":"cut","reason":"barge-in"');
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(Layer.merge(NodeServices.layer, TandemTelemetry.layerTest([]))),
+    ),
 );

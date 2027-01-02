@@ -114,7 +114,8 @@
           { "kind": "keep" }
         ],
         "slip": { "action": "find", "target": "Sam Rivera" }
-      }
+      },
+      "timing": { "deMs": 42, "writerMs": 310, "fastPath": false, "source": "writer" }
     },
     { "type": "wake" },
     { "type": "refused", "reason": "revoked" }

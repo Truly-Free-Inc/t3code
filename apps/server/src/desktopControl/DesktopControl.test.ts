@@ -1326,6 +1326,60 @@ describe("DesktopControl", () => {
     }),
   );
 
+  it.effect(
+    "starts a bubble on the display of the front app's window, wherever the pointer is",
+    () =>
+      Effect.gen(function* () {
+        let read: TandemSession.BubbleLook | undefined;
+        const { layer, sent, captures } = setup({
+          sessionCards: yield* Queue.unbounded<string>(),
+          liveSession: true,
+          session: { attachBubbleLook: (look) => Effect.sync(() => void (read = look)) },
+          act: { results: [{ status: "done" }] },
+          info: {
+            displays: [
+              { id: 1, x: 0, y: 0, width: 1728, height: 1117, main: true },
+              { id: 2, x: -3440, y: -407, width: 3440, height: 1440, main: false },
+              { id: 3, x: 1728, y: 0, width: 1920, height: 1080, main: false },
+            ],
+            // A sliver of it is on the main display.
+            front: {
+              pid: 7,
+              name: "Brave Browser Beta",
+              window: { x: 1700, y: 40, width: 1400, height: 900 },
+            },
+            pointer: { x: -1720, y: 313 },
+            accessibility: true,
+            screenRecording: true,
+            ink: [],
+          },
+        });
+        yield* Effect.gen(function* () {
+          const desktop = yield* DesktopControl.DesktopControl;
+          yield* TestClock.adjust(1);
+          const frame = yield* read!(thread.threadId);
+          expect(frame).toMatchObject({
+            display: 2,
+            pointer: null,
+            displays: [
+              { index: 0, width: 1568, height: 1014, main: true },
+              { index: 1, width: 1568, height: 656, main: false },
+              { index: 2, width: 1568, height: 882, main: false, frontWindow: true },
+            ],
+          });
+          expect(frame?.displays.filter((display) => display.frontWindow)).toHaveLength(1);
+          expect(captures).toHaveLength(1);
+          // It clicks in that screenshot's pixels without naming the display.
+          yield* desktop.act({ observeAfter: false, commands: "click 0 0" }, thread);
+          const click = sent[0]![0]!;
+          expect(click.kind === "click" && click.at?.x).toBeCloseTo(1728 + 0.5 / (1568 / 1920));
+          // Once it names another display, and for threads with no first frame, the pointer's is next.
+          yield* desktop.observe({ display: 0 }, thread);
+          expect((yield* desktop.observe({}, thread)).display).toBe(1);
+        }).pipe(Effect.provide(layer.pipe(Layer.provide(TandemQueue.layer))));
+      }),
+  );
+
   it.effect("maps screenshot pixels to the display's global points and reports every line", () => {
     const { sent, layer } = setup({
       act: {
