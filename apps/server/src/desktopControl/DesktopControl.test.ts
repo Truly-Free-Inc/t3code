@@ -2955,6 +2955,56 @@ require("node:readline").createInterface({ input: process.stdin }).on("line", (l
     }),
   );
 
+  it.effect(
+    "shows only bounded OpenUI in the reader and keeps a plain snapshot through updates",
+    () =>
+      Effect.gen(function* () {
+        const { readers, layer } = setup({ ledger: true, session: {} });
+        yield* Effect.gen(function* () {
+          const desktop = yield* DesktopControl.DesktopControl;
+          const settings = yield* ServerSettingsService;
+          const show = (code: string) =>
+            desktop.show(
+              {
+                id: "build",
+                title: "Sta\u202etus",
+                text: "Ready.\n```openui-lang\n" + code + "\n```",
+              },
+              thread,
+            );
+          const code =
+            'root=Card([Facts([Fact("Run","12")]), Button("Next",@OpenUrl("file:///private"))])';
+          yield* show(code);
+          expect(readers.at(-1)).toMatchObject({
+            id: "build",
+            title: "Status",
+            leadIn: "Ready.",
+            text: "Ready.\n\nRun: 12\nNext",
+            blocks: [
+              {
+                kind: "Card",
+                children: [
+                  { kind: "Facts", children: [{ kind: "Fact", props: { value: "12" } }] },
+                  { kind: "Button", props: { say: "Next" } },
+                ],
+              },
+            ],
+          });
+          for (const bad of ["root=Unknown()", "root=Card([", "root=Card([a])\na=[a]"]) {
+            yield* show(bad);
+            expect(readers.at(-1)?.text).toBe("Ready.");
+            expect(readers.at(-1)).not.toHaveProperty("blocks");
+          }
+          yield* settings.updateSettings({ openUiEnabled: false });
+          yield* show(code);
+          expect(readers.at(-1)?.text).toBe("Ready.");
+          expect(readers.at(-1)).not.toHaveProperty("blocks");
+          yield* desktop.show({ title: "", text: "" }, thread);
+          expect(readers.at(-1)?.text).toBe("");
+        }).pipe(Effect.provide(layer));
+      }),
+  );
+
   it.effect("tandem_clear_cards dismisses answers, the reader and ink but leaves approvals", () =>
     Effect.gen(function* () {
       const calls = yield* Queue.unbounded<string>();

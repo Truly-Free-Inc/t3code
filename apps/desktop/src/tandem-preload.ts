@@ -1,6 +1,7 @@
 import { ipcRenderer } from "electron";
 
 import { TANDEM_WINDOW_CHANNEL } from "./ipc/channels.ts";
+import { readerBlocks } from "./tandem/tandemReaderView.ts";
 import { inkView } from "./tandem/tandemInkView.ts";
 import type {
   TandemCardFace,
@@ -195,14 +196,16 @@ function readerView() {
   const copy = find("#reader .copy");
   const dismiss = find("#reader .dismiss");
   const article = find("#reader article");
-  const text = find("#reader p");
+  const text = find("#reader .answer");
   copy.addEventListener("click", () => send({ type: "copy" }));
   dismiss.addEventListener("click", () => send({ type: "close" }));
   onEscape(() => send({ type: "close" }));
 
   return (update: Update<"reader">) => {
     find("#reader h1").textContent = update.title;
-    text.textContent = update.text;
+    const rich = readerBlocks(update, send);
+    text.classList.toggle("rich", !!rich);
+    text.replaceChildren(rich ?? update.text);
     article.scrollTop = 0;
     label(copy, update.copyLabel);
     label(dismiss, update.closeLabel);

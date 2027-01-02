@@ -685,7 +685,7 @@ const make = Effect.gen(function* () {
           image: frame?.attachment,
           notes: [
             rules,
-            TANDEM_BUBBLE_RULES,
+            TANDEM_BUBBLE_RULES(current.openUiEnabled),
             ...(frame ? [frame.note] : []),
             ...(current.problemReportsEnabled ? [TANDEM_PROBLEM_REPORT_RULE] : []),
             ...(ping ? [TANDEM_PING_RULE] : []),

@@ -370,7 +370,13 @@ export const drawnBy = Effect.fn("TandemSurface.drawnBy")(function* (
     openLauncher: choose(ask({ op: "launcher" }), helper.openLauncher),
     reader: (input) =>
       choose(
-        ask({ op: "reader", cardId: input.id, title: input.title, text: input.text }),
+        ask({
+          op: "reader",
+          cardId: input.id,
+          title: input.title,
+          text: input.text,
+          ...(input.blocks && { blocks: input.blocks, leadIn: input.leadIn ?? "" }),
+        }),
         helper.reader(input),
       ),
     // The live session answers on cards, so all this does there is take away a callout nobody drew.

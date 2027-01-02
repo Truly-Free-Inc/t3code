@@ -161,7 +161,19 @@ it.effect(
       );
       assert.deepStrictEqual(yield* Queue.take(snapshots), []);
       for (const ids of [["reader"], [reader.id], undefined]) {
-        yield* cards.reader(reader, THREAD);
+        yield* cards.reader(
+          {
+            ...reader,
+            blocks: [
+              {
+                kind: "Card",
+                props: {},
+                children: [{ kind: "Text", props: { text: reader.text } }],
+              },
+            ],
+          },
+          THREAD,
+        );
         const expected = [{ id: "reader", kind: "answer", text: reader.text }] as const;
         assert.deepStrictEqual(yield* cards.visible, expected);
         assert.deepStrictEqual(yield* cards.forCall, expected);
