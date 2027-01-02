@@ -2377,7 +2377,7 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
       yield* Effect.sleep(FRAME_INTERVAL);
       const idle = (yield* Clock.currentTimeMillis) - (yield* Ref.get(lastCall));
       const display = yield* Ref.get(streamed);
-      if ((idle > STREAM_IDLE_MS && !(yield* Ref.get(pillOpen))) || display === undefined) return;
+      if (idle > STREAM_IDLE_MS || display === undefined) return;
       yield* shoot(display, true);
     }
   }).pipe(Effect.ignore, Effect.ensuring(Ref.set(streaming, false)));
@@ -2389,12 +2389,13 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
     if (!(yield* Ref.getAndSet(streaming, true))) yield* Effect.forkIn(stream, layerScope);
   });
 
-  // An open pill means a request about the screen is coming: frames start now, of the display
-  // the user works on, so the agent's first look and the click finder's first read are ready.
+  // An open pill or active speech means a request about the screen is coming: snap a frame now and
+  // keep the 1 Hz stream warm until STREAM_IDLE_MS of silence or unwatchScreen().
   const watchScreen = Effect.fn("DesktopControl.watchScreen")(function* () {
     yield* Ref.set(pillOpen, true);
+    yield* Ref.set(lastCall, yield* Clock.currentTimeMillis);
     const info = yield* ready;
-    // It can have closed while the helper was busy.
+    // It can have closed or muted while the helper was busy.
     if (!info.screenRecording || !(yield* Ref.get(pillOpen))) return;
     const display = info.displays[Math.max(0, workingDisplayOf(info))];
     if (display === undefined) return;
@@ -2402,6 +2403,7 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
     yield* shoot(display, true);
     if (!(yield* Ref.getAndSet(streaming, true))) yield* Effect.forkIn(stream, layerScope);
   });
+  const unwatchScreen = Ref.set(pillOpen, false).pipe(Effect.andThen(Ref.set(lastCall, 0)));
   const onPill = (event: PillEvent) =>
     (event.kind === "opened"
       ? watchScreen().pipe(Effect.ignore)
@@ -2418,7 +2420,7 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
               }
             })
           : event.kind === "closed"
-            ? Ref.set(pillOpen, false).pipe(
+            ? unwatchScreen.pipe(
                 Effect.andThen(
                   setSession(undefined).pipe(
                     Effect.flatMap((closedThread) =>
@@ -2474,6 +2476,7 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
       Effect.orElseSucceed(() => undefined),
     ),
     watch: watchScreen().pipe(Effect.ignore),
+    unwatch: unwatchScreen,
     listen: helper.listening,
     mood: helper.sessionPill ?? (() => Effect.void),
     reply: Effect.fnUntraced(function* (text, subjectChanged, from) {

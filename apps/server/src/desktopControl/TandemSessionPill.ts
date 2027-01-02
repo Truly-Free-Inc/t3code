@@ -35,8 +35,10 @@ interface Pill {
   readonly mood: (mood: PillMood) => Effect.Effect<void, DesktopControlUnavailableError>;
   /** One line about the screen. */
   readonly screen: Effect.Effect<string | undefined>;
-  /** The pill opened, so a request about the screen is coming. */
+  /** The pill opened or speech started, so a request about the screen is coming. */
   readonly watch: Effect.Effect<void>;
+  /** Listening paused or ended; stop background screen capture. */
+  readonly unwatch?: Effect.Effect<void>;
   /** The words reached whoever acts on them, so batches chosen from now on are up to date. */
   readonly reached: (
     event: Extract<PillEvent, { readonly generation: number }>,
@@ -131,11 +133,14 @@ export const make = Effect.fn("TandemSessionPill.make")(function* (pill: Pill) {
 
   // On its own, as a reply waits for a batch and the microphone must not.
   yield* session.outputs.pipe(
-    Stream.runForEach((output) =>
-      output.kind === "listen" && pill.call !== undefined
-        ? pill.call.send({ microphone: output.state })
-        : Effect.void,
-    ),
+    Stream.runForEach((output) => {
+      if (output.kind !== "listen") return Effect.void;
+      const sendMic =
+        pill.call !== undefined ? pill.call.send({ microphone: output.state }) : Effect.void;
+      const stopWatch =
+        output.state !== "listening" && pill.unwatch !== undefined ? pill.unwatch : Effect.void;
+      return sendMic.pipe(Effect.andThen(stopWatch));
+    }),
     Effect.forkScoped,
   );
 
@@ -166,6 +171,11 @@ export const make = Effect.fn("TandemSessionPill.make")(function* (pill: Pill) {
       switch (event.kind) {
         case "listening":
           yield* session.listens(event.state);
+          if (event.state === "listening") {
+            yield* aside(pill.watch);
+          } else if (pill.unwatch !== undefined) {
+            yield* aside(pill.unwatch);
+          }
           return true;
         case "opened":
           yield* session.opened;
@@ -173,7 +183,10 @@ export const make = Effect.fn("TandemSessionPill.make")(function* (pill: Pill) {
           yield* aside(pill.watch);
           return true;
         case "transcript":
-          if ((yield* Ref.getAndSet(speaking, event.id)) !== event.id) yield* look(event.id);
+          if ((yield* Ref.getAndSet(speaking, event.id)) !== event.id) {
+            yield* look(event.id);
+            yield* aside(pill.watch);
+          }
           yield* session.hear({ ...wordsOf(event), final: false });
           return true;
         case "call":
@@ -193,6 +206,7 @@ export const make = Effect.fn("TandemSessionPill.make")(function* (pill: Pill) {
           // Each is sent once and whole. Its generation says only which batches it ends.
           const id = `typed:${yield* Ref.updateAndGet(typed, (count) => count + 1)}`;
           yield* look(id);
+          yield* aside(pill.watch);
           const taken = yield* session.hear({
             id,
             text: event.text,
