@@ -1,3 +1,4 @@
+import * as TandemSelfObservation from "../../../desktopControl/TandemSelfObservation.ts";
 import * as TandemSelfRepair from "../../../desktopControl/TandemSelfRepair.ts";
 import * as Digest from "effect/crypto/Digest";
 import * as Duration from "effect/Duration";
@@ -920,14 +921,17 @@ const repairFailure = (error: unknown) =>
         : "Tandem could not verify the repair state. Check the reservation and lock before retrying.",
   });
 
-export const layerSelfRepair = (alert: Effect.Effect<void>) =>
+export const layerSelfRepair = (
+  alert: Effect.Effect<void>,
+  voiceEngine: Effect.Effect<string | null>,
+) =>
   McpToolAccess.toLayer(
     TandemRepairToolkit,
     Effect.gen(function* () {
       const lifetime = yield* Scope.Scope;
       return {
         tandem_self_diagnose: McpToolAccess.audited(
-          McpToolAccess.actsAsOwner("diagnose or repair Tandem", ({ repair }) =>
+          McpToolAccess.actsAsOwner("diagnose or repair Tandem", ({ repair, ...window }) =>
             Effect.gen(function* () {
               const { scope, limits, threads } = yield* readCaller();
               const settings =
@@ -953,7 +957,7 @@ export const layerSelfRepair = (alert: Effect.Effect<void>) =>
                 fileSystem: Option.some(yield* FileSystem.FileSystem),
               });
               const target = TandemSelfRepair.target();
-              return yield* TandemSelfRepair.run(
+              const health = yield* TandemSelfRepair.run(
                 repair === true,
                 target,
                 (request) =>
@@ -986,6 +990,7 @@ export const layerSelfRepair = (alert: Effect.Effect<void>) =>
                 TandemSelfRepair.outcome,
                 alert,
               ).pipe(Effect.mapError(repairFailure));
+              return { ...health, ...(yield* TandemSelfObservation.observe(window, voiceEngine)) };
             }),
           ),
         ),

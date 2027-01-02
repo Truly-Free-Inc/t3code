@@ -152,3 +152,10 @@ describe("studioStore", () => {
     expect(studioTabAppId(sessions, "studio:other")).toBe("photocraft");
   });
 });
+
+it("opens the native voice app in an owned Studio tab", async () => {
+  await openStudioTab(ref, { appId: "voicestudio" });
+  const selected = panel().surfaces.find((tab) => tab.id === panel().activeSurfaceId);
+  expect(selected?.kind).toBe("studio");
+  expect(studioTabAppId(useStudioStore.getState().sessions, selected!.id)).toBe("voicestudio");
+});

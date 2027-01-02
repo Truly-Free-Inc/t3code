@@ -9,6 +9,7 @@ import {
   TandemBubbleState,
   TandemCardKind,
   TandemDecision,
+  TandemDecisionTiming,
   TandemHeard,
   TandemListeningState,
 } from "./tandemSession.ts";
@@ -167,7 +168,11 @@ export const TandemCallServerFrame = Schema.Union([
     bubbleId: Schema.optionalKey(Schema.String),
     heard: TandemHeard,
   }),
-  Schema.Struct({ type: Schema.Literal("decision"), decision: TandemDecision }),
+  Schema.Struct({
+    type: Schema.Literal("decision"),
+    decision: TandemDecision,
+    timing: Schema.optionalKey(TandemDecisionTiming),
+  }),
   /** Heard while sleeping: the user wants Tandem back. */
   Schema.Struct({ type: Schema.Literal("wake") }),
   /** Sent before the close with the matching TANDEM_CALL_CLOSE code. */

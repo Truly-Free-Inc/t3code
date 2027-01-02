@@ -2,13 +2,19 @@ import { create } from "zustand";
 import { readAloudText } from "@t3tools/shared/read-aloud";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
-import { useRightPanelStore } from "../../rightPanelStore";
+import { rightPanelHostRef } from "~/rightPanelStore";
+import { openVoiceStudio } from "../studio/openInStudio";
 
-export const useVoiceScripts = create<Record<string, string>>(() => ({}));
-export function openVoiceScript(ref: ScopedThreadRef, markdown: string) {
-  const key = scopedThreadKey(ref);
-  const previous = useVoiceScripts.getState()[key];
+export const useVoiceScripts = create<Record<string, { text: string; fromMessage?: boolean }>>(
+  () => ({}),
+);
+export async function openVoiceScript(ref: ScopedThreadRef, markdown: string) {
+  const host = rightPanelHostRef(ref);
+  if (!(await openVoiceStudio(host))) return;
+  const key = scopedThreadKey(host);
+  const previous = useVoiceScripts.getState()[key]?.text;
   const prose = readAloudText(markdown, true);
-  useVoiceScripts.setState({ [key]: previous ? [previous, prose].join("\n\n") : prose });
-  useRightPanelStore.getState().open(ref, "voiceStudio");
+  useVoiceScripts.setState({
+    [key]: { text: previous ? [previous, prose].join("\n\n") : prose, fromMessage: true },
+  });
 }

@@ -534,7 +534,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   const m = useMessages();
   const voiceStudioEnabled = useAtomValue(
     serverEnvironment.configValueAtom(activeThreadEnvironmentId),
-    (config) => config?.environment.capabilities.voiceStudio === 1,
+    (config) => config?.environment.capabilities.voiceStudio === 1 && config.settings.studioEnabled,
   );
   const windowsHost = useAtomValue(
     serverEnvironment.configValueAtom(activeThreadEnvironmentId),

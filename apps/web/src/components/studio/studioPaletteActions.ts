@@ -1,5 +1,5 @@
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
-import type { StudioAppId } from "@t3tools/contracts/studio";
+import type { StudioPaneId } from "@t3tools/contracts/studio";
 
 import {
   rightPanelHostRef,
@@ -27,7 +27,7 @@ export function isStudioEnabledForThread(threadRef: ScopedThreadRef): boolean {
 }
 
 /** Shows a Studio tab beside a thread, switched to `appId` when given; see `openStudioTab`. */
-export function openStudioForThread(threadRef: ScopedThreadRef, appId?: StudioAppId): void {
+export function openStudioForThread(threadRef: ScopedThreadRef, appId?: StudioPaneId): void {
   void openStudioTab(threadRef, appId === undefined ? {} : { appId });
 }
 

@@ -1,4 +1,4 @@
-import type { TandemInkMark } from "@t3tools/contracts/tandemSurface";
+import type { TandemInkMark, TandemReaderBlock } from "@t3tools/contracts/tandemSurface";
 import type { TandemCursorStyle } from "@t3tools/contracts/desktopControl";
 import type { TandemCardKind } from "@t3tools/contracts/tandemSession";
 
@@ -64,6 +64,10 @@ export type TandemWindowUpdate =
       readonly view: "reader";
       readonly title: string;
       readonly text: string;
+      readonly blocks?: readonly TandemReaderBlock[];
+      readonly leadIn?: string;
+      readonly sayLabel: string;
+      readonly yesNoLabel: string;
       readonly copyLabel: string;
       readonly closeLabel: string;
     };
@@ -87,4 +91,5 @@ export type TandemWindowMessage =
       readonly height: number;
     }
   | { readonly type: "shown"; readonly id: string; readonly rev: number }
+  | { readonly type: "reader-link"; readonly url: string }
   | { readonly type: "close" | "copy" };

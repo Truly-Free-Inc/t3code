@@ -58,6 +58,7 @@ export const intentOf = (text: string): SpeechIntent => {
 };
 
 interface Saying {
+  readonly isBubble: boolean;
   readonly turn: number;
   readonly over: Deferred.Deferred<void>;
   readonly normalized: string;
@@ -81,8 +82,7 @@ interface Queued {
   readonly replaced: ReadonlyArray<Waiting>;
   /** A waiting reply already carries the same normalized words. */
   readonly same: Waiting | undefined;
-  /** The same normalized words are being spoken now or were spoken within the dedup window. */
-  readonly duplicate: boolean;
+  readonly suppressed: boolean;
 }
 
 /** Skip re-speaking identical normalized replies within this window. */
@@ -109,6 +109,9 @@ const WAITING_ONCE_CUT: Record<Cut, "cards" | "gone"> = {
   user: "cards",
   stop: "gone",
 };
+
+const isCallUpdate = (reply: Reply) =>
+  reply.callId !== undefined && !reply.complete && !reply.aloud;
 
 const SILENT: SaidAloud = { spoken: false };
 
@@ -224,7 +227,12 @@ export const make = Effect.fn("TandemReplyTurns.make")(function* (sink: {
     reply: Waiting,
     { turn, over, normalized }: Saying,
   ) {
-    if (!(yield* sink.wanted(reply))) return yield* drop([reply]);
+    if (!(yield* sink.wanted(reply))) {
+      // A barge-in before first sound left the queue for this turn to drain.
+      if ((yield* Ref.get(state)).saying?.cut === "user")
+        yield* putOnCards((yield* empty(false)).waiting);
+      return yield* drop([reply]);
+    }
     const isCut = (yield* Ref.get(state)).saying?.cut !== undefined;
     const said = isCut ? SILENT : yield* voice.say(reply.text, reply.aloud, reply.choice, turn);
     const cut = yield* Ref.modify(state, (now): [Cut | undefined, State] => [
@@ -273,6 +281,7 @@ export const make = Effect.fn("TandemReplyTurns.make")(function* (sink: {
         if (first === undefined) return [undefined, now];
         const saying: Saying = {
           turn: ++turns,
+          isBubble: first.isBubble,
           over,
           normalized: normalizeReplyText(first.text),
           began: false,
@@ -317,14 +326,20 @@ export const make = Effect.fn("TandemReplyTurns.make")(function* (sink: {
       const at = yield* Clock.currentTimeMillis;
       const normalized = normalizeReplyText(reply.text);
       const dedup = reply.choice === undefined && normalized !== "";
-      const { waits, replaced, same, duplicate } = yield* Ref.modify(
+      const { waits, replaced, same, suppressed } = yield* Ref.modify(
         state,
         (now): [Queued, State] => {
           const { saying, waiting, untold } = now;
+          if (
+            isCallUpdate(reply) &&
+            ((saying?.isBubble && saying.cut === undefined) || waiting.some((one) => one.isBubble))
+          ) {
+            return [{ waits: false, replaced: [], same: undefined, suppressed: true }, now];
+          }
           const recent = pruneRecent(now.recent, at);
           const isOld = (one: Waiting) =>
             reply.isBubble
-              ? one.threadId === reply.threadId
+              ? (one.isBubble && one.threadId === reply.threadId) || isCallUpdate(one)
               : reply.complete === true &&
                 reply.callId !== undefined &&
                 one.callId === reply.callId;
@@ -333,7 +348,7 @@ export const make = Effect.fn("TandemReplyTurns.make")(function* (sink: {
             const sameWaiting = rest.find((one) => normalizeReplyText(one.text) === normalized);
             if (sameWaiting !== undefined) {
               return [
-                { waits: true, replaced: [], same: sameWaiting, duplicate: false },
+                { waits: true, replaced: [], same: sameWaiting, suppressed: false },
                 { ...now, recent },
               ];
             }
@@ -344,7 +359,7 @@ export const make = Effect.fn("TandemReplyTurns.make")(function* (sink: {
               recent.has(normalized)
             ) {
               return [
-                { waits: false, replaced: [], same: undefined, duplicate: true },
+                { waits: false, replaced: [], same: undefined, suppressed: true },
                 { ...now, recent },
               ];
             }
@@ -355,7 +370,7 @@ export const make = Effect.fn("TandemReplyTurns.make")(function* (sink: {
               waits: saying !== undefined || waiting.length > 0,
               replaced: waiting.filter(isOld),
               same: undefined,
-              duplicate: false,
+              suppressed: false,
             },
             {
               saying,
@@ -368,7 +383,7 @@ export const make = Effect.fn("TandemReplyTurns.make")(function* (sink: {
       );
       // Its speaker is about to say just that, and has nothing else to say in between.
       if (same !== undefined) return { waits, outcome: Deferred.await(same.outcome) };
-      if (duplicate) return { waits: false, outcome: Effect.succeed(SILENT) };
+      if (suppressed) return { waits, outcome: Effect.succeed(SILENT) };
       yield* drop(replaced);
       yield* Queue.offer(ready, undefined);
       return { waits, outcome: Deferred.await(outcome) };

@@ -1,3 +1,4 @@
+import type { VoicePeaks } from "@t3tools/client-runtime/state/voice-studio";
 import { msg } from "gt-i18n";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { Text, View } from "nitro-ui-renderer";
@@ -6,6 +7,7 @@ import { useMessages } from "../../i18n/messages.ts";
 import { useAppForeground } from "../../lib/screenState.ts";
 import { useUnloadedAssetUrl } from "../../state/assets.ts";
 import { createAudioPlayer, type AudioPlayerStatus } from "../../ui/AudioPlayer.ts";
+import { Pressable } from "../../ui/Pressable.tsx";
 import { Button } from "../../ui/Button.tsx";
 import { useTheme } from "../../ui/theme.ts";
 
@@ -26,6 +28,7 @@ const INITIAL_STATUS: AudioPlayerStatus = {
 /** apps/mobile's AudioFilePreview: lazy native audio player with −15s / Play / +15s controls. */
 export function AudioFilePreview(props: {
   readonly url: string | null;
+  readonly peaks?: VoicePeaks | undefined;
   readonly onRetry?: () => void;
 }) {
   const [attempt, setAttempt] = useState(0);
@@ -34,6 +37,7 @@ export function AudioFilePreview(props: {
     <AudioFilePreviewSession
       key={`${file.url ?? ""}:${attempt}`}
       url={file.url}
+      peaks={props.peaks}
       onLoaded={file.setLoaded}
       onRetry={() => {
         setAttempt((value) => value + 1);
@@ -45,6 +49,7 @@ export function AudioFilePreview(props: {
 
 function AudioFilePreviewSession(props: {
   readonly url: string | null;
+  readonly peaks?: VoicePeaks | undefined;
   readonly onLoaded: (loaded: boolean) => void;
   readonly onRetry: () => void;
 }) {
@@ -113,6 +118,36 @@ function AudioFilePreviewSession(props: {
       }}
     >
       <View layout={{ width: "100%", maxWidth: 300, gap: 8 }}>
+        {props.peaks?.length ? (
+          <View layout={{ height: 48, flexDirection: "row" }}>
+            {Array.from({ length: 10 }, (_, segment) => (
+              <Pressable
+                key={segment}
+                disabled={!status.isLoaded}
+                layout={{
+                  flex: 1,
+                  flexDirection: "row",
+                  alignItems: "center",
+                  gap: 1,
+                  paddingRight: 1,
+                }}
+                onPress={() => playerRef.current?.seek((status.duration * segment) / 10)}
+              >
+                {props.peaks?.slice(segment * 6, segment * 6 + 6).map((peak) => (
+                  <View
+                    key={peak.fraction}
+                    layout={{ flex: 1, height: Math.max(2, peak.level * 44) }}
+                    style={{
+                      background: theme.primary,
+                      cornerRadius: 2,
+                      opacity: peak.fraction < progress ? 1 : 0.4,
+                    }}
+                  />
+                ))}
+              </Pressable>
+            ))}
+          </View>
+        ) : null}
         <View
           layout={{ height: 4, flexDirection: "row", overflow: "hidden" }}
           style={{ background: theme.subtle, cornerRadius: 2 }}

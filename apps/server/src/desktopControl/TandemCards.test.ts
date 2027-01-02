@@ -147,10 +147,67 @@ it.effect("keeps ink through unrelated targeted clears and clears it by its own 
   }).pipe(Effect.scoped),
 );
 
-it.effect("retires guidance and ink together while another task and the reader stay open", () =>
+const reader = { id: "reference", title: "Notes", text: "The build passed." };
+
+it.effect(
+  "includes the reader in call snapshots and changes until cleared by either id or in bulk",
+  () =>
+    Effect.gen(function* () {
+      const { cards, readers, sent } = yield* makeCards;
+      const snapshots = yield* Queue.unbounded<ReadonlyArray<TandemCallCard>>();
+      yield* cards.changes.pipe(
+        Stream.runForEach((visible) => Queue.offer(snapshots, visible)),
+        Effect.forkScoped({ startImmediately: true }),
+      );
+      assert.deepStrictEqual(yield* Queue.take(snapshots), []);
+      for (const ids of [["reader"], [reader.id], undefined]) {
+        yield* cards.reader(
+          {
+            ...reader,
+            blocks: [
+              {
+                kind: "Card",
+                props: {},
+                children: [{ kind: "Text", props: { text: reader.text } }],
+              },
+            ],
+          },
+          THREAD,
+        );
+        const expected = [{ id: "reader", kind: "answer", text: reader.text }] as const;
+        assert.deepStrictEqual(yield* cards.visible, expected);
+        assert.deepStrictEqual(yield* cards.forCall, expected);
+        assert.deepStrictEqual(yield* Queue.take(snapshots), expected);
+        yield* cards.clearDismissible(["notice"]);
+        assert.deepStrictEqual(yield* cards.visible, expected);
+        yield* cards.clearDismissible(ids);
+        assert.deepStrictEqual(yield* Queue.take(snapshots), []);
+        assert.deepStrictEqual(yield* cards.forCall, []);
+        assert.strictEqual(readers.at(-1), "");
+      }
+      assert.strictEqual(yield* Queue.size(sent), 0);
+    }).pipe(Effect.scoped),
+);
+
+it.effect("forgets a reader closed by the user without reopening it on a late target event", () =>
+  Effect.gen(function* () {
+    const { cards, readers, events, target, inkClears } = yield* makeCards;
+    yield* cards.reader(reader, THREAD);
+    yield* Queue.offer(events, { event: "reader-dismissed", cardId: "old-answer" });
+    yield* target("reader", "crashed");
+    yield* Queue.offer(events, { event: "reader-dismissed", cardId: reader.id });
+    yield* target("reader", "crashed");
+    yield* Queue.offer(events, { event: "clear-overlays" });
+    yield* Queue.take(inkClears);
+    assert.deepStrictEqual(readers, [reader.text, reader.text]);
+    assert.deepStrictEqual(yield* cards.visible, []);
+  }).pipe(Effect.scoped),
+);
+
+it.effect("retires the reader, guidance and ink together while another task stays open", () =>
   Effect.gen(function* () {
     const { cards, events, next, inkClears, readers } = yield* makeCards;
-    yield* cards.reader({ id: "reference", title: "Notes", text: "Keep me" }, THREAD);
+    yield* cards.reader(reader, THREAD);
     yield* Queue.offer(events, { event: "ink-visibility", visible: true });
     yield* cards.answer("Still working", THREAD);
     yield* next;
@@ -163,7 +220,7 @@ it.effect("retires guidance and ink together while another task and the reader s
     );
     assert.deepStrictEqual(yield* next, { cleared: "notice" });
     yield* Queue.take(inkClears);
-    assert.deepStrictEqual(readers, ["Keep me"]);
+    assert.deepStrictEqual(readers, [reader.text, ""]);
   }).pipe(Effect.scoped),
 );
 

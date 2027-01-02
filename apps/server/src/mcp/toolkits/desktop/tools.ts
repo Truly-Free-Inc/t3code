@@ -138,6 +138,25 @@ const TandemSpeakReplyTool = Tool.make("tandem_speak_reply", {
   .annotate(Tool.OpenWorld, false)
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.ownerThreadsOnly);
 
+const cardDependencies = [
+  McpInvocationContext.McpInvocationContext,
+  DesktopControl.DesktopControl,
+  ThreadManagementService.ThreadManagementService,
+];
+
+const TandemClearCardsTool = Tool.make("tandem_clear_cards", {
+  description: "Dismiss Tandem cards and desktop ink. Pending approvals stay open.",
+  success: Schema.Struct({ cleared: Schema.Literal(true) }),
+  failure,
+  dependencies: cardDependencies,
+})
+  .annotate(Tool.Title, "Clear Tandem overlays")
+  .annotate(Tool.Readonly, false)
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, true)
+  .annotate(Tool.OpenWorld, false)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.ownerThreadsWhileTandemLiveSessionOn);
+
 const TandemListeningTool = Tool.make("tandem_listening", {
   description:
     "Turn the Tandem pill's microphone off, back on, or let Tandem sleep until the user calls it back. Only when the user asks. The pill always shows when it listens.",
@@ -222,6 +241,7 @@ export const DesktopActToolkit = Toolkit.make(
   DesktopActTool,
   DesktopRememberTool,
   TandemSpeakReplyTool,
+  TandemClearCardsTool,
   TandemListeningTool,
   TandemVoiceTool,
   TandemUseThreadTool,
@@ -281,17 +301,13 @@ const TandemUpdateTaskTool = Tool.make("tandem_update_task", {
 
 const TandemShowAnswerTool = Tool.make("tandem_show_answer", {
   description:
-    "Show a long, structured or copyable answer in a scrollable reader card on the user's Mac, up to 16,000 characters. Do not use it for short replies such as 'Done.'; reply in words, and use desktop_act to draw marks on the screen. Returns whether the card is shown and its id; pass that id, or the same idempotencyKey, to update it in place. It puts a card on screen, and empty text dismisses it.",
+    "Show 1–3 sentences or bullets. For structured data with OpenUI enabled, use one sentence then a compact fenced openui-lang Card in text. Reuse the id to update. Empty text dismisses.",
   parameters: TandemShowInput,
   success: TandemShowResult,
   failure,
-  dependencies: [
-    McpInvocationContext.McpInvocationContext,
-    DesktopControl.DesktopControl,
-    ThreadManagementService.ThreadManagementService,
-  ],
+  dependencies: cardDependencies,
 })
-  .annotate(Tool.Title, "Show a long Tandem answer")
+  .annotate(Tool.Title, "Show a Tandem answer")
   .annotate(Tool.Readonly, false)
   .annotate(Tool.Destructive, false)
   .annotate(Tool.Idempotent, true)

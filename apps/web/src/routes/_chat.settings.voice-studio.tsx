@@ -1,4 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
+import { openStudioWindow } from "../components/studio/studioWindow";
+import { Button } from "../components/ui/button";
 import { useGT } from "gt-react";
 import { VoiceStudioPanel } from "../components/voiceStudio/VoiceStudioPanel";
 import { SettingsPageContainer, SettingsSection } from "../components/settings/settingsLayout";
@@ -19,6 +21,14 @@ function VoiceStudioSettings() {
         ? gt`Select an approved Voice Studio environment.`
         : targets.map((item) => (
             <SettingsSection key={item.environmentId} title={item.label}>
+              {item.serverConfig?.settings.studioEnabled ? (
+                <Button
+                  variant="outline"
+                  onClick={() =>
+                    openStudioWindow({ environmentId: item.environmentId, appId: "voicestudio" })
+                  }
+                >{gt`Open in Studio`}</Button>
+              ) : null}
               <VoiceStudioPanel environmentId={item.environmentId} />
             </SettingsSection>
           ))}

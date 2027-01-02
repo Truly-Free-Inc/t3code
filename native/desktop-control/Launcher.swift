@@ -1115,6 +1115,7 @@ final class Launcher: NSObject, NSTextViewDelegate {
   }
 
   @objc private func clearOverlays() {
+    readerPanel.dismiss()
     clearAnswer()
     tandemCards.clear("problem")
     if sessionVoice { reply(["event": "clear-overlays"]) }

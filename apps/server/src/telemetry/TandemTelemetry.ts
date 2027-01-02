@@ -31,6 +31,7 @@ import * as SignedHttpClient from "../signedHttp/SignedHttpClient.ts";
 import * as AnalyticsService from "./AnalyticsService.ts";
 import {
   projectTandemEvent,
+  staysLocal,
   TANDEM_EVENTS,
   type TandemEvent,
   type TandemEventProperties,
@@ -66,6 +67,8 @@ export class TandemTelemetry extends Context.Service<
     readonly endSession: Effect.Effect<CountTandemEvents>;
     /** The last 15 minutes as NDJSON, also while snoozed or off. It leaves only inside a report. */
     readonly timeline: Effect.Effect<string>;
+    /** The microphone as last reported, however long ago; empty when it never was. */
+    readonly microphone: Effect.Effect<Readonly<Record<string, unknown>>>;
     readonly flush: Effect.Effect<void>;
     /** Whether TruSphere collects from this machine, snoozed or not: now, and after each change. */
     readonly collecting: Effect.Effect<boolean>;
@@ -220,17 +223,25 @@ export const makeWith = Effect.fn("TandemTelemetry.makeWith")(function* (
 
   let timeline: ReadonlyArray<{ readonly at: number; readonly line: string }> = [];
   const recent = (now: number) => timeline.filter(({ at }) => now - at < TIMELINE_MS);
+  let microphone: Readonly<Record<string, unknown>> = {};
 
   const record: RecordTandemEvent = Effect.fn("TandemTelemetry.record")(
     function* (event: TandemEvent, given: Readonly<Record<string, unknown>>) {
       const properties = sessions.withSession(event, given);
       const projected = projectTandemEvent("minimal", event, properties);
       if (projected === undefined) return;
+      if (event === "tandem.microphone") {
+        const { droppedBuffers, ...rest } = projected.properties;
+        microphone = { ...microphone, ...projected.properties };
+        // It reports every few seconds, which would push everything else out of sight.
+        if (droppedBuffers === 0 && Object.keys(rest).length === 0) return;
+      }
       const now = yield* Clock.currentTimeMillis;
       timeline = [
         ...recent(now),
         { at: now, line: timelineLine(now, event, projected.properties) },
       ];
+      if (staysLocal(event, projected.properties)) return;
       yield* paused.pipe(
         Effect.flatMap((quiet) => (quiet ? Effect.void : analytics.record(event, properties))),
         queueing.withPermit,
@@ -319,6 +330,7 @@ export const makeWith = Effect.fn("TandemTelemetry.makeWith")(function* (
         .map(({ line }) => line)
         .join("\n"),
     ),
+    microphone: Effect.sync(() => microphone),
     flush: Effect.andThen(queued, analytics.flush),
     collecting: Effect.map(analytics.status, isCollecting),
     collectingChanges: analytics.statusChanges.pipe(Stream.map(isCollecting), Stream.changes),
@@ -333,6 +345,8 @@ export const layerTest = (
   events: Array<{ readonly event: string; readonly properties: Readonly<Record<string, unknown>> }>,
 ) => {
   let count = 0;
+  const lines: Array<string> = [];
+  let microphone: Readonly<Record<string, unknown>> = {};
   const sessions = makeSessions(
     Effect.sync(() => `00000000-0000-4000-8000-${String(++count).padStart(12, "0")}`),
   );
@@ -343,9 +357,15 @@ export const layerTest = (
       const properties = sessions.withSession(event, given);
       const projected = projectTandemEvent("minimal", event, properties);
       if (projected === undefined) return;
-      yield* Effect.sync(() => void events.push({ event, properties: projected.properties }));
+      const line = timelineLine(yield* Clock.currentTimeMillis, event, projected.properties);
+      yield* Effect.sync(() => {
+        events.push({ event, properties: projected.properties });
+        lines.push(line);
+        if (event === "tandem.microphone") microphone = { ...microphone, ...projected.properties };
+      });
     }),
-    timeline: Effect.succeed(""),
+    timeline: Effect.sync(() => lines.join("\n")),
+    microphone: Effect.sync(() => microphone),
     flush: Effect.void,
     collecting: Effect.succeed(false),
     collectingChanges: Stream.empty,

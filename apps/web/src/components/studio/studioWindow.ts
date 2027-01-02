@@ -1,5 +1,5 @@
 import { EnvironmentId, type ThreadId } from "@t3tools/contracts/baseSchemas";
-import { isStudioAppId, type StudioAppId } from "@t3tools/contracts/studio";
+import { isStudioPaneId, type StudioPaneId } from "@t3tools/contracts/studio";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { getMessages, msg } from "gt-react";
@@ -21,7 +21,7 @@ export interface StudioWindowSearch {
   readonly environmentId: EnvironmentId;
   /** This window's own id: its Studio session scope is `studioWindowScope(windowId)`. */
   readonly windowId: string;
-  readonly app?: StudioAppId;
+  readonly app?: StudioPaneId;
   /** The opener thread's workspace root, where a new file's Save lands. */
   readonly cwd?: string;
 }
@@ -31,7 +31,7 @@ const decodeEnvironmentId = Schema.decodeUnknownOption(EnvironmentId);
 export function studioWindowHref(input: {
   readonly environmentId: EnvironmentId;
   readonly windowId: string;
-  readonly appId?: StudioAppId;
+  readonly appId?: StudioPaneId;
   readonly workspaceRoot?: string | null;
 }): string {
   const params = new URLSearchParams({ environmentId: input.environmentId, w: input.windowId });
@@ -51,7 +51,7 @@ export function parseStudioWindowSearch(
   return {
     environmentId,
     windowId,
-    ...(isStudioAppId(search.app) ? { app: search.app } : {}),
+    ...(isStudioPaneId(search.app) ? { app: search.app } : {}),
     ...(typeof search.cwd === "string" && search.cwd !== "" ? { cwd: search.cwd } : {}),
   };
 }
@@ -81,7 +81,7 @@ interface StudioWindowBridge {
 /** Opens a new Studio window; each call opens another, with its own app and session. */
 export function openStudioWindow(input: {
   readonly environmentId: EnvironmentId;
-  readonly appId?: StudioAppId;
+  readonly appId?: StudioPaneId;
   /** The opener thread's workspace root, so the window can save new files there. */
   readonly workspaceRoot?: string | null;
   /** The thread whose Studio opened the window; it owns the window, so its agents drive it. */

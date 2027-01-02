@@ -29,6 +29,7 @@ import * as Stream from "effect/Stream";
 
 import * as ServerConfig from "../config.ts";
 import { writeAllToFileDescriptor } from "../resourceTelemetry/DesktopTelemetryReceiver.ts";
+import * as TandemTelemetry from "../telemetry/TandemTelemetry.ts";
 import type {
   HelperActOutput,
   HelperStep,
@@ -40,8 +41,20 @@ import * as TandemLocalHearing from "./TandemLocalHearing.ts";
 
 // Decode rather than spreading helper input into spans. Unknown fields must never reach traces.
 export const audioEvent = Schema.decodeUnknownOption(TandemAudioEvent);
-export const traceAudio = (event: TandemAudioEvent) =>
-  Effect.void.pipe(
+export const traceAudio = (record: TandemTelemetry.RecordTandemEvent, event: TandemAudioEvent) =>
+  (event.event === "microphone"
+    ? record("tandem.microphone", event)
+    : event.cutOrResumed === "resumed" ||
+        event.cutOrResumed === "cut" ||
+        event.cutOrResumed === "completed"
+      ? record("tandem.playback", {
+          outcome: event.cutOrResumed,
+          reason: event.cutReason,
+          firstSoundMs: event.firstSoundMs,
+          cutLatencyMs: event.cutLatencyMs,
+        })
+      : Effect.void
+  ).pipe(
     Effect.withSpan(event.event === "microphone" ? "Tandem.microphone" : "Tandem.playback", {
       attributes: { ...event },
     }),
@@ -164,6 +177,7 @@ const pillEventOf = (event: TandemSurfaceEvent): PillEvent | undefined => {
 const cardEventOf = (event: TandemSurfaceEvent): TandemSessionHelperEvent | undefined =>
   event.event === "card-shown" ||
   event.event === "card-target" ||
+  event.event === "reader-dismissed" ||
   event.event === "clear-overlays" ||
   event.event === "ink-visibility"
     ? event
@@ -188,12 +202,13 @@ export const drawnBy = Effect.fn("TandemSurface.drawnBy")(function* (
   ears: TandemLocalHearing.Ears,
 ) {
   const scope = yield* Effect.scope;
+  const record = yield* TandemTelemetry.recorder;
   const drawing = yield* Ref.make(false);
   const ask = (op: TandemSurfaceOp) => Effect.asVoid(surface.request(op));
   yield* surface.events.pipe(
     Stream.runForEach((event) =>
       event.event === "microphone" || event.event === "audio-state"
-        ? traceAudio(event)
+        ? traceAudio(record, event)
         : Effect.void,
     ),
     Effect.forkScoped,
@@ -368,7 +383,16 @@ export const drawnBy = Effect.fn("TandemSurface.drawnBy")(function* (
       ),
     openLauncher: choose(ask({ op: "launcher" }), helper.openLauncher),
     reader: (input) =>
-      choose(ask({ op: "reader", title: input.title, text: input.text }), helper.reader(input)),
+      choose(
+        ask({
+          op: "reader",
+          cardId: input.id,
+          title: input.title,
+          text: input.text,
+          ...(input.blocks && { blocks: input.blocks, leadIn: input.leadIn ?? "" }),
+        }),
+        helper.reader(input),
+      ),
     // The live session answers on cards, so all this does there is take away a callout nobody drew.
     answer: (text) => choose(Effect.void, helper.answer(text)),
     listening: (on, sleeping = false) =>

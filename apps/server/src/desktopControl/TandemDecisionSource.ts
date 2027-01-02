@@ -1,6 +1,7 @@
 import type { TandemCallCard } from "@t3tools/contracts/tandemCall";
 import type {
   TandemAction,
+  TandemDecisionTiming,
   TandemHeard,
   TandemIntentSlip,
   TandemSessionPath,
@@ -18,9 +19,20 @@ export interface Situation {
   readonly spokenAt?: number | undefined;
 }
 
+/** What a decision cost, for the timings of the bubbles it starts. */
+export interface DecisionCost {
+  readonly source: "call" | "fallback";
+  /** When it came. */
+  readonly at: number;
+  readonly ms?: number | undefined;
+  readonly sinceSpeechMs?: number | undefined;
+  readonly timing?: TandemDecisionTiming | undefined;
+}
+
 export interface Answer {
   readonly actions: ReadonlyArray<TandemAction>;
   readonly slip?: TandemIntentSlip | undefined;
+  readonly cost?: DecisionCost | undefined;
   /** Set by the cluster call, which counts the versions of the words itself. */
   readonly from?: { readonly callId: string; readonly id: string; readonly heard: TandemHeard };
 }

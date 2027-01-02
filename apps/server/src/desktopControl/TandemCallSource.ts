@@ -16,6 +16,7 @@ import {
 import type {
   TandemBoard,
   TandemBubble,
+  TandemDecisionTiming,
   TandemListeningState,
 } from "@t3tools/contracts/tandemSession";
 import * as Clock from "effect/Clock";
@@ -34,7 +35,9 @@ import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 
 import * as ServerSettings from "../serverSettings.ts";
+import { count } from "../telemetry/eventProjection.ts";
 import * as TandemTelemetry from "../telemetry/TandemTelemetry.ts";
+import { slug } from "../telemetry/tandemEvents.ts";
 import * as TandemCallClient from "./TandemCallClient.ts";
 import type { Answer, DecisionSource, SourceEvent } from "./TandemDecisionSource.ts";
 import { orchestratorRules } from "./TandemRules.ts";
@@ -216,6 +219,19 @@ const againAfter = (reason: string, drops: number): Duration.Duration => {
         ? Duration.zero
         : Duration.min(ASK_AGAIN, Duration.seconds(2 ** Math.min(drops, 6)));
   }
+};
+
+/** Numbers and names only, whatever the cluster sends: these reach telemetry and a diagnosis. */
+const timingOf = (said: TandemDecisionTiming | undefined): TandemDecisionTiming | undefined => {
+  if (said === undefined) return undefined;
+  const whole = (ms: number | undefined) => (ms === undefined ? undefined : count(Math.round(ms)));
+  const [deMs, writerMs, source] = [whole(said.deMs), whole(said.writerMs), slug(said.source)];
+  return {
+    ...(typeof deMs === "number" ? { deMs } : {}),
+    ...(typeof writerMs === "number" ? { writerMs } : {}),
+    ...(said.fastPath === undefined ? {} : { fastPath: said.fastPath }),
+    ...(typeof source === "string" ? { source } : {}),
+  };
 };
 
 export const make = Effect.gen(function* () {
@@ -433,11 +449,23 @@ export const make = Effect.gen(function* () {
       const { waiting } = call;
       const spokenAt =
         waiting !== undefined && heard.rev >= waiting.rev ? waiting.spokenAt : undefined;
-      yield* record("tandem.decision", {
-        source: "call",
-        outcome: call.live && heard.rev > call.stoppedAt ? "decided" : "overtaken",
+      const timing = timingOf(frame.timing ?? frame.decision.timing);
+      const cost = {
+        source: "call" as const,
+        at: now,
         ms: waiting === undefined ? undefined : now - waiting.since,
         sinceSpeechMs: spokenAt === undefined ? undefined : now - spokenAt,
+        timing,
+      };
+      yield* record("tandem.decision", {
+        source: cost.source,
+        outcome: call.live && heard.rev > call.stoppedAt ? "decided" : "overtaken",
+        ms: cost.ms,
+        sinceSpeechMs: cost.sinceSpeechMs,
+        clusterDeMs: timing?.deMs,
+        clusterWriterMs: timing?.writerMs,
+        clusterFastPath: timing?.fastPath,
+        clusterSource: timing?.source,
       });
       yield* change(call.id, (before) => ({
         ...before,
@@ -446,7 +474,7 @@ export const make = Effect.gen(function* () {
             ? undefined
             : { ...before.waiting, since: now },
       }));
-      yield* Queue.offer(answers, { actions, slip, from: { callId: call.id, id, heard } });
+      yield* Queue.offer(answers, { actions, slip, cost, from: { callId: call.id, id, heard } });
     });
 
     // Judging a correction takes a moment, and the pill's other events must not wait for it.

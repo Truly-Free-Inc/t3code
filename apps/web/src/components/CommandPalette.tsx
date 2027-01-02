@@ -1,5 +1,5 @@
 import { setNotificationCenter } from "~/state/notifications";
-import { STUDIO_APPS } from "@t3tools/contracts/studio";
+import { studioPanes } from "@t3tools/contracts/studio";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 import { type MessageResolver } from "../i18n/messages";
@@ -1944,7 +1944,9 @@ function OpenCommandPaletteDialog(props: {
       shortcutCommand: "studio.open",
       run: async () => openStudioForThread(threadRef),
     });
-    for (const app of STUDIO_APPS) {
+    for (const app of studioPanes(
+      activeThreadServerConfig.environment.capabilities.voiceStudio === 1,
+    )) {
       actionItems.push({
         kind: "action",
         value: `action:open-studio-${app.id}`,

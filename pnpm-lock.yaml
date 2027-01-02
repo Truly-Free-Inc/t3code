@@ -1226,6 +1226,9 @@ importers:
       '@t3tools/issue-tracker-linear':
         specifier: workspace:*
         version: link:../../packages/issue-tracker-linear
+      '@t3tools/openui':
+        specifier: workspace:*
+        version: link:../../packages/openui
       '@t3tools/provider-acp':
         specifier: workspace:*
         version: link:../../packages/provider-acp

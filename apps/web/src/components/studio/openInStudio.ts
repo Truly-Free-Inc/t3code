@@ -23,3 +23,7 @@ export function openWorkspaceFileInStudio(input: {
   });
   return true;
 }
+
+export function openVoiceStudio(ref: ScopedThreadRef) {
+  return openStudioTab(ref, { appId: "voicestudio" });
+}

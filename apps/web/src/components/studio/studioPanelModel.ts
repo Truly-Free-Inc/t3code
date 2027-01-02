@@ -80,4 +80,5 @@ export function studioFrameStatus(input: {
 }
 
 /** Initial of an app's name, for its switcher mark. */
-export const studioAppInitial = (app: StudioApp): string => app.name.charAt(0).toUpperCase();
+export const studioAppInitial = (app: Pick<StudioApp, "name">): string =>
+  app.name.charAt(0).toUpperCase();

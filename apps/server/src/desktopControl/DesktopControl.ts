@@ -26,6 +26,7 @@ import {
   type OrchestrationV2RunStatus,
 } from "@t3tools/contracts/orchestrationV2";
 import type { PullRequestChecksState, PullRequestState } from "@t3tools/contracts/pullRequest";
+import { stripInvisible } from "@t3tools/openui/safety";
 import { INDEFINITE_SNOOZE_UNTIL } from "@t3tools/contracts/settings";
 import type {
   TandemVoiceInput,
@@ -39,6 +40,7 @@ import type {
 import {
   type TandemCard,
   TandemListeningState,
+  TandemRect,
   TandemReplyOver,
   TandemSessionHelperEvent,
 } from "@t3tools/contracts/tandemSession";
@@ -257,7 +259,14 @@ const HelperInfo = Schema.Struct({
       main: Schema.Boolean,
     }),
   ),
-  front: Schema.NullOr(Schema.Struct({ pid: Schema.Number, name: Schema.String })),
+  front: Schema.NullOr(
+    Schema.Struct({
+      pid: Schema.Number,
+      name: Schema.String,
+      /** Its topmost window, when it has one on screen. */
+      window: Schema.optional(TandemRect),
+    }),
+  ),
   pointer: GlobalPoint,
   accessibility: Schema.Boolean,
   screenRecording: Schema.Boolean,
@@ -1097,7 +1106,8 @@ export class DesktopControl extends Context.Service<
     readonly pillThread: Effect.Effect<ThreadId | undefined>;
     /** Opens the pill's composer on the Mac, for The Hub's own button. */
     readonly openLauncher: Effect.Effect<void, DesktopControlError>;
-    /** Puts a long answer in the reader card; empty text dismisses it. */
+    readonly clearCards: Effect.Effect<{ readonly cleared: true }, DesktopControlError>;
+    /** Puts an answer in the reader card; empty text dismisses it. */
     readonly show: (
       input: TandemShowInput,
       caller: Caller,
@@ -1239,10 +1249,6 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
   const platform = yield* HostProcess.Platform;
   const config = yield* ServerConfig.ServerConfig;
   const ledger = yield* TandemTaskLedger.TandemTaskLedger;
-  const ledgerOn = settings.getSettings.pipe(
-    Effect.map((current) => current.tandemTaskLedgerEnabled),
-    Effect.orElseSucceed(() => false),
-  );
   const permissionHolder =
     config.mode === "desktop"
       ? INSTALL_IDENTITY.productName
@@ -1859,7 +1865,8 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
     input: TandemShowInput,
     caller: Caller,
   ) {
-    if (!(yield* ledgerOn)) {
+    const current = yield* settings.getSettings.pipe(Effect.orElseSucceed(() => null));
+    if (!current?.tandemTaskLedgerEnabled) {
       return yield* unavailable(
         "The reader card is turned off with the Tandem task ledger. Ask the user to turn it on in The Hub's Settings → Tandem, or give the answer as your reply.",
       );
@@ -1870,7 +1877,7 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
       );
     }
     const dismiss = input.text.trim() === "";
-    const heading = input.title.trim();
+    const heading = stripInvisible(input.title).trim();
     if (!dismiss && heading === "") {
       return yield* unavailable(
         "The reader card needs a title. Call tandem_show_answer again with a short, non-empty title.",
@@ -1882,10 +1889,21 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
       (input.idempotencyKey === undefined
         ? `answer-${yield* Clock.currentTimeMillis}`
         : `answer-${input.idempotencyKey}`);
-    const reader = { id, title: heading, text: dismiss ? "" : input.text };
+    // Keep lang-core off startup and the ordinary text path.
+    const answer = /openui/i.test(input.text)
+      ? (yield* Effect.promise(() => import("@t3tools/openui/reader"))).openUiReaderAnswer(
+          input.text,
+          current.openUiEnabled,
+          heading,
+        )
+      : { text: dismiss ? "" : input.text };
+    const reader = { id, title: heading, ...answer };
     const cards = yield* cardsNow;
-    yield* cards === undefined ? helper.reader(reader) : cards.reader(reader, caller.threadId);
-    return { shown: !dismiss, id };
+    const cardId =
+      cards === undefined
+        ? yield* helper.reader(reader).pipe(Effect.as(id))
+        : yield* cards.reader(reader, caller.threadId);
+    return { shown: !dismiss, id: cardId };
   }, TandemTaskLedger.logged("tandem_show_answer"));
 
   const generationOf = Effect.fn("DesktopControl.generationOf")(function* (caller: Caller) {
@@ -2168,20 +2186,49 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
       (d) => p.x >= d.x && p.y >= d.y && p.x < d.x + d.width && p.y < d.y + d.height,
     );
 
-  const pickDisplay = (info: HelperInfo, index: number | undefined) => {
+  /** The display that shows most of the front app's window; -1 when none does. */
+  const frontDisplayOf = ({ displays, front }: HelperInfo) => {
+    const window = front?.window;
+    if (window === undefined) return -1;
+    const shown = displays.map(
+      (d) =>
+        Math.max(0, Math.min(d.x + d.width, window.x + window.width) - Math.max(d.x, window.x)) *
+        Math.max(0, Math.min(d.y + d.height, window.y + window.height) - Math.max(d.y, window.y)),
+    );
+    const most = Math.max(...shown);
+    return most > 0 ? shown.indexOf(most) : -1;
+  };
+
+  /** Where the user works: the front window's display first, as the pointer often stays by the pill. */
+  const workingDisplayOf = (info: HelperInfo) => {
+    const front = frontDisplayOf(info);
+    return front === -1 ? displayOf(info.displays, info.pointer) : front;
+  };
+
+  /** The display of each bubble's first screenshot, which it means until it names one itself. */
+  const firstDisplays = yield* Ref.make<ReadonlyMap<ThreadId, number>>(new Map());
+
+  const pickDisplay = Effect.fnUntraced(function* (
+    info: HelperInfo,
+    index: number | undefined,
+    threadId: ThreadId | undefined,
+  ) {
+    const first =
+      threadId === undefined ? undefined : (yield* Ref.get(firstDisplays)).get(threadId);
+    if (threadId !== undefined && first !== undefined && index !== undefined) {
+      yield* Ref.update(
+        firstDisplays,
+        (all) => new Map([...all].filter(([thread]) => thread !== threadId)),
+      );
+    }
+    const firstIndex = info.displays.findIndex(({ id }) => id === first);
     const resolved =
-      index ??
-      (() => {
-        const underPointer = displayOf(info.displays, info.pointer);
-        return underPointer === -1 ? 0 : underPointer;
-      })();
+      index ?? Math.max(0, firstIndex === -1 ? displayOf(info.displays, info.pointer) : firstIndex);
     const chosen = info.displays[resolved];
     return chosen === undefined
-      ? Effect.fail(
-          unavailable(`No display ${index}. There are ${info.displays.length}, from 0 (main).`),
-        )
-      : Effect.succeed({ index: resolved, display: chosen });
-  };
+      ? yield* unavailable(`No display ${index}. There are ${info.displays.length}, from 0 (main).`)
+      : { index: resolved, display: chosen };
+  });
 
   // Marks are stored in global points; the agent reads them in the pixels of the display they're on.
   const inkInPixels = (info: HelperInfo): ReadonlyArray<DesktopInk> =>
@@ -2334,14 +2381,13 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
   });
 
   // An open pill means a request about the screen is coming: frames start now, of the display
-  // the pointer is on, so the agent's first look and the click finder's first read are ready.
+  // the user works on, so the agent's first look and the click finder's first read are ready.
   const watchScreen = Effect.fn("DesktopControl.watchScreen")(function* () {
     yield* Ref.set(pillOpen, true);
     const info = yield* ready;
     // It can have closed while the helper was busy.
     if (!info.screenRecording || !(yield* Ref.get(pillOpen))) return;
-    const index = displayOf(info.displays, info.pointer);
-    const display = info.displays[index === -1 ? 0 : index];
+    const display = info.displays[Math.max(0, workingDisplayOf(info))];
     if (display === undefined) return;
     yield* Ref.set(streamed, display);
     yield* shoot(display, true);
@@ -2408,6 +2454,13 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
   const sessionPill = yield* TandemSessionPill.make({
     show,
     screen: helper.info.pipe(
+      // Read as each utterance begins: the frames follow the user, so a bubble's first is ready.
+      Effect.tap((info) =>
+        Ref.update(
+          streamed,
+          (display) => display && (info.displays[workingDisplayOf(info)] ?? display),
+        ),
+      ),
       Effect.map(({ front }) => (front === null ? undefined : `Front app: ${front.name}`)),
       Effect.orElseSucceed(() => undefined),
     ),
@@ -2679,7 +2732,12 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
           yield* turn.look;
           const seen = yield* ready;
           if (!seen.screenRecording) return yield* noScreenRecording();
-          const picked = yield* pickDisplay(seen, input.display);
+          const working = mode === "bubble" ? seen.displays[workingDisplayOf(seen)] : undefined;
+          if (caller.threadId !== undefined && working !== undefined) {
+            const { threadId } = caller;
+            yield* Ref.update(firstDisplays, (all) => bounded(all, threadId, working.id));
+          }
+          const picked = yield* pickDisplay(seen, input.display, caller.threadId);
           yield* touch(picked.display);
           const others =
             mode === "observe" && seen.displays.length > 1
@@ -2724,6 +2782,7 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
     const px = (info.pointer.x - display.x) * size.scale;
     const py = (info.pointer.y - display.y) * size.scale;
     const onDisplay = px >= 0 && py >= 0 && px < size.width && py < size.height;
+    const frontDisplay = frontDisplayOf(info);
     return {
       ...(yield* rulesFor(caller)),
       display: displayIndex,
@@ -2733,6 +2792,7 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
         width: imageSize(d).width,
         height: imageSize(d).height,
         main: d.main,
+        ...(index === frontDisplay ? { frontWindow: true } : {}),
       })),
       frontApp: info.front?.name ?? null,
       pointer: onDisplay ? { x: Math.floor(px), y: Math.floor(py) } : null,
@@ -2763,7 +2823,11 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
     const stops = yield* admit(caller);
     const generation = yield* generationOf(caller);
     const info = yield* ready;
-    const { display, index: displayIndex } = yield* pickDisplay(info, input.display);
+    const { display, index: displayIndex } = yield* pickDisplay(
+      info,
+      input.display,
+      caller.threadId,
+    );
     const size = imageSize(display);
     const parsed = parseCommands(input.commands, size);
     if (!parsed.ok) {
@@ -3221,6 +3285,10 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
     /** The user hears or can read it now, so a yes from here on can answer it. */
     const told = (aloud: boolean) =>
       Effect.andThen(mentioned(aloud), ofBubble ? Effect.void : report);
+    const timed = ({ firstSoundMs }: SaidAloud) =>
+      caller.threadId === undefined || firstSoundMs === undefined
+        ? Effect.void
+        : (bubbleSession?.bubbleSpoke?.(caller.threadId, firstSoundMs) ?? Effect.void);
     const deliver = Effect.gen(function* () {
       // The callout or bubble shows the whole reply, like Skydive's card: sized to the words, never cut.
       const cards = yield* cardsNow;
@@ -3253,6 +3321,7 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
           onCard: enabled,
           told: shown ? mentioned : told,
         });
+        yield* Effect.forkIn(Effect.flatMap(turn.outcome, timed), layerScope);
         yield* helper.answer("");
         // A turn doesn't wait for its reply to be said, which can take as long as those before it.
         if (!turn.waits) spoken = (yield* turn.outcome).spoken;
@@ -3266,7 +3335,11 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
         if (muted) spoken = false;
         else if (call !== null) yield* helper.liveResult(call.callId, call.summary);
         else if (liveTalking) yield* helper.speak(text);
-        else spoken = (yield* replyVoice.say(text, input.aloud === true)).spoken;
+        else {
+          const said = yield* replyVoice.say(text, input.aloud === true);
+          yield* timed(said);
+          spoken = said.spoken;
+        }
         if (!pill && !spoken) yield* helper.answer(text);
         yield* told(spoken);
       }
@@ -3419,6 +3492,12 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
     pillThread: Ref.get(pillThread),
     openLauncher,
     show: showAnswer,
+    clearCards: Effect.gen(function* () {
+      const cards = yield* cardsNow;
+      if (cards === undefined) return yield* unavailable("No live Tandem session is open.");
+      yield* cards.clearDismissible();
+      return { cleared: true } as const;
+    }),
     pingPill,
   });
 });
@@ -3688,7 +3767,8 @@ const makeMacHelper = Effect.fn("MacHelper.make")(function* () {
                                       : isMicrophoneReport(value)
                                         ? Option.match(TandemSurface.audioEvent(value), {
                                             onNone: () => Effect.void,
-                                            onSome: TandemSurface.traceAudio,
+                                            onSome: (event) =>
+                                              TandemSurface.traceAudio(record, event),
                                           })
                                         : Queue.offer(replies, Option.some(value)),
       ),

@@ -17,6 +17,13 @@ const STUDIO_APP_IDS = [
 export const StudioAppId = Schema.Literals(STUDIO_APP_IDS);
 export type StudioAppId = typeof StudioAppId.Type;
 
+// Only Craft IDs cross the install, iframe and automation boundaries.
+export type StudioPaneId = StudioAppId | "voicestudio";
+const VOICE_STUDIO_APP = {
+  id: "voicestudio",
+  name: "Voice Studio",
+  summary: "Speech, audio cleanup, dialogue and dubbing",
+} as const;
 export interface StudioApp {
   readonly id: StudioAppId;
   readonly name: string;
@@ -486,3 +493,10 @@ export const StudioFigcraftSessionResult = Schema.Union([
   StudioFigcraftSessionUnbound,
 ]);
 export type StudioFigcraftSessionResult = typeof StudioFigcraftSessionResult.Type;
+
+export const studioPanes = (voice: boolean) =>
+  voice ? [...STUDIO_APPS, VOICE_STUDIO_APP] : STUDIO_APPS;
+export const studioPane = (id: StudioPaneId) =>
+  id === "voicestudio" ? VOICE_STUDIO_APP : studioApp(id);
+export const isStudioPaneId = (value: unknown): value is StudioPaneId =>
+  value === "voicestudio" || isStudioAppId(value);

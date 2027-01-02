@@ -27,7 +27,7 @@ import * as TandemApprovals from "./TandemApprovals.ts";
 import * as TandemBubbles from "./TandemBubbles.ts";
 import * as TandemCallClient from "./TandemCallClient.ts";
 import * as TandemCallSource from "./TandemCallSource.ts";
-import type { Answer, SourceEvent } from "./TandemDecisionSource.ts";
+import type { Answer, DecisionCost, SourceEvent } from "./TandemDecisionSource.ts";
 import * as TandemFallbackSource from "./TandemFallbackSource.ts";
 import * as TandemQueue from "./TandemQueue.ts";
 import * as TandemReplyTurns from "./TandemReplyTurns.ts";
@@ -60,6 +60,7 @@ const makeSession = Effect.gen(function* () {
   const reads = yield* Queue.unbounded<string>();
   const news = yield* Queue.unbounded<string>();
   const launched = yield* Queue.unbounded<string>();
+  const costs: Array<DecisionCost | undefined> = [];
   const sent = yield* Queue.unbounded<string>();
   const judged = yield* Queue.unbounded<string>();
   const threadEvents = yield* Queue.unbounded<TandemBubbles.BubbleEvent>();
@@ -81,8 +82,11 @@ const makeSession = Effect.gen(function* () {
           acted: () => Effect.void,
           promote: () => Effect.void,
           isBubble: () => Effect.succeed(true),
-          launch: ({ goal }) =>
-            Queue.offer(launched, goal).pipe(Effect.as(ThreadId.make(`thread:${goal}`))),
+          launch: ({ goal, cost }) =>
+            Queue.offer(launched, goal).pipe(
+              Effect.andThen(Effect.sync(() => void costs.push(cost))),
+              Effect.as(ThreadId.make(`thread:${goal}`)),
+            ),
           send: ({ text }) => Queue.offer(sent, text).pipe(Effect.asVoid),
           interrupt: () => Effect.succeed({ known: true, cancel: Effect.void }),
           end: () => Effect.void,
@@ -174,6 +178,7 @@ const makeSession = Effect.gen(function* () {
     reads,
     news,
     launched,
+    costs,
     sent,
     judged,
     threadEvents,
@@ -3106,6 +3111,47 @@ it("mentions problem reports in the live rules only while they are on", () => {
     assert.lengthOf(rules(true).split(TandemRules.REPORTS_ARE_FOR_TANDEM), 2);
     assert.strictEqual(rules(true).replace(TandemRules.REPORTS_ARE_FOR_TANDEM, ""), rules(false));
   }
+});
+
+it.effect("keeps what the cluster spent on a decision, for the bubbles it starts", () => {
+  const events: Parameters<typeof TandemTelemetry.layerTest>[0] = [];
+  return Effect.gen(function* () {
+    const { frame, joins, hears, launched, costs } = yield* makeSession;
+    yield* joins("c1");
+    yield* hears("c1", 1, "open the dashboard", { quietMs: 300 });
+    yield* TestClock.adjust("200 millis");
+    const decision = (rev: number, goal: string) => ({
+      id: `d${rev}`,
+      heard: { rev, settled: 0, tentative: true, audioMs: rev * 100 },
+      actions: [start(goal)],
+    });
+    yield* frame("c1", {
+      type: "decision",
+      decision: decision(1, "Open the dashboard"),
+      timing: { deMs: 41.6, writerMs: 120, fastPath: true, source: "writer" },
+    });
+    assert.strictEqual(yield* Queue.take(launched), "Open the dashboard");
+    yield* hears("c1", 2, "and text Alex", { utterance: 2 });
+    // Only a name fits where a name belongs.
+    yield* frame("c1", {
+      type: "decision",
+      decision: decision(2, "Text Alex"),
+      timing: { source: "text Alex the launch is off" },
+    });
+    assert.strictEqual(yield* Queue.take(launched), "Text Alex");
+    yield* Effect.yieldNow;
+    const timing = { deMs: 42, writerMs: 120, fastPath: true, source: "writer" };
+    assert.deepInclude(costs[0], { source: "call", ms: 200, sinceSpeechMs: 500, timing });
+    assert.deepStrictEqual(costs[1]?.timing, {});
+    const decided = events.filter(({ event }) => event === "tandem.decision");
+    assert.deepInclude(decided[0]?.properties, {
+      clusterDeMs: 42,
+      clusterWriterMs: 120,
+      clusterFastPath: true,
+      clusterSource: "writer",
+    });
+    assert.notInclude(JSON.stringify(events), "Alex");
+  }).pipe(Effect.scoped, Effect.provide(TandemTelemetry.layerTest(events)));
 });
 
 it.effect("records a call from being asked for to its end, and how fast it decided", () => {

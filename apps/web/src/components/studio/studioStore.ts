@@ -1,5 +1,5 @@
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
-import { isStudioAppId, STUDIO_APPS, type StudioAppId } from "@t3tools/contracts/studio";
+import { isStudioPaneId, STUDIO_APPS, type StudioPaneId } from "@t3tools/contracts/studio";
 import { type ScopedThreadRef } from "@t3tools/contracts/environment";
 import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
@@ -14,7 +14,7 @@ export interface StudioDocument {
 }
 
 export interface StudioSession {
-  readonly appId: StudioAppId;
+  readonly appId: StudioPaneId;
   readonly document: StudioDocument | null;
   /** Bumped by `openDocument`, so the panel loads the same file again when asked twice. */
   readonly openRequestId: number;
@@ -53,17 +53,19 @@ const DEFAULT_SESSION: StudioSession = {
 
 interface StudioStore {
   readonly sessions: Readonly<Record<string, StudioSession>>;
-  readonly selectApp: (scope: string, appId: StudioAppId) => void;
-  readonly openDocument: (scope: string, appId: StudioAppId, document: StudioDocument) => void;
+  readonly selectApp: (scope: string, appId: StudioPaneId) => void;
+  readonly openDocument: (scope: string, appId: StudioPaneId, document: StudioDocument) => void;
   readonly clearDocument: (scope: string) => void;
   /** Points the session at a file the app already shows (after Save As), without reopening it. */
   readonly setDocument: (scope: string, document: StudioDocument) => void;
 }
 
+const VOICE_SESSION: StudioSession = { ...DEFAULT_SESSION, appId: "voicestudio" };
 export const studioSession = (
   sessions: Readonly<Record<string, StudioSession>>,
   scope: string,
-): StudioSession => sessions[scope] ?? DEFAULT_SESSION;
+): StudioSession =>
+  sessions[scope] ?? (scope.includes("::studio:voice:") ? VOICE_SESSION : DEFAULT_SESSION);
 
 /** The surface id in a Studio tab's scope; null for the Studio window's. */
 export function studioTabSurfaceId(scope: string): `studio:${string}` | null {
@@ -78,10 +80,10 @@ export function studioTabSurfaceId(scope: string): `studio:${string}` | null {
 export function studioTabAppId(
   sessions: Readonly<Record<string, StudioSession>>,
   surfaceId: string,
-): StudioAppId {
+): StudioPaneId {
   const suffix = `${TAB_SCOPE_SEPARATOR}${surfaceId}`;
   const scope = Object.keys(sessions).find((key) => key.endsWith(suffix));
-  return studioSession(sessions, scope ?? "").appId;
+  return studioSession(sessions, scope ?? "::" + surfaceId).appId;
 }
 
 export const useStudioStore = create<StudioStore>()(
@@ -140,11 +142,11 @@ export const useStudioStore = create<StudioStore>()(
         const sessions: Record<string, StudioSession> = {};
         for (const [scope, value] of Object.entries(saved)) {
           const appId = (value as { readonly appId?: unknown } | null)?.appId;
-          if (!isStudioAppId(appId)) continue;
+          if (!isStudioPaneId(appId)) continue;
           // Before multi-tab a thread had one session, under its bare key; the right-panel
           // migration gives that thread's tab the id `studio:<thread key>`.
           const tabScope =
-            scope === STUDIO_WINDOW_SCOPE || scope.includes(TAB_SCOPE_SEPARATOR)
+            isStudioWindowScope(scope) || scope.includes(TAB_SCOPE_SEPARATOR)
               ? scope
               : `${scope}${TAB_SCOPE_SEPARATOR}studio:${scope}`;
           sessions[tabScope] = { ...DEFAULT_SESSION, appId };

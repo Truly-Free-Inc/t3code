@@ -63,6 +63,14 @@ const openSource = Effect.gen(function* () {
   return { source, chats, questions, decisions };
 });
 
+/** Asked when the test clock starts, and answered after this long. */
+const costOf = (ms: number) => ({
+  source: "fallback" as const,
+  at: ms,
+  ms,
+  sinceSpeechMs: undefined,
+});
+
 it.effect("shows the fallback current card ids and accepts clear_cards", () =>
   Effect.gen(function* () {
     const { source, questions, decisions } = yield* openSource;
@@ -71,7 +79,7 @@ it.effect("shows the fallback current card ids and accepts clear_cards", () =>
     assert.include(prompt, '[cards] [{"id":"notice","kind":"notice","text":"Saved"}]');
     const decision: Answer = { actions: [{ kind: "clear_cards", cardIds: ["notice"] }] };
     yield* Deferred.succeed(answer, JSON.stringify(decision));
-    assert.deepStrictEqual(yield* Queue.take(decisions), decision);
+    assert.deepStrictEqual(yield* Queue.take(decisions), { ...decision, cost: costOf(0) });
   }).pipe(Effect.scoped),
 );
 
@@ -85,7 +93,10 @@ it.effect("cuts off an answer when a correction arrives, and decides on the next
     yield* TestClock.adjust("1 second");
     const second = yield* Queue.take(questions);
     yield* Deferred.succeed(second.answer, 'Sure: {"actions":[{"kind":"ignore"}]}');
-    assert.deepStrictEqual(yield* Queue.take(decisions), { actions: [{ kind: "ignore" }] });
+    assert.deepStrictEqual(yield* Queue.take(decisions), {
+      actions: [{ kind: "ignore" }],
+      cost: costOf(1000),
+    });
   }).pipe(Effect.scoped),
 );
 
@@ -182,6 +193,7 @@ it.effect("reads an answer that says it has no slip", () =>
     yield* Deferred.succeed((yield* Queue.take(questions)).answer, answer);
     assert.deepStrictEqual(yield* Queue.take(decisions), {
       actions: [{ kind: "start", goal: "Open Mail" }],
+      cost: costOf(0),
     });
   }).pipe(Effect.scoped),
 );

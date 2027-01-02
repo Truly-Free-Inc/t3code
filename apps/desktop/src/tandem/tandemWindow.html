@@ -100,7 +100,11 @@
         box-shadow: inset 0 0 0 0.5px rgb(0 0 0 / 0.2);
       }
       .mark > .logo.faded {
-        opacity: 0.45;
+        background: var(--quiet);
+        box-shadow: inset 0 0 0 1px light-dark(rgb(0 0 0 / 0.16), rgb(255 255 255 / 0.16));
+      }
+      .mark > .logo.faded path {
+        fill: light-dark(rgb(0 0 0 / 0.82), rgb(255 255 255 / 0.82));
       }
       .mark > .moon {
         display: grid;
@@ -247,15 +251,15 @@
         flex: none;
         align-items: center;
         gap: 6px;
-        height: 40px;
-        padding: 0 8px 0 16px;
+        height: 34px;
+        padding: 0 8px 0 12px;
         -webkit-app-region: drag;
       }
       #reader h1 {
         flex: 1;
         min-width: 0;
         overflow: hidden;
-        font-size: 14px;
+        font-size: 13px;
         font-weight: 700;
         text-overflow: ellipsis;
         white-space: nowrap;
@@ -272,19 +276,210 @@
         flex: 1;
         min-height: 0;
         overflow-y: auto;
-        padding: 0 16px;
+        padding: 0 12px;
         scrollbar-width: thin;
         scrollbar-color: var(--hairline) transparent;
       }
-      #reader p {
-        padding-bottom: 16px;
-        font-size: 14px;
+      #reader .answer {
+        padding-bottom: 12px;
+        font-size: 13px;
         font-weight: 400;
-        line-height: 1.4;
+        line-height: 1.35;
         white-space: pre-wrap;
         overflow-wrap: anywhere;
         user-select: text;
         cursor: text;
+      }
+      #reader .rich {
+        font-variant-numeric: tabular-nums;
+        cursor: auto;
+        line-height: 1.25;
+        --success: light-dark(#127144, #67de9a);
+        --danger: light-dark(#bd2836, #ff8882);
+        --warning: light-dark(#985410, #ffbc62);
+        &,
+        [data-kind="Card"],
+        [data-kind="Tab"] {
+          display: grid;
+          grid-template-columns: minmax(0, 1fr);
+          gap: 7px;
+        }
+        section {
+          min-width: 0;
+          --tone: var(--text);
+        }
+        small,
+        th {
+          color: var(--muted);
+          font-size: 11px;
+          font-weight: 500;
+        }
+        strong {
+          font-weight: 600;
+        }
+        ul,
+        ol {
+          padding-inline-start: 20px;
+        }
+        li + li {
+          margin-top: 3px;
+        }
+        [data-tone="muted"] {
+          --tone: var(--muted);
+        }
+        [data-tone="strong"] {
+          font-weight: 600;
+        }
+        [data-tone="success"],
+        [data-tone="done"] {
+          --tone: var(--success);
+        }
+        [data-tone="warning"] {
+          --tone: var(--warning);
+        }
+        [data-tone="danger"],
+        [data-tone="failed"] {
+          --tone: var(--danger);
+        }
+        [data-tone="info"],
+        [data-tone="active"] {
+          --tone: var(--blue);
+        }
+        [data-kind="Facts"] {
+          display: grid;
+          grid-template-columns: repeat(auto-fit, minmax(104px, 1fr));
+          gap: 6px;
+        }
+        [data-kind="Fact"],
+        [data-kind="Code"],
+        [data-kind="Callout"] {
+          display: grid;
+          gap: 2px;
+          border-radius: 9px;
+          background: var(--quiet);
+          padding: 6px 9px;
+        }
+        [data-kind="Fact"] strong {
+          color: var(--tone);
+          font-size: 16px;
+        }
+        [data-kind="Code"] code {
+          white-space: pre-wrap;
+          font-size: 12px;
+        }
+        [data-kind="Callout"] {
+          background: color-mix(in srgb, var(--tone) 9%, transparent);
+        }
+        [data-kind="Callout"] strong,
+        [data-kind="Text"] {
+          color: var(--tone);
+        }
+        [data-kind="Table"],
+        nav {
+          overflow-x: auto;
+          scrollbar-width: thin;
+        }
+        table {
+          width: 100%;
+          border-collapse: collapse;
+          font-size: 12px;
+          white-space: pre;
+          overflow-wrap: normal;
+        }
+        th,
+        td {
+          text-align: right;
+          padding: 2px 0 2px 14px;
+        }
+        th {
+          padding-top: 0;
+          padding-bottom: 4px;
+          border-bottom: 1px solid var(--hairline);
+        }
+        :is(th, td):first-child {
+          padding-left: 0;
+          text-align: left;
+        }
+        [data-kind="Steps"] {
+          display: grid;
+          gap: 4px;
+        }
+        progress {
+          width: 100%;
+          height: 5px;
+          accent-color: var(--blue);
+        }
+        [data-kind="Step"],
+        [data-kind="Chart"] > div,
+        [data-kind="Field"],
+        nav {
+          display: flex;
+          align-items: baseline;
+          gap: 6px;
+        }
+        [data-kind="Step"] span:first-child {
+          color: var(--tone);
+          font-weight: 700;
+          width: 14px;
+          text-align: center;
+        }
+        [data-kind="Step"] span:last-child,
+        [data-kind="Field"] span {
+          color: var(--muted);
+        }
+        [data-kind="Chart"] > div {
+          font-size: 12px;
+        }
+        [data-kind="Chart"] > div strong,
+        [data-kind="Field"] span {
+          margin-left: auto;
+        }
+        [data-kind="Chart"] svg {
+          width: 100%;
+          margin: 3px 0;
+        }
+        footer {
+          display: flex;
+          text-align: center;
+          font-size: 10px;
+          color: var(--muted);
+        }
+        footer span {
+          flex: 1;
+        }
+        summary,
+        button {
+          cursor: pointer;
+          font-weight: 500;
+        }
+        summary {
+          border-top: 1px solid var(--hairline);
+          padding: 6px 0;
+        }
+        button,
+        [data-kind="Button"] span {
+          display: inline-flex;
+          gap: 5px;
+          padding: 4px 9px;
+          border-radius: 12px;
+          background: var(--quiet);
+          max-width: 100%;
+        }
+        [data-kind="Button"] button {
+          color: var(--blue);
+          flex-wrap: wrap;
+        }
+        nav {
+          margin-bottom: 6px;
+        }
+        nav button {
+          white-space: nowrap;
+          background: none;
+        }
+        nav button[aria-pressed="true"],
+        button:hover {
+          background: var(--quiet);
+        }
       }
     </style>
   </head>
@@ -389,7 +584,7 @@
           </svg>
         </button>
       </header>
-      <article><p></p></article>
+      <article><div class="answer"></div></article>
     </div>
   </body>
 </html>

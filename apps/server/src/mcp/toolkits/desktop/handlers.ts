@@ -74,6 +74,9 @@ export const layerAct = McpToolAccess.toLayer(DesktopActToolkit, {
       return yield* (yield* DesktopControl.DesktopControl).speakReply(input, from);
     }),
   ),
+  tandem_clear_cards: McpToolAccess.actsAsCaller(() =>
+    Effect.flatMap(DesktopControl.DesktopControl, (desktop) => desktop.clearCards),
+  ),
   tandem_listening: McpToolAccess.actsAsCaller(({ on, sleeping }) =>
     Effect.gen(function* () {
       const from = yield* caller;

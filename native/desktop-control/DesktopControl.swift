@@ -75,7 +75,7 @@ func pointerLocation() -> CGPoint { CGEvent(source: nil)?.location ?? .zero }
 func activeDisplay() -> Display {
   let all = displays()
   if let index = workingDisplayIndex(
-    focused: frontWindowCenter(), pointer: pointer.userLocation, in: all.map(\.bounds))
+    focused: frontWindow().map { CGPoint(x: $0.midX, y: $0.midY) }, pointer: pointer.userLocation, in: all.map(\.bounds))
   {
     return all[index]
   }
@@ -83,8 +83,8 @@ func activeDisplay() -> Display {
   return Display(id: main, bounds: CGDisplayBounds(main), main: true)
 }
 
-/// Centre of the frontmost app's topmost ordinary (layer 0) window.
-private func frontWindowCenter() -> CGPoint? {
+/// The frontmost app's topmost ordinary (layer 0) window.
+private func frontWindow() -> CGRect? {
   guard let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier,
     let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
       as? [[String: Any]]
@@ -95,7 +95,7 @@ private func frontWindowCenter() -> CGPoint? {
       let dictionary = window[kCGWindowBounds as String] as? NSDictionary,
       let bounds = CGRect(dictionaryRepresentation: dictionary)
     else { continue }
-    return CGPoint(x: bounds.midX, y: bounds.midY)
+    return bounds
   }
   return nil
 }
@@ -353,6 +353,9 @@ func status(for step: [String: Any]) -> String {
 func info() -> [String: Any] {
   let front = NSWorkspace.shared.frontmostApplication
   let p = pointer.isHeld ? pointer.agentLocation : pointerLocation()
+  let window = frontWindow().map {
+    ["x": $0.minX, "y": $0.minY, "width": $0.width, "height": $0.height] as [String: Any]
+  }
   let answer: [String: Any] = [
     "displays": displays().map {
       [
@@ -360,7 +363,10 @@ func info() -> [String: Any] {
         "width": $0.bounds.width, "height": $0.bounds.height, "main": $0.main,
       ] as [String: Any]
     },
-    "front": front.map { ["pid": $0.processIdentifier, "name": $0.localizedName ?? ""] as [String: Any] } as Any,
+    "front": front.map {
+      (["pid": $0.processIdentifier, "name": $0.localizedName ?? ""] as [String: Any])
+        .merging(window.map { ["window": $0] } ?? [:]) { a, _ in a }
+    } as Any,
     "pointer": ["x": p.x, "y": p.y],
     "accessibility": AXIsProcessTrusted(),
     "screenRecording": CGPreflightScreenCaptureAccess(),
@@ -439,22 +445,33 @@ func run(step: [String: Any]) throws -> [String: Any] {
       try pause(step["seconds"] as? Double ?? 0)
     }
   case "ink":
-    notePosted()
     let points = (step["points"] as? [Any] ?? []).compactMap(point)
+    guard Mark.hasEnoughPoints(points, for: step["shape"] as? String ?? "") else {
+      return ["status": "failed", "detail": "bad-step"]
+    }
+    notePosted()
     let windows = listedWindows()
     let mark = onMain { inkEngine.add(step, points: points, windows: windows) }
     var result = done(mark.id)
     if let window = mark.anchor?.window { result["windowId"] = Int(window.id) }
     return result
   case "raster":
-    notePosted()
     let points = (step["points"] as? [Any] ?? []).compactMap(point)
     if step["tool"] as? String == "selection" {
       let action = step["action"] as? String ?? ""
+      // Copy and cut can reuse the current lasso. Paste defaults to the copied origin.
+      guard action == "paste" || points.count >= 3 || (points.isEmpty && (action == "copy" || action == "cut")) else {
+        return ["status": "failed", "detail": "bad-step"]
+      }
+      notePosted()
       if let failure = onMain({ inkEngine.select(action, points: points) }) {
         return ["status": "failed", "detail": failure]
       }
     } else {
+      guard !points.isEmpty || step["phase"] as? String == "up" else {
+        return ["status": "failed", "detail": "bad-step"]
+      }
+      notePosted()
       onMain { inkEngine.addRaster(step, points: points) }
     }
   case "hold":
@@ -653,7 +670,10 @@ func handle(_ line: RequestLines.Line) async {
     let title = request["title"] as? String ?? ""
     let text = request["text"] as? String ?? ""
     let anchor = CardAnchor(request["anchor"])
-    onMain { readerPanel.show(title: title, text: text, anchor: anchor) }
+    let cardId = request["card"] as? String ?? "reader"
+    let blocks = ReaderBlock.decode(request["blocks"])
+    let leadIn = request["leadIn"] as? String ?? ""
+    onMain { readerPanel.show(title: title, text: text, anchor: anchor, id: cardId, leadIn: leadIn, blocks: blocks) }
     answer([:])
   case "card":
     guard let card = request["card"] as? [String: Any], let cardId = card["id"] as? String,

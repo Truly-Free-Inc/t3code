@@ -7,6 +7,7 @@ import {
   DesktopControlUnavailableError,
   type DesktopObserveResult,
 } from "@t3tools/contracts/desktopControl";
+import type { TandemCallCard } from "@t3tools/contracts/tandemCall";
 import type {
   TandemAction,
   TandemBoard,
@@ -41,7 +42,13 @@ import * as TandemBubbles from "./TandemBubbles.ts";
 import * as TandemCallSource from "./TandemCallSource.ts";
 import type { SessionCards } from "./TandemCards.ts";
 import * as TandemConflict from "./TandemConflict.ts";
-import type { Answer, DecisionSource, Situation, SourceEvent } from "./TandemDecisionSource.ts";
+import type {
+  Answer,
+  DecisionCost,
+  DecisionSource,
+  Situation,
+  SourceEvent,
+} from "./TandemDecisionSource.ts";
 import * as TandemHandover from "./TandemHandover.ts";
 import * as TandemObserver from "./TandemObserver.ts";
 import * as TandemQueue from "./TandemQueue.ts";
@@ -113,6 +120,15 @@ export class TandemSession extends Context.Service<
     ) => Effect.Effect<void>;
     readonly attachBubbleLook?: (look: BubbleLook) => Effect.Effect<void, never, Scope.Scope>;
     readonly bubbleActed?: (threadId: ThreadId) => Effect.Effect<void>;
+    /** A bubble's reply reached the speaker, this long after it asked for it. */
+    readonly bubbleSpoke?: (threadId: ThreadId, firstSoundMs: number) => Effect.Effect<void>;
+    /** What a diagnosis needs besides the board. Cards come without their text. */
+    readonly vitals?: Effect.Effect<{
+      readonly callId: string | undefined;
+      readonly cards: ReadonlyArray<Omit<TandemCallCard, "text">>;
+      readonly standbyReady: boolean;
+      readonly launches: ReadonlyArray<TandemBubbles.BubbleLaunch>;
+    }>;
     /** Desktop control attaches the helper's cards after the session starts. */
     readonly attachCards?: (cards: SessionCards) => Effect.Effect<void, never, Scope.Scope>;
     readonly joined?: (thread: TandemThreadPath.PillThread) => Effect.Effect<void>;
@@ -370,6 +386,9 @@ export const make = Effect.gen(function* () {
     return turns.known;
   });
 
+  /** What the decision being carried out cost, for the bubbles it starts. */
+  const deciding = yield* Ref.make<DecisionCost | undefined>(undefined);
+
   const perform = Effect.fn("TandemSession.perform")(function* (
     effect: TandemBoardLogic.SessionEffect,
     finished: boolean,
@@ -380,6 +399,8 @@ export const make = Effect.gen(function* () {
         // Forked, so the next decision never waits for a thread to start.
         yield* bubbles
           .launch({
+            bubbleId: effect.bubbleId,
+            cost: yield* Ref.get(deciding),
             goal: effect.goal,
             look: yield* Ref.get(bubbleLook),
             screen: yield* screenLine.readFor((yield* Ref.get(speech)).id),
@@ -677,8 +698,11 @@ export const make = Effect.gen(function* () {
   });
 
   const duplicateLaunch = launchTracker();
+  const oneDecision = <A, E, R>(run: Effect.Effect<A, E, R>) =>
+    run.pipe(Effect.ensuring(Ref.set(deciding, undefined)), lock.withPermits(1));
   const decide = Effect.fn("TandemSession.decide")(function* (input: Answer) {
     const { from } = input;
+    yield* Ref.set(deciding, input.cost);
     // Before this adds any: what was rewritten so far can only undo older ones.
     yield* dropRewritten;
     const fromFallback = yield* Ref.get(asked);
@@ -870,7 +894,7 @@ export const make = Effect.gen(function* () {
     if (from === undefined && fromFallback?.about === "all") yield* askAtEnd(before);
     yield* PubSub.publish(outputs, { kind: "decided" });
     if (from === undefined) yield* call.settled;
-  }, lock.withPermits(1));
+  }, oneDecision);
   yield* SubscriptionRef.changes(state).pipe(
     Stream.map(
       ({ board }) => board.path === "call" && board.bubbles.some(TandemBoardLogic.asksUser),
@@ -1344,6 +1368,14 @@ export const make = Effect.gen(function* () {
       Effect.acquireRelease(Ref.set(bubbleLook, look), () => Ref.set(bubbleLook, undefined)),
     ),
     bubbleActed: bubbles.acted,
+    ...(bubbles.spoke === undefined ? {} : { bubbleSpoke: bubbles.spoke }),
+    vitals: Effect.gen(function* () {
+      return {
+        callId: yield* call.live,
+        cards: (yield* visible).map(({ text: _, ...card }) => card),
+        ...(yield* bubbles.vitals ?? Effect.succeed({ standbyReady: false, launches: [] })),
+      };
+    }),
     attachCards: Effect.fn("TandemSession.attachCards")(function* (cards) {
       yield* Ref.set(surface, cards);
       yield* Effect.addFinalizer(() => Ref.set(surface, undefined));

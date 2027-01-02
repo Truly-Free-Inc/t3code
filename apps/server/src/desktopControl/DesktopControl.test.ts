@@ -1,11 +1,12 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
-import { MessageId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentId, MessageId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
   type OrchestrationV2RunStatus,
   withMessageSenderNote,
 } from "@t3tools/contracts/orchestrationV2";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { TandemBoard, TandemBubble, TandemReplyOver } from "@t3tools/contracts/tandemSession";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Clock from "effect/Clock";
@@ -22,11 +23,15 @@ import * as Queue from "effect/Queue";
 import * as References from "effect/References";
 import * as Stream from "effect/Stream";
 import * as Schema from "effect/Schema";
-import { DesktopActToolkit } from "../mcp/toolkits/desktop/tools.ts";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as ServerConfig from "../config.ts";
+import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
+import * as McpToolAccess from "../mcp/McpToolAccess.ts";
+import * as McpToolAccessTestkit from "../mcp/McpToolAccess.testkit.ts";
+import * as DesktopHandlers from "../mcp/toolkits/desktop/handlers.ts";
+import { DesktopActToolkit } from "../mcp/toolkits/desktop/tools.ts";
 import { ServerSettingsService } from "../serverSettings.ts";
 import * as TandemTelemetry from "../telemetry/TandemTelemetry.ts";
 import * as SpeechCleanupTagger from "../speech/cleanup/CleanupTagger.ts";
@@ -307,7 +312,8 @@ const setup = (options: {
       : {
           cards: {
             show: ({ text }) => Queue.offer(options.sessionCards!, text).pipe(Effect.asVoid),
-            clear: () => Effect.void,
+            clear: (id) => call(`clear ${id}`).pipe(Effect.asVoid),
+            clearInk: call("clear ink").pipe(Effect.asVoid),
             events: Stream.never,
           },
         }),
@@ -1318,6 +1324,60 @@ describe("DesktopControl", () => {
         expect(sent).toHaveLength(1);
       }).pipe(Effect.provide(layer.pipe(Layer.provide(TandemQueue.layer))));
     }),
+  );
+
+  it.effect(
+    "starts a bubble on the display of the front app's window, wherever the pointer is",
+    () =>
+      Effect.gen(function* () {
+        let read: TandemSession.BubbleLook | undefined;
+        const { layer, sent, captures } = setup({
+          sessionCards: yield* Queue.unbounded<string>(),
+          liveSession: true,
+          session: { attachBubbleLook: (look) => Effect.sync(() => void (read = look)) },
+          act: { results: [{ status: "done" }] },
+          info: {
+            displays: [
+              { id: 1, x: 0, y: 0, width: 1728, height: 1117, main: true },
+              { id: 2, x: -3440, y: -407, width: 3440, height: 1440, main: false },
+              { id: 3, x: 1728, y: 0, width: 1920, height: 1080, main: false },
+            ],
+            // A sliver of it is on the main display.
+            front: {
+              pid: 7,
+              name: "Brave Browser Beta",
+              window: { x: 1700, y: 40, width: 1400, height: 900 },
+            },
+            pointer: { x: -1720, y: 313 },
+            accessibility: true,
+            screenRecording: true,
+            ink: [],
+          },
+        });
+        yield* Effect.gen(function* () {
+          const desktop = yield* DesktopControl.DesktopControl;
+          yield* TestClock.adjust(1);
+          const frame = yield* read!(thread.threadId);
+          expect(frame).toMatchObject({
+            display: 2,
+            pointer: null,
+            displays: [
+              { index: 0, width: 1568, height: 1014, main: true },
+              { index: 1, width: 1568, height: 656, main: false },
+              { index: 2, width: 1568, height: 882, main: false, frontWindow: true },
+            ],
+          });
+          expect(frame?.displays.filter((display) => display.frontWindow)).toHaveLength(1);
+          expect(captures).toHaveLength(1);
+          // It clicks in that screenshot's pixels without naming the display.
+          yield* desktop.act({ observeAfter: false, commands: "click 0 0" }, thread);
+          const click = sent[0]![0]!;
+          expect(click.kind === "click" && click.at?.x).toBeCloseTo(1728 + 0.5 / (1568 / 1920));
+          // Once it names another display, and for threads with no first frame, the pointer's is next.
+          yield* desktop.observe({ display: 0 }, thread);
+          expect((yield* desktop.observe({}, thread)).display).toBe(1);
+        }).pipe(Effect.provide(layer.pipe(Layer.provide(TandemQueue.layer))));
+      }),
   );
 
   it.effect("maps screenshot pixels to the display's global points and reports every line", () => {
@@ -2945,6 +3005,131 @@ require("node:readline").createInterface({ input: process.stdin }).on("line", (l
           "[Tandem task ping] pull request https://github.com/acme/app/pull/3 is merged",
           "[Tandem task ping] pull request https://github.com/acme/app/pull/5 is open, checks failing",
         ]);
+      }).pipe(Effect.provide(layer));
+    }),
+  );
+
+  it.effect(
+    "shows only bounded OpenUI in the reader and keeps a plain snapshot through updates",
+    () =>
+      Effect.gen(function* () {
+        const { readers, layer } = setup({ ledger: true, session: {} });
+        yield* Effect.gen(function* () {
+          const desktop = yield* DesktopControl.DesktopControl;
+          const settings = yield* ServerSettingsService;
+          const show = (code: string) =>
+            desktop.show(
+              {
+                id: "build",
+                title: "Sta\u202etus",
+                text: "Ready.\n```openui-lang\n" + code + "\n```",
+              },
+              thread,
+            );
+          const code =
+            'root=Card([Facts([Fact("Run","12")]), Button("Next",@OpenUrl("file:///private"))])';
+          yield* show(code);
+          expect(readers.at(-1)).toMatchObject({
+            id: "build",
+            title: "Status",
+            leadIn: "Ready.",
+            text: "Ready.\n\nRun: 12\nNext",
+            blocks: [
+              {
+                kind: "Card",
+                children: [
+                  { kind: "Facts", children: [{ kind: "Fact", props: { value: "12" } }] },
+                  { kind: "Button", props: { say: "Next" } },
+                ],
+              },
+            ],
+          });
+          for (const bad of ["root=Unknown()", "root=Card([", "root=Card([a])\na=[a]"]) {
+            yield* show(bad);
+            expect(readers.at(-1)?.text).toBe("Ready.");
+            expect(readers.at(-1)).not.toHaveProperty("blocks");
+          }
+          yield* settings.updateSettings({ openUiEnabled: false });
+          yield* show(code);
+          expect(readers.at(-1)?.text).toBe("Ready.");
+          expect(readers.at(-1)).not.toHaveProperty("blocks");
+          yield* desktop.show({ title: "", text: "" }, thread);
+          expect(readers.at(-1)?.text).toBe("");
+        }).pipe(Effect.provide(layer));
+      }),
+  );
+
+  it.effect("tandem_clear_cards dismisses answers, the reader and ink but leaves approvals", () =>
+    Effect.gen(function* () {
+      const calls = yield* Queue.unbounded<string>();
+      const sessionCards = yield* Queue.unbounded<string>();
+      const { readers, layer } = setup({
+        calls,
+        sessionCards,
+        ledger: true,
+        session: {
+          boards: Stream.make({
+            ...emptyState("fallback").board,
+            bubbles: [
+              {
+                id: "b1",
+                state: "landed",
+                status: "Ready",
+                goal: "Message Sam",
+                threadId: thread.threadId,
+                findings: [],
+                startedAt: "2026-12-29T12:00:00Z",
+                approval: {
+                  id: "a1",
+                  bubbleId: "b1",
+                  version: 1,
+                  action: "send",
+                  what: "Hi",
+                  to: "Sam",
+                },
+              },
+            ],
+          }),
+        },
+      });
+      yield* Effect.gen(function* () {
+        const desktop = yield* DesktopControl.DesktopControl;
+        expect(yield* Queue.take(sessionCards)).toBe("");
+        yield* desktop.speakReply({ text: "Ready" }, thread);
+        expect(yield* Queue.take(sessionCards)).toBe("Ready");
+        const answer = { title: "Notes", text: "The build passed.", id: "report" };
+        yield* desktop.show(answer, thread);
+        const tools = yield* DesktopActToolkit.pipe(
+          Effect.provide(McpToolAccess.HandlersLayer.layer(DesktopHandlers.layerAct)),
+        );
+        const result = yield* tools.handle("tandem_clear_cards", {}).pipe(
+          Stream.unwrap,
+          Stream.runCollect,
+          Effect.provide(McpToolAccessTestkit.liveThreadsLayer),
+          Effect.provideService(McpInvocationContext.McpInvocationContext, {
+            environmentId: EnvironmentId.make("environment:tandem"),
+            requestNamespace: "tandem",
+            client: undefined,
+            thread: {
+              ...thread,
+              providerSessionId: "session",
+              providerInstanceId: ProviderInstanceId.make("codex"),
+            },
+            capabilities: new Set(["orchestration" as const]),
+            tandemLiveSession: true,
+            issuedAt: 0,
+          }),
+        );
+        expect(result.at(-1)?.result).toEqual({ cleared: true });
+        yield* called(calls, "clear ink");
+        expect(yield* Queue.take(calls)).toBe("clear answer:thread-a");
+        expect(readers.map(({ text }) => text)).toEqual([answer.text, ""]);
+        yield* desktop.show(answer, thread);
+        expect(yield* desktop.show({ title: "", text: "" }, thread)).toEqual({
+          shown: false,
+          id: answer.id,
+        });
+        expect(readers.at(-1)).toMatchObject({ id: answer.id, text: "" });
       }).pipe(Effect.provide(layer));
     }),
   );

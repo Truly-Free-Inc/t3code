@@ -20,6 +20,15 @@ final class SessionPillMark: NSView {
     return image
   }()
 
+  private static let offLogo = logo.map { image in
+    NSImage(size: image.size, flipped: false) { frame in
+      image.draw(in: frame)
+      NSColor.labelColor.withAlphaComponent(0.82).setFill()
+      frame.fill(using: .sourceIn)
+      return true
+    }
+  }
+
   override var isFlipped: Bool { true }
 
   static func frame(aroundDisc disc: NSRect) -> NSRect { disc.insetBy(dx: -ringSpace, dy: -ringSpace) }
@@ -32,22 +41,22 @@ final class SessionPillMark: NSView {
       truhubBlue.setStroke()
       ring.stroke()
     }
-    let faded: CGFloat = mark == .fadedLogo ? 0.45 : 1
-    (mark == .moon ? srgb(0x3A3F7A) : NSColor.white.withAlphaComponent(faded)).setFill()
     let face = NSBezierPath(ovalIn: disc.insetBy(dx: 0.5, dy: 0.5))
-    if mark != .stop { face.fill() }
-    if mark == .logo || mark == .fadedLogo {
-      hairline.setStroke()
-      face.stroke()
-    }
     switch mark {
     case .stop: break
     case .moon:
+      srgb(0x3A3F7A).setFill()
+      face.fill()
       symbolImage("moon.fill", size: 13, weight: .medium, tint: srgb(0xFFE9A8))?.drawCentered(in: disc)
     case .logo, .fadedLogo:
-      Self.logo?.draw(
+      let off = mark == .fadedLogo
+      (off ? NSColor.labelColor.withAlphaComponent(0.10) : .white).setFill()
+      face.fill()
+      (off ? NSColor.labelColor.withAlphaComponent(0.16) : hairline).setStroke()
+      face.stroke()
+      (off ? Self.offLogo : Self.logo)?.draw(
         in: NSRect(x: disc.midX - 10, y: disc.midY - 10, width: 20, height: 20), from: .zero,
-        operation: .sourceOver, fraction: faded, respectFlipped: true, hints: nil)
+        operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
     }
     if onCall {
       srgb(0x34C759).setFill()

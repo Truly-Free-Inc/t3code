@@ -133,6 +133,13 @@ private func buildRichAttributedString(
 // MARK: - Mark Model
 
 struct Mark {
+  static func hasEnoughPoints(_ points: [CGPoint], for shape: String) -> Bool {
+    switch shape {
+    case "line", "polyline", "arrow": points.count >= 2
+    default: !points.isEmpty
+    }
+  }
+
   let id: Int
   var displayID: CGDirectDisplayID
   var anchor: InkAnchor?
@@ -794,12 +801,12 @@ final class LocalAnnotationBoard {
   }
 
   func add(mark: Mark) {
+    guard var node = buildNode(for: mark) else { return }
     // Replace existing mark with same `name` (with smooth blur-dissolve on old node).
     if let name = mark.name, let idx = nodes.firstIndex(where: { $0.mark.name == name }) {
       retireNode(at: idx, animated: true)
     }
 
-    var node = buildNode(for: mark)
     if let stroke = node.strokeLayer, let path = stroke.path {
       node.strokeHit = InkStrokeHit(path, width: stroke.lineWidth, points: node.strokePathPoints)
     }
@@ -874,7 +881,7 @@ final class LocalAnnotationBoard {
       inkCursor.fadeOut()
       return
     }
-    guard !localPts.isEmpty else { return }
+    guard let first = localPts.first else { return }
     panel.orderFrontRegardless()
 
     // If only 1 point or Reduce Motion, stamp immediately.
@@ -894,18 +901,18 @@ final class LocalAnnotationBoard {
       tool: tool, points: localPts, color: resolvedColor, size: brushSize, speed: max(60, pace),
       progress: 0, lastTime: CACurrentMediaTime(), liftAtEnd: phase == "stroke"
     )
-    inkCursor.show(at: localPts[0], color: tool == "eraser" ? .white : resolvedColor, radius: CGFloat(max(4, brushSize * 0.45)))
+    inkCursor.show(at: first, color: tool == "eraser" ? .white : resolvedColor, radius: CGFloat(max(4, brushSize * 0.45)))
     ensureDisplayLink()
   }
 
   /// New words for the named callout, grown in place: same card, same side, no new animation.
   func updateCallout(name: String, text: String) -> Bool {
     if let idx = nodes.lastIndex(where: { $0.mark.name == name && $0.mark.shape == "bubble" }),
-      let tl = nodes[idx].textLayer
+      let tl = nodes[idx].textLayer, let first = nodes[idx].mark.points.first
     {
       let layout = bubbleLayout(text)
       let (rect, _) = bubbleFrame(
-        card: layout.card, cursor: local(nodes[idx].mark.points[0]),
+        card: layout.card, cursor: local(first),
         within: NSRect(origin: .zero, size: display.bounds.size), keeping: nodes[idx].calloutSide)
       CATransaction.begin()
       CATransaction.setDisableActions(true)
@@ -923,8 +930,9 @@ final class LocalAnnotationBoard {
       let tl = nodes[idx].textLayer
     else { return false }
     let mark = nodes[idx].mark
+    guard let first = mark.points.first else { return false }
     let layout = calloutLayout(mark, text: text)
-    let anchor = NSRect(origin: local(mark.points[0]), size: mark.size)
+    let anchor = NSRect(origin: local(first), size: mark.size)
     let (rect, _) = calloutFrame(
       card: layout.card, beside: anchor, within: NSRect(origin: .zero, size: display.bounds.size),
       keeping: nodes[idx].calloutSide)
@@ -1087,7 +1095,8 @@ final class LocalAnnotationBoard {
 
   // MARK: - Build GPU Layer Node per Mark
 
-  private func buildNode(for mark: Mark) -> MarkNode {
+  private func buildNode(for mark: Mark) -> MarkNode? {
+    guard Mark.hasEnoughPoints(mark.points, for: mark.shape), let first = mark.points.first else { return nil }
     let scale = panel.backingScaleFactor
     let strokeColor = resolveColor(mark.color) ?? inkColor
     let fillColor = resolveColor(mark.fill)
@@ -1095,7 +1104,7 @@ final class LocalAnnotationBoard {
 
     switch mark.shape {
     case "platter":
-      let o = local(mark.points[0])
+      let o = local(first)
       let rect = NSRect(origin: o, size: mark.size)
       let tint = mark.background == "none" ? nil : resolveColor(mark.background)
       let corner = CGFloat(mark.corner ?? 16)
@@ -1104,7 +1113,7 @@ final class LocalAnnotationBoard {
       let platterPanel = makePlatterPanel(localRect: rect, view: platter, levelOffset: 0)
       platter.onDragged = { [weak self] delta in
         guard let self, let idx = self.nodes.firstIndex(where: { $0.mark.id == mark.id }) else { return }
-        let old = self.nodes[idx].mark.points[0]
+        guard let old = self.nodes[idx].mark.points.first else { return }
         self.nodes[idx].mark.points[0] = CGPoint(x: old.x + delta.x, y: old.y + delta.y)
       }
       return MarkNode(
@@ -1113,7 +1122,7 @@ final class LocalAnnotationBoard {
         textLayer: nil)
 
     case "callout":
-      let anchor = NSRect(origin: local(mark.points[0]), size: mark.size)
+      let anchor = NSRect(origin: local(first), size: mark.size)
       let layout = calloutLayout(mark, text: mark.text ?? "")
       let (rect, side) = calloutFrame(
         card: layout.card, beside: anchor, within: NSRect(origin: .zero, size: display.bounds.size))
@@ -1131,7 +1140,7 @@ final class LocalAnnotationBoard {
       let platterPanel = makePlatterPanel(localRect: rect, view: platter, levelOffset: 1)
       platter.onDragged = { [weak self] delta in
         guard let self, let idx = self.nodes.firstIndex(where: { $0.mark.id == mark.id }) else { return }
-        let old = self.nodes[idx].mark.points[0]
+        guard let old = self.nodes[idx].mark.points.first else { return }
         self.nodes[idx].mark.points[0] = CGPoint(x: old.x + delta.x, y: old.y + delta.y)
       }
       return MarkNode(
@@ -1142,7 +1151,7 @@ final class LocalAnnotationBoard {
     case "bubble":
       let layout = bubbleLayout(mark.text ?? "")
       let (rect, side) = bubbleFrame(
-        card: layout.card, cursor: local(mark.points[0]),
+        card: layout.card, cursor: local(first),
         within: NSRect(origin: .zero, size: display.bounds.size), keeping: mark.below ? 2 : nil)
       let bubble = CALayer()
       bubble.frame = rect
@@ -1164,7 +1173,7 @@ final class LocalAnnotationBoard {
         textLayer: tl, calloutSide: side)
 
     case "circle", "arc":
-      let c = local(mark.points[0])
+      let c = local(first)
       let fromDeg = mark.start ?? -90
       let toDeg = mark.end ?? 270
       let from = fromDeg * .pi / 180
@@ -1220,7 +1229,7 @@ final class LocalAnnotationBoard {
       return MarkNode(mark: mark, layer: sl, strokeLayer: sl, strokePathPoints: pts, platterView: nil, textLayer: nil)
 
     case "rect", "highlight":
-      let o = local(mark.points[0])
+      let o = local(first)
       let rect = CGRect(origin: o, size: mark.size)
       let r: CGFloat = mark.shape == "highlight" ? 6 : 0
       let path = CGPath(roundedRect: rect, cornerWidth: r, cornerHeight: r, transform: nil)
@@ -1244,7 +1253,7 @@ final class LocalAnnotationBoard {
       return MarkNode(mark: mark, layer: sl, strokeLayer: sl, strokePathPoints: corners, platterView: nil, textLayer: nil)
 
     case "point":
-      let c = local(mark.points[0])
+      let c = local(first)
       let container = CALayer()
       container.frame = rootView.bounds
       let dot = CAShapeLayer()
@@ -1268,7 +1277,7 @@ final class LocalAnnotationBoard {
       return MarkNode(mark: mark, layer: container, strokeLayer: nil, strokePathPoints: [c], platterView: nil, textLayer: nil, badge: badgeLayer)
 
     case "text", "label":
-      let o = local(mark.points[0])
+      let o = local(first)
       let text = mark.text ?? ""
       let boxColor = resolveColor(mark.background)
       let wordsColor: NSColor
