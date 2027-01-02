@@ -3,6 +3,7 @@
 // the top, beside what it is about when the op says, else near the top right of the display in use.
 
 import AppKit
+import SwiftUI
 
 /// Takes the keyboard without activating the helper. The helper has no menu bar menu to carry
 /// Escape, ⌘C or ⌘A, so the window handles them.
@@ -62,6 +63,7 @@ final class ReaderPanel: TandemSurface {
   private let copyButton = PillButton(symbol: "doc.on.doc")
   private let closeButton = PillButton(symbol: "xmark")
   private let scroll = NSTextView.scrollableTextView()
+  private var rich: NSScrollView?
   private(set) var size = CGSize(width: width, height: maxHeight)
   private var cardId = "reader"
   /// Its place is the user's until it closes.
@@ -120,16 +122,42 @@ final class ReaderPanel: TandemSurface {
   func setPointerPassthrough(_ on: Bool) { window.ignoresMouseEvents = on }
 
   /// Opens or replaces the card; empty text takes it away.
-  func show(title heading: String, text: String, anchor: CardAnchor? = nil, id: String = "reader") {
+  func show(title heading: String, text: String, anchor: CardAnchor? = nil, id: String = "reader",
+    leadIn: String = "", blocks: [ReaderBlock]? = nil
+  ) {
     guard !text.isEmpty else { return dismiss() }
     cardId = id
     title.stringValue = heading
     body.string = text
 
     let textWidth = Self.width - Self.pad * 2
-    let measured = (text as NSString).boundingRect(
-      with: NSSize(width: textWidth, height: 10_000), options: [.usesLineFragmentOrigin, .usesFontLeading],
-      attributes: [.font: Self.font])
+    rich?.removeFromSuperview()
+    rich = nil
+    scroll.isHidden = blocks != nil
+    let measuredHeight: CGFloat
+    if let blocks {
+      let view = NSHostingView(rootView: ReaderDocument(leadIn: leadIn, blocks: blocks, width: textWidth))
+      measuredHeight = view.fittingSize.height
+      let pane = NSScrollView()
+      pane.drawsBackground = false
+      pane.hasVerticalScroller = true
+      pane.autohidesScrollers = true
+      pane.scrollerStyle = .overlay
+      pane.documentView = view
+      // Follow the document's intrinsic height when a tab or disclosure changes.
+      view.translatesAutoresizingMaskIntoConstraints = false
+      NSLayoutConstraint.activate([
+        view.leadingAnchor.constraint(equalTo: pane.contentView.leadingAnchor),
+        view.topAnchor.constraint(equalTo: pane.contentView.topAnchor),
+        view.widthAnchor.constraint(equalToConstant: textWidth),
+      ])
+      rich = pane
+      content.addSubview(pane)
+    } else {
+      measuredHeight = (text as NSString).boundingRect(
+        with: NSSize(width: textWidth, height: 10_000), options: [.usesLineFragmentOrigin, .usesFontLeading],
+        attributes: [.font: Self.font]).height
+    }
     let display = activeDisplay()
     let screen = NSScreen.screens.first {
       $0.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? CGDirectDisplayID == display.id
@@ -137,7 +165,7 @@ final class ReaderPanel: TandemSurface {
     let room = (screen ?? NSScreen.screens[0]).visibleFrame.insetBy(dx: Self.margin, dy: Self.margin)
     let height = min(
       Self.maxHeight, room.height,
-      max(Self.minHeight, ceil(measured.height) + Self.headerHeight + Self.pad + 4))
+      max(Self.minHeight, ceil(measuredHeight) + Self.headerHeight + Self.pad + 4))
     size = CGSize(width: Self.width, height: height)
     if let anchor, !dragged {
       layout(width: Self.width, height: height)
@@ -163,6 +191,8 @@ final class ReaderPanel: TandemSurface {
 
   func dismiss() {
     window.orderOut(nil)
+    rich?.removeFromSuperview()
+    rich = nil
     body.string = ""
     dragged = false
     tandemCards.forget(self)
@@ -187,9 +217,11 @@ final class ReaderPanel: TandemSurface {
     closeButton.frame = NSRect(x: width - 32, y: 5, width: 24, height: 24)
     copyButton.frame = NSRect(x: width - 62, y: 5, width: 24, height: 24)
     title.frame = NSRect(x: Self.pad, y: 8, width: width - Self.pad - 70, height: 18)
-    scroll.frame = NSRect(
+    let frame = NSRect(
       x: Self.pad, y: Self.headerHeight, width: width - Self.pad * 2,
       height: height - Self.headerHeight - Self.pad)
+    scroll.frame = frame
+    rich?.frame = frame
   }
 
   private func copyText() {

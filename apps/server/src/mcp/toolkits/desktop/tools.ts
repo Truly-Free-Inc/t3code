@@ -301,7 +301,7 @@ const TandemUpdateTaskTool = Tool.make("tandem_update_task", {
 
 const TandemShowAnswerTool = Tool.make("tandem_show_answer", {
   description:
-    "Show an answer card. Use 1–3 crisp sentences or up to 3 short bullets that fit without scrolling. Write more only when asked for detail. Reuse the returned id to update. Empty text dismisses the card.",
+    "Show 1–3 sentences or bullets. For structured data with OpenUI enabled, use one sentence then a compact fenced openui-lang Card in text. Reuse the id to update. Empty text dismisses.",
   parameters: TandemShowInput,
   success: TandemShowResult,
   failure,

@@ -14,6 +14,7 @@ import {
   TandemRect,
   type TandemSessionHelperEvent,
 } from "@t3tools/contracts/tandemSession";
+import type { TandemReaderBlock } from "@t3tools/contracts/tandemSurface";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
@@ -71,6 +72,8 @@ export interface ReaderInput {
   readonly title: string;
   readonly text: string;
   readonly anchor?: TandemAnchor;
+  readonly leadIn?: string;
+  readonly blocks?: readonly TandemReaderBlock[];
 }
 
 const CURSOR: TandemAnchor = { kind: "cursor" };
@@ -217,7 +220,10 @@ export const make = Effect.fn("TandemCards.make")(function* (input: {
       for (const id of ids) left.delete(id);
       return [{ ids, reader }, Option.some(left)];
     });
-    if (removed.reader) yield* input.reader({ ...removed.reader, text: "" }).pipe(Effect.ignore);
+    if (removed.reader)
+      yield* input
+        .reader({ id: removed.reader.id, title: removed.reader.title, text: "" })
+        .pipe(Effect.ignore);
     for (const id of removed.ids) if (id !== READER) yield* changed(id);
   });
 

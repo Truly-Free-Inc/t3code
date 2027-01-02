@@ -6,8 +6,8 @@ export const OPENUI_MAX_TABLE_ROWS = 200;
 export const OPENUI_MAX_TABLE_COLUMNS = 30;
 export const OPENUI_MAX_LIST_ITEMS = 200;
 export const OPENUI_MAX_TABS = 20;
-const CHART_MAX_POINTS = 200;
-const CHART_MAX_SERIES = 8;
+export const CHART_MAX_POINTS = 200;
+export const CHART_MAX_SERIES = 8;
 
 const OPENERS = new Set([1, 3, 5]);
 const CLOSERS = new Set([2, 4, 6]);

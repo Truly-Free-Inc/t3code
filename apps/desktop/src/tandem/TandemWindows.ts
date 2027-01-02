@@ -179,7 +179,7 @@ export class TandemWindows {
     }
     // The reader is the user's to close, so it can outlive the session.
     if (op.op === "reader") {
-      this.read(op.title, op.text, op.cardId);
+      this.read(op);
       return DONE;
     }
     switch (op.op) {
@@ -608,7 +608,13 @@ export class TandemWindows {
 
   // The reader.
 
-  private read(title: string, text: string, cardId = READER_CARD) {
+  private read({
+    title,
+    text,
+    cardId = READER_CARD,
+    blocks,
+    leadIn,
+  }: Extract<TandemSurfaceOp, { op: "reader" }>) {
     if (text === "") return this.closeReader();
     this.reader ??= {
       page: this.open(
@@ -629,6 +635,9 @@ export class TandemWindows {
       view: "reader",
       title,
       text,
+      ...(blocks && { blocks, leadIn: leadIn ?? "" }),
+      sayLabel: m(msg("Say:")),
+      yesNoLabel: m(msg("Yes / No")),
       copyLabel: m(msg("Copy")),
       closeLabel: m(msg("Close")),
     });
@@ -653,6 +662,13 @@ export class TandemWindows {
     if (reader === undefined) return;
     if (message.type === "close") return this.dismissReader();
     if (message.type === "copy") return Electron.clipboard.writeText(reader.text);
+    if (message.type === "reader-link") {
+      const url = URL.parse(message.url);
+      if (url && (url.protocol === "https:" || url.protocol === "http:")) {
+        void Electron.shell.openExternal(url.href).catch(() => {});
+      }
+      return;
+    }
     if (message.type !== "height") return;
     const cursor = Electron.screen.getCursorScreenPoint();
     const bounds = reader.page.window.getBounds();

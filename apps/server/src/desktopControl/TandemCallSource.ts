@@ -449,7 +449,7 @@ export const make = Effect.gen(function* () {
       const { waiting } = call;
       const spokenAt =
         waiting !== undefined && heard.rev >= waiting.rev ? waiting.spokenAt : undefined;
-      const timing = timingOf(frame.timing);
+      const timing = timingOf(frame.timing ?? frame.decision.timing);
       const cost = {
         source: "call" as const,
         at: now,

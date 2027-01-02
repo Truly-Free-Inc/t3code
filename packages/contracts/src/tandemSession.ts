@@ -204,14 +204,6 @@ export const TandemHeard = Schema.Struct({
 });
 export type TandemHeard = typeof TandemHeard.Type;
 
-export const TandemDecision = Schema.Struct({
-  id: Schema.String,
-  heard: TandemHeard,
-  actions: Schema.Array(TandemAction),
-  slip: Schema.optionalKey(TandemIntentSlip),
-});
-export type TandemDecision = typeof TandemDecision.Type;
-
 /** What the cluster spent on one decision, for the timings only. An older cluster sends none. */
 export const TandemDecisionTiming = Schema.Struct({
   /** The decision engine, and the model that writes the decision. */
@@ -221,6 +213,15 @@ export const TandemDecisionTiming = Schema.Struct({
   source: Schema.optionalKey(Schema.String),
 });
 export type TandemDecisionTiming = typeof TandemDecisionTiming.Type;
+
+export const TandemDecision = Schema.Struct({
+  id: Schema.String,
+  heard: TandemHeard,
+  actions: Schema.Array(TandemAction),
+  slip: Schema.optionalKey(TandemIntentSlip),
+  timing: Schema.optionalKey(TandemDecisionTiming),
+});
+export type TandemDecision = typeof TandemDecision.Type;
 
 /** A rectangle in global points, as the `tandem_*` window and element tools report them. */
 export const TandemRect = Schema.Struct({
