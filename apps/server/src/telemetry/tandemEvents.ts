@@ -20,8 +20,12 @@ const publicModel = matches(/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/);
 const model: Check = (value) =>
   value === undefined ? undefined : (publicModel(value) ?? "custom:unknown");
 
+/** A name the cluster gives its route: one short lowercase word, so no phrase fits. */
+export const slug = matches(/^[a-z][a-z0-9_-]{0,31}$/);
+
 const path = oneOf("call", "fallback", "thread");
 const action = oneOf("send", "delete", "buy", "change-access");
+const device = oneOf("built-in", "bluetooth", "usb", "virtual", "iphone", "other", "default");
 const sourceReason = reasonOf(
   "released",
   "dropped",
@@ -71,6 +75,11 @@ export const TANDEM_EVENTS = {
     reason: sourceReason,
     ms: count,
     sinceSpeechMs: count,
+    /** What the cluster says of its own part. */
+    clusterDeMs: count,
+    clusterWriterMs: count,
+    clusterFastPath: bool,
+    clusterSource: slug,
   },
   "tandem.bubble.started": { session, bubble, path, sinceSpeechMs: count },
   "tandem.bubble.ended": {
@@ -122,7 +131,7 @@ export const TANDEM_EVENTS = {
     ms: count,
   },
   "tandem.reply": {
-    engine: oneOf("kokoro", "apple", "orpheus"),
+    engine: oneOf("kokoro", "apple", "orpheus", "studio"),
     outcome: oneOf("spoken", "failed"),
     firstSoundMs: count,
   },
@@ -143,9 +152,39 @@ export const TANDEM_EVENTS = {
     ),
     ms: count,
   },
+  "tandem.microphone": {
+    rebuilt: bool,
+    droppedBuffers: count,
+    cancelsEcho: bool,
+    bargeInEnabled: bool,
+    inputKind: device,
+    outputKind: device,
+    echoFallbackReason: oneOf(
+      "none",
+      "unavailable",
+      "not-requested",
+      "device-pair",
+      "engine-failed",
+    ),
+  },
+  /** How a spoken reply went on after somebody talked over it, or ended. */
+  "tandem.playback": {
+    outcome: oneOf("resumed", "cut", "completed"),
+    reason: oneOf("barge-in", "backchannel-resumed", "noise-resumed", "stop", "completed"),
+    firstSoundMs: count,
+    cutLatencyMs: count,
+  },
 } as const satisfies Readonly<Record<string, Readonly<Record<string, Check>>>>;
 
 export type TandemEvent = keyof typeof TANDEM_EVENTS;
+
+/** Kept in the timeline for a diagnosis here or a problem report, and never sent on its own. */
+export const staysLocal = (
+  event: TandemEvent,
+  properties: Readonly<Record<string, unknown>>,
+): boolean =>
+  event === "tandem.microphone" || event === "tandem.playback" || properties["engine"] === "studio";
+
 export type TandemEventProperties<E extends TandemEvent> = {
   readonly [Field in keyof (typeof TANDEM_EVENTS)[E]]?: string | number | boolean | undefined;
 };

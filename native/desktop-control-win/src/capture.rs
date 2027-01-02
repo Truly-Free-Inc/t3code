@@ -16,9 +16,9 @@ use windows_sys::Win32::System::Threading::{
     OpenProcess, QueryFullProcessImageNameW, PROCESS_QUERY_LIMITED_INFORMATION,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    GetForegroundWindow, GetWindow, GetWindowLongW, GetWindowTextW, GetWindowThreadProcessId,
-    IsIconic, IsWindowVisible, GWL_EXSTYLE, GW_HWNDNEXT, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
-    WS_EX_TOPMOST,
+    GetForegroundWindow, GetWindow, GetWindowLongW, GetWindowRect, GetWindowTextW,
+    GetWindowThreadProcessId, IsIconic, IsWindowVisible, GWL_EXSTYLE, GW_HWNDNEXT,
+    WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
 };
 
 const MONITOR_PRIMARY: u32 = 1;
@@ -144,7 +144,7 @@ fn front_window() -> HWND {
     }
 }
 
-/// The front window as `{pid, name}`, where the name is the program and the window's title.
+/// The front window as `{pid, name, window}`, where the name is the program and the window's title.
 pub fn front() -> Value {
     unsafe {
         let window = front_window();
@@ -160,7 +160,16 @@ pub fn front() -> Value {
             (false, true) => program,
             (true, _) => title.trim().to_string(),
         };
-        json!({ "pid": pid, "name": name.chars().take(NAME_LIMIT).collect::<String>() })
+        let mut front = json!({
+            "pid": pid, "name": name.chars().take(NAME_LIMIT).collect::<String>(),
+        });
+        let mut r: RECT = std::mem::zeroed();
+        if GetWindowRect(window, &mut r) != 0 {
+            front["window"] = json!({
+                "x": r.left, "y": r.top, "width": r.right - r.left, "height": r.bottom - r.top,
+            });
+        }
+        front
     }
 }
 

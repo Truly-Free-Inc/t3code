@@ -75,7 +75,7 @@ func pointerLocation() -> CGPoint { CGEvent(source: nil)?.location ?? .zero }
 func activeDisplay() -> Display {
   let all = displays()
   if let index = workingDisplayIndex(
-    focused: frontWindowCenter(), pointer: pointer.userLocation, in: all.map(\.bounds))
+    focused: frontWindow().map { CGPoint(x: $0.midX, y: $0.midY) }, pointer: pointer.userLocation, in: all.map(\.bounds))
   {
     return all[index]
   }
@@ -83,8 +83,8 @@ func activeDisplay() -> Display {
   return Display(id: main, bounds: CGDisplayBounds(main), main: true)
 }
 
-/// Centre of the frontmost app's topmost ordinary (layer 0) window.
-private func frontWindowCenter() -> CGPoint? {
+/// The frontmost app's topmost ordinary (layer 0) window.
+private func frontWindow() -> CGRect? {
   guard let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier,
     let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
       as? [[String: Any]]
@@ -95,7 +95,7 @@ private func frontWindowCenter() -> CGPoint? {
       let dictionary = window[kCGWindowBounds as String] as? NSDictionary,
       let bounds = CGRect(dictionaryRepresentation: dictionary)
     else { continue }
-    return CGPoint(x: bounds.midX, y: bounds.midY)
+    return bounds
   }
   return nil
 }
@@ -353,6 +353,9 @@ func status(for step: [String: Any]) -> String {
 func info() -> [String: Any] {
   let front = NSWorkspace.shared.frontmostApplication
   let p = pointer.isHeld ? pointer.agentLocation : pointerLocation()
+  let window = frontWindow().map {
+    ["x": $0.minX, "y": $0.minY, "width": $0.width, "height": $0.height] as [String: Any]
+  }
   let answer: [String: Any] = [
     "displays": displays().map {
       [
@@ -360,7 +363,10 @@ func info() -> [String: Any] {
         "width": $0.bounds.width, "height": $0.bounds.height, "main": $0.main,
       ] as [String: Any]
     },
-    "front": front.map { ["pid": $0.processIdentifier, "name": $0.localizedName ?? ""] as [String: Any] } as Any,
+    "front": front.map {
+      (["pid": $0.processIdentifier, "name": $0.localizedName ?? ""] as [String: Any])
+        .merging(window.map { ["window": $0] } ?? [:]) { a, _ in a }
+    } as Any,
     "pointer": ["x": p.x, "y": p.y],
     "accessibility": AXIsProcessTrusted(),
     "screenRecording": CGPreflightScreenCaptureAccess(),

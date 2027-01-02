@@ -104,17 +104,14 @@ export const makeReplyVoice = Effect.fn("TandemReplyVoice.make")(function* (sink
     );
     yield* Ref.set(playing, fiber);
     const firstSoundMs = yield* Deferred.await(firstSound);
-    if (engine === "studio")
-      return {
-        said: firstSoundMs === undefined ? SILENT : { spoken: true, firstSoundMs },
-        interrupted,
-      };
     // Timings only, never what was said.
-    yield* Effect.logInfo(engine === "orpheus" ? "tandem.voice.orpheus" : "tandem.voice.kokoro", {
-      characters: text.length,
-      voice,
-      firstSoundMs,
-    });
+    if (engine !== "studio") {
+      yield* Effect.logInfo(engine === "orpheus" ? "tandem.voice.orpheus" : "tandem.voice.kokoro", {
+        characters: text.length,
+        voice,
+        firstSoundMs,
+      });
+    }
     // A reply cut off before its first sound, by the next one, neither played nor failed.
     if (failed || firstSoundMs !== undefined || (engine === "orpheus" && !interrupted)) {
       yield* recordTandem("tandem.reply", {

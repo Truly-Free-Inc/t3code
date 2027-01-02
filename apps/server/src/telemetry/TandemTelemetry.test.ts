@@ -202,6 +202,41 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("TandemTelemetry"
     ),
   );
 
+  it.effect("keeps what the microphone and the speaker did on this machine", () =>
+    run(({ telemetry, batches }) =>
+      Effect.gen(function* () {
+        yield* telemetry.record("tandem.microphone", {
+          inputKind: "built-in",
+          outputKind: "bluetooth",
+          cancelsEcho: false,
+          echoFallbackReason: "device-pair",
+        });
+        yield* telemetry.record("tandem.microphone", { droppedBuffers: 0 });
+        yield* telemetry.record("tandem.playback", { outcome: "cut", reason: "barge-in" });
+        yield* telemetry.record("tandem.reply", { engine: "studio", outcome: "spoken" });
+        yield* telemetry.record("tandem.stop", { how: "button" });
+        yield* telemetry.flush;
+        assert.deepEqual(
+          (yield* telemetry.timeline).split("\n").map((line) => JSON.parse(line).event),
+          ["tandem.started", "tandem.microphone", "tandem.playback", "tandem.reply", "tandem.stop"],
+        );
+        assert.deepEqual(
+          batches.flatMap(({ events }) => events.map(({ event }) => event)),
+          ["tandem.started", "tandem.stop"],
+        );
+        yield* TestClock.adjust("20 minutes");
+        assert.strictEqual(yield* telemetry.timeline, "");
+        assert.deepEqual(yield* telemetry.microphone, {
+          inputKind: "built-in",
+          outputKind: "bluetooth",
+          cancelsEcho: false,
+          echoFallbackReason: "device-pair",
+          droppedBuffers: 0,
+        });
+      }),
+    ),
+  );
+
   it.effect.each<{
     readonly why: string;
     readonly answer?: boolean | SignedHttpError;

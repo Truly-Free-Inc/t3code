@@ -212,6 +212,16 @@ export const TandemDecision = Schema.Struct({
 });
 export type TandemDecision = typeof TandemDecision.Type;
 
+/** What the cluster spent on one decision, for the timings only. An older cluster sends none. */
+export const TandemDecisionTiming = Schema.Struct({
+  /** The decision engine, and the model that writes the decision. */
+  deMs: Schema.optionalKey(Schema.Number),
+  writerMs: Schema.optionalKey(Schema.Number),
+  fastPath: Schema.optionalKey(Schema.Boolean),
+  source: Schema.optionalKey(Schema.String),
+});
+export type TandemDecisionTiming = typeof TandemDecisionTiming.Type;
+
 /** A rectangle in global points, as the `tandem_*` window and element tools report them. */
 export const TandemRect = Schema.Struct({
   x: Schema.Number,
@@ -333,10 +343,151 @@ export const TandemHealthReport = Schema.Struct({
 export type TandemHealthReport = typeof TandemHealthReport.Type;
 export const TandemSelfDiagnoseInput = Schema.Struct({
   repair: Schema.optionalKey(Schema.Boolean),
+  limit: Schema.optionalKey(
+    Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 50 })).annotate({
+      description: "Most bubbles to return. Default 15.",
+    }),
+  ),
+  windowMinutes: Schema.optionalKey(
+    Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 1440 })).annotate({
+      description: "How far back bubbles go. Default 15. The timeline never goes past 15.",
+    }),
+  ),
 });
-export const TandemSelfDiagnoseResult = Schema.Struct({
+export const TandemRepairState = Schema.Struct({
   report: TandemHealthReport,
   breaker: Schema.Literals(["ready", "running", "cooldown", "halted"]),
   failures: Schema.Int,
   launched: Schema.Boolean,
+});
+export type TandemRepairState = typeof TandemRepairState.Type;
+
+const Ms = Schema.Number;
+const TandemToolTiming = Schema.Struct({
+  tool: Schema.String,
+  status: Schema.String,
+  startedAt: Schema.NullOr(Schema.String),
+  /** Up to now while it runs. */
+  durationMs: Schema.NullOr(Ms),
+  display: Schema.optionalKey(Schema.Int),
+  /** A code, never the message. */
+  error: Schema.optionalKey(Schema.String),
+});
+
+/**
+ * One bubble's time. `totalMs` runs from the user's last word (from the launch or first turn where
+ * that is not known) and leaves out the time between turns, when nothing ran. It is the sum of
+ * `speechToDecisionMs`, `launchMs`, `toolTotalMs` and `modelMs`.
+ */
+export const TandemBubbleTiming = Schema.Struct({
+  /** Its id on the board; null for one from before the server started. */
+  bubbleId: Schema.NullOr(Schema.String),
+  threadId: Schema.NullOr(ThreadId),
+  title: Schema.String,
+  /** As on the board; `gone` once it left that. */
+  state: Schema.Literals([...TandemBubbleState.literals, "gone"]),
+  /** How it or its last turn ended; null while it works. */
+  outcome: Schema.NullOr(Schema.String),
+  createdAt: Schema.String,
+  updatedAt: Schema.String,
+  totalMs: Ms,
+  /** From the last word to the decision. `decisionMs` is the part the decision source took. */
+  speechToDecisionMs: Schema.optionalKey(Ms),
+  decisionMs: Schema.optionalKey(Ms),
+  decisionSource: Schema.optionalKey(Schema.Literals(["call", "fallback"])),
+  timing: Schema.optionalKey(TandemDecisionTiming),
+  /** From the decision to the goal reaching the bubble's agent, its first screenshot included. */
+  launchMs: Schema.optionalKey(Ms),
+  turn0CaptureMs: Schema.optionalKey(Ms),
+  standbyHit: Schema.optionalKey(Schema.Boolean),
+  turn0FrameAttached: Schema.optionalKey(Schema.Boolean),
+  turn0Display: Schema.optionalKey(Schema.Int),
+  /** From the start of `totalMs`, and from its first turn, to its first tool call. */
+  firstStepMs: Schema.optionalKey(Ms),
+  firstToolMs: Schema.optionalKey(Ms),
+  /** Time with a tool at work, so calls side by side count once. */
+  toolTotalMs: Ms,
+  /** The rest: the model and its provider. */
+  modelMs: Ms,
+  /** From the voice starting on its first spoken reply to the first sound. */
+  ttsFirstSoundMs: Schema.optionalKey(Ms),
+  toolCallCount: Schema.Int,
+  /** In order; the newest ones of a long bubble. */
+  toolCalls: Schema.Array(TandemToolTiming),
+});
+export type TandemBubbleTiming = typeof TandemBubbleTiming.Type;
+
+const Spread = Schema.Struct({
+  count: Schema.Int,
+  p50: Schema.NullOr(Ms),
+  p95: Schema.NullOr(Ms),
+});
+
+/** What Tandem did and how long each part took. No words, audio or card text. */
+export const TandemSelfObservation = Schema.Struct({
+  liveState: Schema.Struct({
+    /** The microphone is open. */
+    sessionActive: Schema.Boolean,
+    path: TandemSessionPath,
+    listening: TandemListeningState,
+    voiceEngine: Schema.NullOr(Schema.String),
+    /** As last reported; null when the microphone never was. */
+    mic: Schema.NullOr(
+      Schema.Struct({
+        inputKind: Schema.optionalKey(Schema.String),
+        outputKind: Schema.optionalKey(Schema.String),
+        cancelsEcho: Schema.optionalKey(Schema.Boolean),
+        bargeInEnabled: Schema.optionalKey(Schema.Boolean),
+        droppedBuffers: Schema.optionalKey(Schema.Int),
+        echoFallbackReason: Schema.optionalKey(Schema.String),
+      }),
+    ),
+    activeCallId: Schema.NullOr(Schema.String),
+    standbyReady: Schema.Boolean,
+    board: Schema.Array(
+      Schema.Struct({
+        bubbleId: Schema.String,
+        threadId: Schema.NullOr(ThreadId),
+        goal: Schema.String,
+        state: TandemBubbleState,
+        status: Schema.String,
+        hasPendingApproval: Schema.Boolean,
+      }),
+    ),
+    visibleCards: Schema.Array(
+      Schema.Struct({
+        id: Schema.String,
+        kind: TandemCardKind,
+        bubbleId: Schema.optionalKey(Schema.String),
+      }),
+    ),
+  }),
+  /** Newest first. */
+  recentBubbles: Schema.Array(TandemBubbleTiming),
+  timingSummary: Schema.Struct({
+    decisionMs: Spread,
+    sinceSpeechMs: Spread,
+    launchMs: Spread,
+    firstStepMs: Spread,
+    bubbleDurationMs: Spread,
+    ttsFirstSoundMs: Spread,
+    clusterDeMs: Spread,
+    clusterWriterMs: Spread,
+    callDrops: Schema.Int,
+    bargeInCuts: Schema.Int,
+    noiseResumed: Schema.Int,
+    ttsFailures: Schema.Int,
+    standbyHits: Schema.Int,
+    turn0Attached: Schema.Int,
+  }),
+  /** Telemetry events, newest last. */
+  recentTimeline: Schema.Array(
+    Schema.Record(Schema.String, Schema.Union([Schema.String, Schema.Number, Schema.Boolean])),
+  ),
+});
+export type TandemSelfObservation = typeof TandemSelfObservation.Type;
+
+export const TandemSelfDiagnoseResult = Schema.Struct({
+  ...TandemRepairState.fields,
+  ...TandemSelfObservation.fields,
 });

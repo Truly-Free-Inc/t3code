@@ -16,6 +16,7 @@ import {
   ThreadId,
 } from "@t3tools/contracts/baseSchemas";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type { TandemSelfDiagnoseInput } from "@t3tools/contracts/tandemSession";
 import type {
   OrchestrationV2DomainEvent,
   OrchestrationV2ThreadShell,
@@ -2156,14 +2157,19 @@ it.effect(
           }),
         );
         const layers = Layer.mergeAll(
-          McpToolAccess.HandlersLayer.layer(ProjectHandlers.layerSelfRepair(Effect.void)),
+          McpToolAccess.HandlersLayer.layer(
+            ProjectHandlers.layerSelfRepair(Effect.void, Effect.succeed("kokoro")),
+          ),
           ServerSettings.layerTest({ enableDesktopControl: true, tandemLiveSession: true }),
         );
         const call = Effect.gen(function* () {
           const toolkit = yield* TandemRepairToolkit;
           const ctx = yield* McpInvocationContext.McpInvocationContext;
-          const invoke = (scope: McpInvocationContext.McpInvocationScope) =>
-            toolkit.handle("tandem_self_diagnose", { repair: true }).pipe(
+          const invoke = (
+            scope: McpInvocationContext.McpInvocationScope,
+            input: typeof TandemSelfDiagnoseInput.Type = { repair: true },
+          ) =>
+            toolkit.handle("tandem_self_diagnose", input).pipe(
               Stream.unwrap,
               Stream.runCollect,
               Effect.map((values) => values.at(-1)?.result),
@@ -2199,6 +2205,21 @@ it.effect(
             "origin",
             "https://github.com/Truly-Free-Inc/t3code",
           ]);
+          expect(launched).toHaveLength(0);
+          // Only looking starts nothing, and says what there is besides the health report.
+          expect(yield* invoke(ctx, { repair: false, limit: 5, windowMinutes: 60 })).toEqual({
+            report: { anomalies: ["helper-crash"], bubbleExits: 0 },
+            breaker: "ready",
+            failures: 0,
+            launched: false,
+            liveState: expect.objectContaining({ voiceEngine: "kokoro", activeCallId: null }),
+            recentBubbles: [],
+            timingSummary: expect.objectContaining({
+              decisionMs: { count: 0, p50: null, p95: null },
+              callDrops: 0,
+            }),
+            recentTimeline: [],
+          });
           expect(launched).toHaveLength(0);
           expect(yield* invoke(ctx)).toMatchObject({ launched: true, breaker: "running" });
         });
