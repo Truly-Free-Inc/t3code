@@ -226,7 +226,7 @@ const setup = (options: {
   const acks: Array<{ id: string; rev: number; outcome: DesktopControl.UtteranceAckOutcome }> = [];
   const nudged: Array<string> = [];
   const pinged: Array<{ threadId: string; text: string }> = [];
-  const readers: Array<{ id: string; title: string; text: string }> = [];
+  const readers: Array<{ id: string; title: string; text: string; html?: string }> = [];
   const call = (name: string) =>
     options.calls === undefined ? Effect.void : Queue.offer(options.calls, name);
   const launched: Array<{
@@ -3005,6 +3005,41 @@ require("node:readline").createInterface({ input: process.stdin }).on("line", (l
           "[Tandem task ping] pull request https://github.com/acme/app/pull/3 is merged",
           "[Tandem task ping] pull request https://github.com/acme/app/pull/5 is open, checks failing",
         ]);
+      }).pipe(Effect.provide(layer));
+    }),
+  );
+
+  it.effect("wraps interactive HTML under the reader policy and retains the copy summary", () =>
+    Effect.gen(function* () {
+      const { readers, layer } = setup({
+        ledger: true,
+        session: {},
+        sessionCards: yield* Queue.unbounded<string>(),
+      });
+      yield* Effect.gen(function* () {
+        const desktop = yield* DesktopControl.DesktopControl;
+        yield* desktop.show(
+          {
+            title: "Weather",
+            text: "47°F",
+            html: `<base href="file:///"><meta content="bad" http-equiv="Content-Security-Policy"><button data-tandem-send="more">More</button>`,
+            width: 488,
+            height: 260,
+          },
+          thread,
+        );
+        expect(readers.at(-1)).toMatchObject({
+          text: "47°F",
+          width: 488,
+          height: 260,
+          html: expect.stringContaining("default-src 'none'"),
+        });
+        const html = readers.at(-1)?.html;
+        expect(html).toContain("data-tandem-send");
+        expect(html).toContain("window.tandem");
+        expect(html).not.toMatch(/<base|content="bad"/i);
+        yield* desktop.clearCards;
+        expect(readers.at(-1)?.text).toBe("");
       }).pipe(Effect.provide(layer));
     }),
   );

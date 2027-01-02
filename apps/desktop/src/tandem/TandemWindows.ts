@@ -29,7 +29,8 @@ import type { TandemWindowMessage } from "./TandemWindowMessages.ts";
 import { type CreateTandemWindow, TandemWindow } from "./TandemWindow.ts";
 
 const COMPOSER = { width: 429, height: 44, padding: 18 } as const;
-const READER = { width: 400, minHeight: 80, maxHeight: 320, chrome: 34 + 4, margin: 20 } as const;
+const READER = { width: 400, minHeight: 80, maxHeight: 320, chrome: 38 + 4, margin: 20 } as const;
+const RICH_READER = { ...READER, width: 460, maxHeight: 440 } as const;
 const READER_CARD = "reader";
 const DOUBLE_CLICK_MS = 500;
 
@@ -77,7 +78,14 @@ export class TandemWindows {
   private composer: TandemWindow | undefined;
   private cards: TandemCardsWindow | undefined;
   private reader:
-    | { readonly page: TandemWindow; cardId: string; text: string; placed: boolean }
+    | {
+        readonly page: TandemWindow;
+        cardId: string;
+        text: string;
+        placed: boolean;
+        rich: boolean;
+        htmlWidth: number | undefined;
+      }
     | undefined;
   private hiddenByUser = false;
   private state = OFF;
@@ -612,11 +620,17 @@ export class TandemWindows {
     title,
     text,
     cardId = READER_CARD,
+    html,
+    width,
+    height,
     blocks,
     leadIn,
   }: Extract<TandemSurfaceOp, { op: "reader" }>) {
     if (text === "") return this.closeReader();
+    const rich = Boolean(blocks?.length);
+    const htmlWidth = html ? Math.min(640, Math.max(360, width ?? 520)) : undefined;
     this.reader ??= {
+      htmlWidth,
       page: this.open(
         "reader",
         true,
@@ -626,16 +640,38 @@ export class TandemWindows {
       cardId,
       text,
       placed: false,
+      rich,
     };
     // The preload measures line wrapping before the first height message sizes the window.
-    if (!this.reader.placed) this.reader.page.window.setContentSize(READER.width, READER.minHeight);
+    if (
+      html ||
+      !this.reader.placed ||
+      this.reader.rich !== rich ||
+      this.reader.htmlWidth !== htmlWidth
+    ) {
+      const window = this.reader.page.window;
+      window.setContentSize(
+        htmlWidth ?? (rich ? RICH_READER.width : READER.width),
+        html
+          ? Math.max(120, Math.min(560, height ?? 320))
+          : this.reader.placed
+            ? window.getBounds().height
+            : READER.minHeight,
+      );
+      this.reader.rich = rich;
+    }
+    this.reader.htmlWidth = htmlWidth;
     this.reader.cardId = cardId;
     this.reader.text = text;
     this.reader.page.send({
       view: "reader",
+      cardId,
+      ...(html && { html }),
       title,
       text,
       ...(blocks && { blocks, leadIn: leadIn ?? "" }),
+      peakLabel: m(msg("Peak")),
+      latestLabel: m(msg("Latest")),
       sayLabel: m(msg("Say:")),
       yesNoLabel: m(msg("Yes / No")),
       copyLabel: m(msg("Copy")),
@@ -662,9 +698,14 @@ export class TandemWindows {
     if (reader === undefined) return;
     if (message.type === "close") return this.dismissReader();
     if (message.type === "copy") return Electron.clipboard.writeText(reader.text);
+    if (message.type === "reader-action") {
+      if (reader.htmlWidth && message.cardId === reader.cardId)
+        this.emit({ event: "reader-action", cardId: reader.cardId, action: message.action });
+      return;
+    }
     if (message.type === "reader-link") {
       const url = URL.parse(message.url);
-      if (url && (url.protocol === "https:" || url.protocol === "http:")) {
+      if (url?.hostname && (url.protocol === "https:" || url.protocol === "http:")) {
         void Electron.shell.openExternal(url.href).catch(() => {});
       }
       return;
@@ -675,12 +716,17 @@ export class TandemWindows {
     const room = reader.placed
       ? Electron.screen.getDisplayMatching(bounds).workArea
       : Electron.screen.getDisplayNearestPoint(cursor).workArea;
+    const layout = reader.htmlWidth
+      ? { width: reader.htmlWidth, minHeight: 120, maxHeight: 560, chrome: 38 + 26 }
+      : reader.rich
+        ? RICH_READER
+        : READER;
     const size = {
-      width: READER.width,
+      width: layout.width,
       height: Math.min(
-        READER.maxHeight,
+        layout.maxHeight,
         room.height - READER.margin * 2,
-        Math.max(READER.minHeight, message.height + READER.chrome),
+        Math.max(layout.minHeight, message.height + layout.chrome),
       ),
     };
     // New words stay where the user has the reader.

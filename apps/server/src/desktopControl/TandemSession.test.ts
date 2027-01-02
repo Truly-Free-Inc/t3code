@@ -24,6 +24,38 @@ import {
   withPill,
 } from "./TandemSession.testkit.ts";
 
+it.effect(
+  "routes current reader clicks to their bubble and starts a follow-up after it closes",
+  () =>
+    Effect.gen(function* () {
+      const { session, decide, sent, launches } = yield* makeSession();
+      const events = yield* Queue.unbounded<{
+        event: "reader-action";
+        cardId: string;
+        action: string;
+      }>();
+      const cards = yield* attachCards(session, { events: Stream.fromQueue(events) });
+      const bubbleId = yield* started(session, decide);
+      yield* Queue.take(launches);
+      yield* cards.reader(
+        { id: "weather", title: "Forecast", text: "47°F", html: "<button>More</button>" },
+        THREAD,
+      );
+      const click = (cardId: string, action: string) =>
+        Queue.offer(events, { event: "reader-action", cardId, action });
+      yield* click("stale", "Wrong");
+      yield* click("weather", "Tomorrow");
+      const delivered = yield* Queue.take(sent);
+      assert.include(delivered.text, "Tomorrow");
+      assert.isFalse(delivered.restart);
+      yield* session.pop(bubbleId);
+      yield* click("weather", "Weekend");
+      const next = yield* Queue.take(launches);
+      assert.include(next.goal, "Forecast");
+      assert.include(next.goal, "Weekend");
+    }).pipe(Effect.scoped),
+);
+
 it.effect("gives the fallback current cards and carries out its targeted clear", () =>
   Effect.gen(function* () {
     const { session, decide, packet } = yield* makeSession();

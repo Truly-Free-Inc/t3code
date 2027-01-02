@@ -67,6 +67,17 @@ struct MechanicsTests {
   }
 
   @MainActor static func readerTests() throws {
+    let widget = ReaderHTML(["op": "reader", "html": "<b>47</b>", "width": 900, "height": 1])!
+    precondition(widget.document == "<b>47</b>" && widget.width == 640 && widget.height == 120)
+    precondition(ReaderHTML(["html": "x", "width": 10, "height": 900])?.width == 360)
+    precondition(ReaderHTML(["html": "x", "height": 900])?.height == 560)
+    precondition(ReaderHTML(["html": "x"])?.width == 520 && ReaderHTML(["html": "x"])?.height == 320)
+    precondition(ReaderHTML(["text": "plain"]) == nil)
+    precondition(ReaderHTML.action("More", cardId: "a") == ["event": "reader-action", "cardId": "a", "action": "More"])
+    for value in ["file:///tmp", "javascript:alert(1)", "https:/", "data:text/html,hi"] {
+      precondition(ReaderHTML.external(value) == nil)
+    }
+    precondition(ReaderHTML.external("https://example.org") != nil)
     let source = #"""
       [{"kind":"Card","props":{"title":"Build"},"children":[
         {"kind":"Text","props":{"text":"Ready"}},
@@ -99,9 +110,18 @@ struct MechanicsTests {
       let bad = ReaderBlock.decode([["kind":"Button","props":["url":url]]])!
       precondition(bad[0].props.destination == nil)
     }
+    precondition(ReaderTable.isMetric(["46°F", "41°F", "46°F / 38°F", "", "—", "n/a"]))
+    precondition(ReaderTable.isMetric(["$32", "7%", "12 ms", "4s", "2M", "3K", "−5°C"]))
+    precondition(!ReaderTable.isMetric(["🌧️ Light rain likely", "Sat, Jan 2", "41°F"]))
+    precondition(!ReaderTable.isMetric(["", " "]))
+    func hidesTitle(_ heading: String, _ roots: [ReaderBlock]) -> Bool {
+      ReaderDocument(heading: heading, leadIn: "", blocks: roots, width: 428).hidesRootTitle
+    }
+    precondition(hidesTitle("Build report", blocks))
+    precondition(!hidesTitle("", blocks) && !hidesTitle("Report", blocks + blocks))
     // Render fields separately too, since a form starts collapsed.
     for group in [blocks, all.filter { $0.kind == .Field }] {
-      let view = ReaderDocument(leadIn: "Report", blocks: group, width: 376)
+      let view = ReaderDocument(heading: "Build report", leadIn: "Report", blocks: group, width: 376)
       let image = ImageRenderer(content: view).nsImage!
       precondition(image.size.width == 376 && image.size.height > 30)
     }

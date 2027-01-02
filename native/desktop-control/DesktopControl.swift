@@ -673,7 +673,8 @@ func handle(_ line: RequestLines.Line) async {
     let cardId = request["card"] as? String ?? "reader"
     let blocks = ReaderBlock.decode(request["blocks"])
     let leadIn = request["leadIn"] as? String ?? ""
-    onMain { readerPanel.show(title: title, text: text, anchor: anchor, id: cardId, leadIn: leadIn, blocks: blocks) }
+    let html = ReaderHTML(request)
+    onMain { readerPanel.show(title: title, text: text, anchor: anchor, id: cardId, leadIn: leadIn, blocks: blocks, html: html) }
     answer([:])
   case "card":
     guard let card = request["card"] as? [String: Any], let cardId = card["id"] as? String,
