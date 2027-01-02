@@ -81,6 +81,43 @@ export const TandemInkChange = Schema.Union([
 ]);
 export type TandemInkChange = typeof TandemInkChange.Type;
 
+// Only data reaches the overlay. The server reduces actions to a URL or spoken suggestion.
+const ReaderProps = Schema.Struct({
+  title: Schema.optionalKey(Schema.String),
+  text: Schema.optionalKey(Schema.String),
+  label: Schema.optionalKey(Schema.String),
+  name: Schema.optionalKey(Schema.String),
+  value: Schema.optionalKey(Schema.String),
+  tone: Schema.optionalKey(Schema.String),
+  status: Schema.optionalKey(Schema.String),
+  detail: Schema.optionalKey(Schema.String),
+  kind: Schema.optionalKey(Schema.String),
+  language: Schema.optionalKey(Schema.String),
+  say: Schema.optionalKey(Schema.String),
+  url: Schema.optionalKey(Schema.String),
+  submitLabel: Schema.optionalKey(Schema.String),
+  omitted: Schema.optionalKey(Schema.String),
+  labels: Schema.optionalKey(Schema.Array(Schema.String)),
+  items: Schema.optionalKey(Schema.Array(Schema.String)),
+  columns: Schema.optionalKey(Schema.Array(Schema.String)),
+  options: Schema.optionalKey(Schema.Array(Schema.String)),
+  rows: Schema.optionalKey(Schema.Array(Schema.Array(Schema.String))),
+  values: Schema.optionalKey(Schema.Array(Schema.Number)),
+  ordered: Schema.optionalKey(Schema.Boolean),
+  required: Schema.optionalKey(Schema.Boolean),
+});
+
+export interface TandemReaderBlock {
+  readonly kind: string;
+  readonly props: typeof ReaderProps.Type;
+  readonly children?: readonly TandemReaderBlock[];
+}
+const TandemReaderBlock: Schema.Codec<TandemReaderBlock> = Schema.Struct({
+  kind: Schema.String,
+  props: ReaderProps,
+  children: Schema.optionalKey(Schema.Array(Schema.suspend(() => TandemReaderBlock))),
+});
+
 /** The helper's ops of the same names (docs/internals/19_desktop-control.md#helper-contract). */
 export const TandemSurfaceOp = Schema.Union([
   TandemInkChange,
@@ -103,6 +140,8 @@ export const TandemSurfaceOp = Schema.Union([
     cardId: Schema.optionalKey(Schema.String),
     title: Schema.String,
     text: Schema.String,
+    leadIn: Schema.optionalKey(Schema.String),
+    blocks: Schema.optionalKey(Schema.Array(TandemReaderBlock)),
   }),
   /** In one, so that no word is taken between the microphone going on and falling asleep. */
   Schema.Struct({

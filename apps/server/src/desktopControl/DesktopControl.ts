@@ -26,6 +26,7 @@ import {
   type OrchestrationV2RunStatus,
 } from "@t3tools/contracts/orchestrationV2";
 import type { PullRequestChecksState, PullRequestState } from "@t3tools/contracts/pullRequest";
+import { stripInvisible } from "@t3tools/openui/safety";
 import { INDEFINITE_SNOOZE_UNTIL } from "@t3tools/contracts/settings";
 import type {
   TandemVoiceInput,
@@ -1240,10 +1241,6 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
   const platform = yield* HostProcess.Platform;
   const config = yield* ServerConfig.ServerConfig;
   const ledger = yield* TandemTaskLedger.TandemTaskLedger;
-  const ledgerOn = settings.getSettings.pipe(
-    Effect.map((current) => current.tandemTaskLedgerEnabled),
-    Effect.orElseSucceed(() => false),
-  );
   const permissionHolder =
     config.mode === "desktop"
       ? INSTALL_IDENTITY.productName
@@ -1860,7 +1857,8 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
     input: TandemShowInput,
     caller: Caller,
   ) {
-    if (!(yield* ledgerOn)) {
+    const current = yield* settings.getSettings.pipe(Effect.orElseSucceed(() => null));
+    if (!current?.tandemTaskLedgerEnabled) {
       return yield* unavailable(
         "The reader card is turned off with the Tandem task ledger. Ask the user to turn it on in The Hub's Settings → Tandem, or give the answer as your reply.",
       );
@@ -1871,7 +1869,7 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
       );
     }
     const dismiss = input.text.trim() === "";
-    const heading = input.title.trim();
+    const heading = stripInvisible(input.title).trim();
     if (!dismiss && heading === "") {
       return yield* unavailable(
         "The reader card needs a title. Call tandem_show_answer again with a short, non-empty title.",
@@ -1883,7 +1881,15 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
       (input.idempotencyKey === undefined
         ? `answer-${yield* Clock.currentTimeMillis}`
         : `answer-${input.idempotencyKey}`);
-    const reader = { id, title: heading, text: dismiss ? "" : input.text };
+    // Keep lang-core off startup and the ordinary text path.
+    const answer = /openui/i.test(input.text)
+      ? (yield* Effect.promise(() => import("@t3tools/openui/reader"))).openUiReaderAnswer(
+          input.text,
+          current.openUiEnabled,
+          heading,
+        )
+      : { text: dismiss ? "" : input.text };
+    const reader = { id, title: heading, ...answer };
     const cards = yield* cardsNow;
     const cardId =
       cards === undefined

@@ -30,6 +30,7 @@ const setup = Effect.gen(function* () {
     voice: () => Effect.suspend(() => (busy.now ? Effect.never : said("voice")())),
     status: () => Effect.suspend(() => (busy.now ? Effect.never : said("status")())),
     play: said("play"),
+    reader: said("reader"),
     openLauncher: said("launcher")(),
     act: () => Effect.sync(() => (helperCalls.push("act"), { results: [] })),
   } as unknown as MacHelper["Service"];
@@ -324,4 +325,25 @@ it.effect(
       expect(yield* app.asked).toBe(0);
       expect(helperCalls).toEqual([]);
     }),
+);
+
+it.effect("preserves a reader tree through the desktop pipe and sends no blocks on dismissal", () =>
+  Effect.gen(function* () {
+    const { app, tandem } = yield* setup;
+    const on = yield* Effect.forkChild(tandem.voice(false, false, "apple", true));
+    yield* app.next;
+    yield* Fiber.join(on);
+    const rich = {
+      text: "All clear.\n42",
+      leadIn: "All clear.",
+      blocks: [{ kind: "Card", props: {}, children: [{ kind: "Text", props: { text: "42" } }] }],
+    };
+    for (const data of [rich, { text: "" }]) {
+      const reader = yield* Effect.forkChild(
+        tandem.reader({ id: "report", title: "Status", ...data }),
+      );
+      expect(yield* app.next).toEqual({ op: "reader", cardId: "report", title: "Status", ...data });
+      yield* Fiber.join(reader);
+    }
+  }).pipe(Effect.scoped),
 );

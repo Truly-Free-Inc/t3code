@@ -1,9 +1,11 @@
 import AppKit
+import SwiftUI
 
 @main
 struct MechanicsTests {
   static func main() throws {
     try inkEngineTests()
+    try readerTests()
     precondition(ParkedCursorPanel.opacity(distance: 16) == 0.15625)
     precondition(ParkedCursorPanel.opacity(distance: 64) == 1)
     precondition(ParkedCursorPanel.opacity(distance: 0) == 0)
@@ -62,5 +64,47 @@ struct MechanicsTests {
       precondition(result as? [String: String] == ["status": "failed", "detail": "bad-step"],
         "empty raster \(phase) fails")
     }
+  }
+
+  @MainActor static func readerTests() throws {
+    let source = #"""
+      [{"kind":"Card","props":{"title":"Build"},"children":[
+        {"kind":"Text","props":{"text":"Ready"}},
+        {"kind":"List","props":{"items":["first","second"],"ordered":true}},
+        {"kind":"Table","props":{"columns":["Name","Time"],"rows":[["App","42"]]}},
+        {"kind":"Facts","props":{},"children":[{"kind":"Fact","props":{"label":"Pass","value":"99%"}}]},
+        {"kind":"Steps","props":{},"children":[{"kind":"Step","props":{"title":"Test","status":"done"}}]},
+        {"kind":"Callout","props":{"tone":"warning","text":"Review"}},
+        {"kind":"Chart","props":{"kind":"line","labels":["Mon","Tue"]},"children":[
+          {"kind":"Series","props":{"name":"Jobs","values":[1,3]}}]},
+        {"kind":"Chart","props":{"kind":"bar","labels":["Mon","Tue"]},"children":[
+          {"kind":"Series","props":{"name":"Delta","values":[-1,0]}}]},
+        {"kind":"Tabs","props":{},"children":[{"kind":"Tab","props":{"label":"Logs"},"children":[
+          {"kind":"Code","props":{"text":"ok"}}]}]},
+        {"kind":"Form","props":{"name":"Choose"},"children":[
+          {"kind":"Field","props":{"kind":"select","options":["NY","LA"],"label":"City"}}]},
+        {"kind":"Button","props":{"label":"Retry","say":"Try again"}},
+        {"kind":"Button","props":{"label":"Docs","url":"https://example.com:8443/"}}
+      ]}]
+      """#
+    let raw = try JSONSerialization.jsonObject(with: Data(source.utf8))
+    let blocks = ReaderBlock.decode(raw)!
+    func flatten(_ b: ReaderBlock) -> [ReaderBlock] { [b] + b.items.flatMap(flatten) }
+    let all = blocks.flatMap(flatten)
+    precondition(Set(all.map(\.kind)) == Set(ReaderBlock.Kind.allCases))
+    precondition(all.last?.props.destination?.host == "example.com")
+    precondition(ReaderBlock.decode(nil) == nil && ReaderBlock.decode([]) == nil)
+    precondition(ReaderBlock.decode([["kind":"Unknown","props":[:]]]) == nil)
+    for url in ["file:///tmp/example", "javascript:alert(1)"] {
+      let bad = ReaderBlock.decode([["kind":"Button","props":["url":url]]])!
+      precondition(bad[0].props.destination == nil)
+    }
+    // Render fields separately too, since a form starts collapsed.
+    for group in [blocks, all.filter { $0.kind == .Field }] {
+      let view = ReaderDocument(leadIn: "Report", blocks: group, width: 376)
+      let image = ImageRenderer(content: view).nsImage!
+      precondition(image.size.width == 376 && image.size.height > 30)
+    }
+    print("ok - reader decodes and renders all 17 kinds and rejects unsafe link destinations")
   }
 }

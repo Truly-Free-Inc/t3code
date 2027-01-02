@@ -15,14 +15,15 @@ nodes, bounded by an expanded-size cap and per-list caps), invisible characters 
 drawing for text the assistant did not write, hidden `@OpenUrl` destinations and a nesting-limit
 bypass. Each has a regression test. Treat a new component or action as a new review.
 
-## One library, two readers
+## One component library
 
 [`packages/openui`](../../packages/openui/src/library.ts) holds the only component library agents may
-use: 17 components as zod schemas. Two things read it, so they cannot drift apart:
+use: 17 components as zod schemas shared by the prompt and the renderers.
 
-- the server writes the prompt's component signatures from it (`toSpec()`), and
-- the web client builds its renderers from it with `createHubOpenUiLibrary`, which requires one
+- The server writes the prompt's component signatures from it (`toSpec()`).
+- The web client builds its renderers from it with `createHubOpenUiLibrary`, which requires one
   renderer per component name.
+- The Tandem reader uses those same schemas to project the program into display data.
 
 Prop order is the positional argument order the model writes, so reordering a prop breaks answers that
 are already stored. The library is small on purpose: every component costs prompt tokens on every turn,
@@ -40,8 +41,7 @@ byte-for-byte what they were.
 
 The rule agents get: informational or interactive answer, then one plain sentence that stands alone and
 one fenced block; short replies, pure code or file answers and any format the user named stay plain. The
-sentence matters because a client that cannot draw the block (Slack, Tandem's voice) shows the block as
-code; mobile rewrites it to plain markdown.
+sentence carries the gist on its own for voice and other clients without a renderer.
 
 ## Why the block is a markdown fence
 
@@ -84,20 +84,26 @@ message with an `openui-lang` block stays a code block, or it could pose as nati
     apps/web aliases `@openuidev/devtools` to an empty stub.
     Tests assert zero network calls while a block renders and while the prompt is generated.
 
-## Tandem (planned, not built)
+## Tandem
 
-Tandem's long answers go to `tandem_show_answer` and the native floating reader panel. The plan, to
-build once that design settles:
+Bubbles put one sentence and a compact fenced program in the existing `text` of
+`tandem_show_answer` for structured results. The server loads the
+[reader converter](../../packages/openui/src/reader.ts) on demand. It shares the markdown
+converter's fence scanner and bounded parser. With `openUiEnabled` off or a rejected program,
+only the surrounding prose (or the heading if there is none) reaches the reader. Ordinary
+text and markdown pass through unchanged.
 
-1. `tandem_show_answer` keeps taking text. If the text contains an `openui-lang` fence, the **server**
-   parses it with lang-core, drops anything outside our library, and sends the reader panel a small block
-   tree (the same 17 kinds, plain JSON: kind, props, children). The helper never parses OpenUI.
-2. The SwiftUI reader draws that tree with about 17 small views. We do not adopt OpenUI's Swift package:
-   it is 13.7k lines, needs swift-tools 6.4 and a swift-syntax macro build, and renders a program we
-   already flatten on the server.
-3. Actions in the reader are inert (the panel has no composer). A button in a Tandem answer is offered
-   as a spoken follow-up the user can say, never as a click that sends.
-4. The pill bubble keeps the one-sentence lead-in only. Long answers go to the panel.
+The `reader` op carries optional `leadIn` and `blocks`. Each block has a registered `kind`,
+plain `props` and optional `children`. The plain `text` projection remains the source for
+copy, call snapshots and older readers. [TandemCards](../../apps/server/src/desktopControl/TandemCards.ts)
+retains the tree for repositioning and uses the same reader ID and dismissal path as for plain text.
+
+The [macOS SwiftUI document](../../native/desktop-control/ReaderBlocks.swift) sits inside the
+existing Liquid Glass panel. The [Windows preload](../../apps/desktop/src/tandem/tandemReaderView.ts)
+builds DOM text nodes and static SVG. Neither runs OpenUI or needs its Swift package. Tabs and
+disclosures change local presentation. Forms and follow-ups are spoken hints with no send path.
+Only a click on a link showing its host opens a destination. Both readers check the HTTP(S)
+scheme again at the point of opening.
 
 ## Client status
 

@@ -1,3 +1,7 @@
+import { stripInvisible } from "@t3tools/openui/safety";
+
+export { stripInvisible };
+
 /**
  * Everything a renderer reads from a program goes through here. Props arrive from model text, and
  * a streamed program hands over half-built values, so nothing is trusted to match its schema.
@@ -5,14 +9,6 @@
 
 export const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
-
-// Format and control characters draw nothing or reorder what is around them (bidi overrides,
-// zero-width and tag characters), so a label can read differently from what it says. The tag block
-// is largely unassigned, so \p{Cf} does not cover it. Line breaks and tabs stay.
-const INVISIBLE_CHARACTERS = /[\p{Cc}\p{Cf}\u{E0000}-\u{E007F}]/gu;
-
-export const stripInvisible = (text: string): string =>
-  text.replace(INVISIBLE_CHARACTERS, (char) => (char === "\n" || char === "\t" ? char : ""));
 
 export function asText(value: unknown): string {
   if (typeof value === "string") return stripInvisible(value);

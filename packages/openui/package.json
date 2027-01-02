@@ -6,6 +6,8 @@
     ".": "./src/index.ts",
     "./library": "./src/library.ts",
     "./blocks": "./src/blocks.ts",
+    "./reader": "./src/reader.ts",
+    "./safety": "./src/safety.ts",
     "./prompt": "./src/prompt.ts",
     "./check": "./src/check.ts",
     "./toMarkdown": "./src/toMarkdown.ts",
