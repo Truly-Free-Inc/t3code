@@ -146,7 +146,7 @@ final class ReplyPlayer {
     guard detected == nil else { return }
     detected = ms
     // Without echo cancellation, wait for non-echo recognition before silencing the speaker.
-    if echoCancelled || started == nil {
+    if echoCancelled {
       node.pause()
       ducked = now
     }

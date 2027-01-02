@@ -173,8 +173,10 @@ describe("applyDecision", () => {
     ]);
   });
 
-  it("restarts a steered bubble with the correction and its findings", () => {
-    const state = TandemBoard.reported(running(true), "b1", "42 payments failed");
+  it("carries only the last finding into a correction, once", () => {
+    const active = TandemBoard.withActivity(running(false), "b1", "searching web");
+    const prior = TandemBoard.reported(active, "b1", "Earlier work");
+    const state = TandemBoard.reported(prior, "b1", "42 payments failed");
     const steered = TandemBoard.applyDecision(
       state,
       decision("d2", [{ kind: "steer", bubbleId: "b1", text: "Look at refunds" }]),
@@ -189,6 +191,15 @@ describe("applyDecision", () => {
         text: expect.stringMatching(/Look at refunds[\s\S]*42 payments failed/),
       },
     ]);
+    expect(steered.effects).toMatchObject([{ text: expect.not.stringContaining("Earlier work") }]);
+    expect(steered.state.board.bubbles[0]?.findings).toEqual([]);
+    expect(steered.state.board.bubbles[0]).not.toHaveProperty("activity");
+    const next = TandemBoard.applyDecision(
+      steered.state,
+      decision("d3", [{ kind: "steer", bubbleId: "b1", text: "Check disputes" }]),
+      context(),
+    );
+    expect(next.effects).toMatchObject([{ text: expect.not.stringContaining("42 payments") }]);
   });
 
   it("logs a popped bubble only after it ran a step", () => {

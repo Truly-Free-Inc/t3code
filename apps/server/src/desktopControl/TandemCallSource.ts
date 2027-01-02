@@ -185,6 +185,7 @@ const callBubble = (bubble: TandemBubble): TandemCallBubble => {
     id: bubble.id,
     goal: bubble.goal,
     state: bubble.state,
+    ...(bubble.activity === undefined ? {} : { activity: bubble.activity }),
     ...(finding === undefined ? {} : { finding }),
     ...(bubble.approval === undefined ? {} : { approval: bubble.approval }),
   };

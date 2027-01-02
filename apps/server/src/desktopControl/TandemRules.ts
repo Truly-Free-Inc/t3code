@@ -84,6 +84,7 @@ export const TANDEM_PING_RULE =
 const line = (bubble: TandemBubble) =>
   [
     `${bubble.id} [${bubble.state}, ${bubble.status}] ${bubble.goal}`,
+    ...(bubble.activity === undefined ? [] : [`  doing: ${bubble.activity}`]),
     ...bubble.findings.map((finding) => `  found: ${finding}`),
     ...(bubble.approval === undefined
       ? []
