@@ -142,6 +142,10 @@ const timingOf = (
     outcome: working
       ? null
       : ((bubbleId === null ? undefined : ended.get(bubbleId)) ?? last?.status ?? null),
+    ...defined({
+      provider: last?.provider,
+      model: last?.model ?? undefined,
+    }),
     createdAt: iso(launch?.at ?? firstTurn),
     updatedAt: iso(Math.max(...turns.map(([, to]) => to))),
     totalMs,

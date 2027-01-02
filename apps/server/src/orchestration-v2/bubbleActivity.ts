@@ -15,6 +15,8 @@ const BubbleRow = Schema.Struct({
 });
 const RunRow = Schema.Struct({
   threadId: ThreadId,
+  provider: Schema.String,
+  model: Schema.NullOr(Schema.String),
   status: OrchestrationV2RunStatus,
   requestedAt: Schema.String,
   completedAt: Schema.NullOr(Schema.String),
@@ -92,7 +94,11 @@ export const readBubbleActivity = Effect.fn("bubbleActivity.read")(function* (in
     ...ofThese,
     Result: RunRow,
     execute: ({ threadIds }) => sql`
-      SELECT thread_id AS "threadId", status, requested_at AS "requestedAt",
+      SELECT thread_id AS "threadId", provider,
+        CASE WHEN json_valid(payload_json)
+          THEN json_extract(payload_json, '$.modelSelection.model')
+        END AS model,
+        status, requested_at AS "requestedAt",
         completed_at AS "completedAt"
       FROM orchestration_v2_projection_runs
       WHERE thread_id IN (SELECT value FROM json_each(${threadIds}))
